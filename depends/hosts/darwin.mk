@@ -1,4 +1,10 @@
+# arm64 macOS only exists from 11.0 onwards; 10.14 makes clang warn and clamp
+# on every single compile. Keep 10.14 for x86_64 hosts.
+ifeq ($(host_arch),aarch64)
+OSX_MIN_VERSION=11.0
+else
 OSX_MIN_VERSION=10.14
+endif
 OSX_SDK_VERSION=10.15.1
 XCODE_VERSION=11.3.1
 XCODE_BUILD_ID=11C505

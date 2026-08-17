@@ -29,7 +29,16 @@ $(package)_cxxflags_linux=-fPIC
 $(package)_cxxflags_android=-fPIC
 endef
 
+# mpl::integral_c derives prior/next as (value-1)/(value+1) cast back to the
+# enum. These three enums span 0..3, so -1 falls outside their value range and
+# clang 16+ rejects it as a non-constant expression (the escape hatch
+# -Wno-enum-constexpr-conversion no longer exists in clang 21). Giving each enum
+# a fixed underlying type widens the legal range to all of int without adding
+# enumerators or changing any value.
 define $(package)_preprocess_cmds
+  sed -i.bak 's/enum int_float_mixture_enum/enum int_float_mixture_enum : int/' boost/numeric/conversion/int_float_mixture_enum.hpp && \
+  sed -i.bak 's/enum sign_mixture_enum/enum sign_mixture_enum : int/' boost/numeric/conversion/sign_mixture_enum.hpp && \
+  sed -i.bak 's/enum udt_builtin_mixture_enum/enum udt_builtin_mixture_enum : int/' boost/numeric/conversion/udt_builtin_mixture_enum.hpp && \
   echo "using $($(package)_toolset_$(host_os)) : : $($(package)_cxx) : <cflags>\"$($(package)_cflags)\" <cxxflags>\"$($(package)_cxxflags)\" <compileflags>\"$($(package)_cppflags)\" <linkflags>\"$($(package)_ldflags)\" <archiver>\"$($(package)_ar)\" <striper>\"$(host_STRIP)\"  <ranlib>\"$(host_RANLIB)\" <rc>\"$(host_WINDRES)\" : ;" > user-config.jam
 endef
 
