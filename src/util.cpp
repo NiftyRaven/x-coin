@@ -139,8 +139,12 @@ public:
         // that the config appears to have been loaded and there are no modules/engines available.
         OPENSSL_no_config();
 
-#ifdef WIN32
-        // Seed OpenSSL PRNG with current contents of the screen
+#if defined(WIN32) && OPENSSL_VERSION_NUMBER < 0x10100000L
+        // Seed OpenSSL PRNG with current contents of the screen.
+        // RAND_screen() was removed in OpenSSL 1.1.0; from that version on the
+        // PRNG seeds itself from the OS entropy source (RtlGenRandom on
+        // Windows), so this call is both unavailable and unnecessary.
+        // RandAddSeed() below still contributes the performance counter.
         RAND_screen();
 #endif
 

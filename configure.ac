@@ -593,7 +593,12 @@ if test x$use_hardening != xno; then
 
   case $host in
     *mingw*)
-       AC_CHECK_LIB([ssp],      [main],, AC_MSG_ERROR(lib missing))
+       dnl Modern mingw-w64 (GCC 12+) provides the stack protector runtime in the
+       dnl CRT itself. Adding -lssp on top makes the link pull in both libssp.a
+       dnl and libssp.dll.a, which collide on __stack_chk_fail. Only link it when
+       dnl the symbol is not already available, so hardening stays enabled either way.
+       AC_CHECK_FUNC([__stack_chk_fail],,
+         [AC_CHECK_LIB([ssp], [main],, AC_MSG_ERROR(lib missing))])
     ;;
   esac
 fi
