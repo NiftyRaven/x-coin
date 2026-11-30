@@ -1,6 +1,6 @@
 package=native_libtinfo5
 $(package)_version=6.3-2ubuntu0.1
-$(package)_download_path=http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses/
+$(package)_download_path=https://launchpad.net/ubuntu/+archive/primary/+files
 $(package)_file_name=libtinfo5_$($(package)_version)_amd64.deb
 $(package)_sha256_hash=ab89265d8dd18bda6a29d7c796367d6d9f22a39a8fa83589577321e7caf3857b
 

@@ -11,8 +11,6 @@ $(package)_config_opts = --enable-option-checking --disable-dependency-tracking
 $(package)_config_opts += --enable-static --disable-shared --disable-docs
 $(package)_config_opts += --with-pic
 $(package)_config_opts += --enable-x11
-#$(package)_cflags += -Wno-error=array-bounds
-#$(package)_cxxflags += -Wno-error=array-bounds
 endef
 
 define $(package)_preprocess_cmds
