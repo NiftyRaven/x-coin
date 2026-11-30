@@ -26,6 +26,7 @@
 #include "utilmoneystr.h"
 #include "wallet/coincontrol.h"
 #include "wallet/feebumper.h"
+#include "wallet/fees.h"
 #include "wallet/sweep.h"
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h"
@@ -3499,6 +3500,140 @@ UniValue rescanblockchain(const JSONRPCRequest& request)
     return response;
 }
 
+//! Enough inputs for a transaction of about 75 kB, below the standard limit of 100 kB
+static const size_t CONSOLIDATE_MAX_INPUTS = 500;
+static const int CONSOLIDATE_MAX_BATCHES = 20;
+//! The size of an input that spends a P2PKH coin, rounded up
+static const unsigned int CONSOLIDATE_INPUT_SIZE = 148;
+
+UniValue consolidateutxos(const JSONRPCRequest& request)
+{
+    CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 6)
+        throw std::runtime_error(
+            "consolidateutxos \"address\" ( min_utxos max_batches min_amount max_amount other_addresses )\n"
+            "\nMerges many small " + CURRENCY_UNIT + " coins of the wallet into few, by sending them to one of its addresses.\n"
+            "Wallets of miners and pools get slow, and their transactions too large, when they hold many small coins.\n"
+            "The smallest coins are merged first, at most " + std::to_string(CONSOLIDATE_MAX_INPUTS) + " in one transaction.\n"
+            "The fee is taken from the coins. Asset coins, locked coins, unconfirmed coins, immature coins and coins that are\n"
+            "worth less than the fee to spend them are left alone.\n"
+            + HelpRequiringPassphrase(pwallet) +
+            "\nArguments:\n"
+            "1. \"address\"            (string, required) The address of this wallet that receives the coins\n"
+            "2. min_utxos            (numeric, optional, default=2) Do nothing if there are fewer coins to merge than this\n"
+            "3. max_batches          (numeric, optional, default=1) The largest number of transactions to send, up to " + std::to_string(CONSOLIDATE_MAX_BATCHES) + "\n"
+            "4. min_amount           (numeric or string, optional, default=0) Only merge coins of at least this many " + CURRENCY_UNIT + "\n"
+            "5. max_amount           (numeric or string, optional) Only merge coins of at most this many " + CURRENCY_UNIT + "\n"
+            "6. other_addresses      (boolean, optional, default=false) Also merge coins of other addresses of the wallet.\n"
+            "                        This shows everyone that the addresses belong together.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"transactions\": [      (array) The transactions that were sent\n"
+            "    {\n"
+            "      \"txid\": \"hash\",    (string) The transaction id\n"
+            "      \"inputs\": n,       (numeric) The number of coins that were merged\n"
+            "      \"amount\": x.xxx,   (numeric) The value of the new coin in " + CURRENCY_UNIT + "\n"
+            "      \"fee\": x.xxx       (numeric) The fee in " + CURRENCY_UNIT + "\n"
+            "    }, ...\n"
+            "  ],\n"
+            "  \"remaining\": n         (numeric) The number of coins left to merge\n"
+            "}\n"
+            "\nExamples:\n"
+            "\nMerge up to " + std::to_string(CONSOLIDATE_MAX_INPUTS) + " coins of an address\n"
+            + HelpExampleCli("consolidateutxos", "\"myaddress\"") +
+            "\nMerge all coins below 10 " + CURRENCY_UNIT + " of the wallet if there are at least 50 of them\n"
+            + HelpExampleCli("consolidateutxos", "\"myaddress\" 50 20 0 10 true")
+            + HelpExampleRpc("consolidateutxos", "\"myaddress\", 50, 20, 0, 10, true")
+        );
+
+    ObserveSafeMode();
+
+    LOCK2(cs_main, pwallet->cs_wallet);
+
+    const CTxDestination dest = DecodeDestination(request.params[0].get_str());
+    if (!IsValidDestination(dest))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Raven address");
+    if (IsMine(*pwallet, dest) != ISMINE_SPENDABLE)
+        throw JSONRPCError(RPC_WALLET_ERROR, "The address is not one this wallet can spend from");
+
+    const int min_utxos = request.params[1].isNull() ? 2 : request.params[1].get_int();
+    if (min_utxos < 2)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "min_utxos must be at least 2");
+    const int max_batches = request.params[2].isNull() ? 1 : request.params[2].get_int();
+    if (max_batches < 1 || max_batches > CONSOLIDATE_MAX_BATCHES)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("max_batches must be from 1 to %d", CONSOLIDATE_MAX_BATCHES));
+    const CAmount min_amount = request.params[3].isNull() ? 0 : AmountFromValue(request.params[3]);
+    const CAmount max_amount = request.params[4].isNull() ? MAX_MONEY : AmountFromValue(request.params[4]);
+    if (min_amount > max_amount)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "min_amount must not be larger than max_amount");
+    const bool other_addresses = request.params[5].isNull() ? false : request.params[5].get_bool();
+
+    EnsureWalletIsUnlocked(pwallet);
+
+    if (pwallet->GetBroadcastTransactions() && !g_connman)
+        throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+
+    const CAmount input_fee = GetMinimumFee(CONSOLIDATE_INPUT_SIZE, CCoinControl(), ::mempool, ::feeEstimator, nullptr);
+
+    std::vector<COutput> available;
+    pwallet->AvailableCoins(available, true, nullptr, std::max(min_amount, input_fee + 1), max_amount, MAX_MONEY, 0, 1);
+
+    std::vector<std::pair<CAmount, COutPoint>> coins;
+    for (const COutput& output : available) {
+        const CTxOut& out = output.tx->tx->vout[output.i];
+        CTxDestination coin_dest;
+        if (!output.fSpendable || out.scriptPubKey.IsAssetScript())
+            continue;
+        if (!other_addresses && (!ExtractDestination(out.scriptPubKey, coin_dest) || !(coin_dest == dest)))
+            continue;
+        coins.emplace_back(out.nValue, COutPoint(output.tx->GetHash(), output.i));
+    }
+    std::sort(coins.begin(), coins.end());
+
+    UniValue transactions(UniValue::VARR);
+    size_t next = 0;
+    if (coins.size() >= (size_t)min_utxos) {
+        // A single coin that is left for the last transaction stays as it is
+        for (int batch = 0; batch < max_batches && coins.size() - next >= 2; batch++) {
+            CCoinControl coin_control;
+            CAmount total = 0;
+            size_t inputs = 0;
+            for (; inputs < CONSOLIDATE_MAX_INPUTS && next < coins.size(); inputs++, next++) {
+                coin_control.Select(coins[next].second);
+                total += coins[next].first;
+            }
+
+            CWalletTx wtx;
+            CReserveKey reservekey(pwallet);
+            CAmount fee = 0;
+            int change_pos = -1;
+            std::string error;
+            const std::vector<CRecipient> recipients{{GetScriptForDestination(dest), total, true}};
+            if (!pwallet->CreateTransaction(recipients, wtx, reservekey, fee, change_pos, error, coin_control))
+                throw JSONRPCError(RPC_WALLET_ERROR, strprintf("%s (%u transactions were sent)", error, transactions.size()));
+            CValidationState state;
+            if (!pwallet->CommitTransaction(wtx, reservekey, g_connman.get(), state))
+                throw JSONRPCError(RPC_WALLET_ERROR, strprintf("The transaction was rejected: %s (%u transactions were sent)", FormatStateMessage(state), transactions.size()));
+
+            UniValue entry(UniValue::VOBJ);
+            entry.push_back(Pair("txid", wtx.GetHash().GetHex()));
+            entry.push_back(Pair("inputs", (uint64_t)inputs));
+            entry.push_back(Pair("amount", ValueFromAmount(total - fee)));
+            entry.push_back(Pair("fee", ValueFromAmount(fee)));
+            transactions.push_back(entry);
+        }
+    }
+
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("transactions", transactions));
+    result.push_back(Pair("remaining", (uint64_t)(coins.size() - next)));
+    return result;
+}
+
 extern UniValue abortrescan(const JSONRPCRequest& request); // in rpcdump.cpp
 extern UniValue dumpprivkey(const JSONRPCRequest& request); // in rpcdump.cpp
 extern UniValue importprivkey(const JSONRPCRequest& request);
@@ -3650,6 +3785,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "addwitnessaddress",        &addwitnessaddress,        {"address"} },
     { "wallet",             "backupwallet",             &backupwallet,             {"destination"} },
     { "wallet",             "bumpfee",                  &bumpfee,                  {"txid", "options"} },
+    { "wallet",             "consolidateutxos",         &consolidateutxos,         {"address","min_utxos","max_batches","min_amount","max_amount","other_addresses"} },
     { "wallet",             "dumpprivkey",              &dumpprivkey,              {"address"}  },
     { "wallet",             "dumpwallet",               &dumpwallet,               {"filename"} },
     { "wallet",             "encryptwallet",            &encryptwallet,            {"passphrase"} },
