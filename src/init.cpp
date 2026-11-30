@@ -59,6 +59,7 @@
 #include "tinyformat.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <map>
 #include <memory>
 
 #ifndef WIN32
@@ -446,6 +447,7 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-daemon", _("Run in the background as a daemon and accept commands"));
 #endif
     }
+    strUsage += HelpMessageOpt("-blocksdir=<dir>", _("Specify a directory for the block files, for example on a larger and slower disk (default: <datadir>). The block index stays in the data directory"));
     strUsage += HelpMessageOpt("-datadir=<dir>", _("Specify data directory"));
     if (showDebug) {
         strUsage += HelpMessageOpt("-dbbatchsize", strprintf("Maximum database write batch size in bytes (default: %u)", nDefaultDbBatchSize));
@@ -723,7 +725,7 @@ void CleanupBlockRevFiles()
     // Remove the rev files immediately and insert the blk file paths into an
     // ordered map keyed by block file index.
     LogPrintf("Removing unusable blk?????.dat and rev?????.dat files for -reindex with -prune\n");
-    fs::path blocksdir = GetDataDir() / "blocks";
+    fs::path blocksdir = GetBlocksDir();
     for (fs::directory_iterator it(blocksdir); it != fs::directory_iterator(); it++) {
         if (fs::is_regular_file(*it) &&
             it->path().filename().string().length() == 12 &&
@@ -1027,6 +1029,10 @@ bool AppInitParameterInteraction()
 
     // also see: InitParameterInteraction()
 
+    if (!fs::is_directory(GetBlocksDir(false))) {
+        return InitError(strprintf(_("Specified blocks directory \"%s\" does not exist."), gArgs.GetArg("-blocksdir", "")));
+    }
+
     // if using block pruning, then disallow txindex
     if (gArgs.GetArg("-prune", 0)) {
         if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX))
@@ -1299,27 +1305,36 @@ bool AppInitParameterInteraction()
     return true;
 }
 
-static bool LockDataDirectory(bool probeOnly)
+static bool LockDirectory(const fs::path& directory, bool probeOnly)
 {
-    std::string strDataDir = GetDataDir().string();
-
-    // Make sure only a single X Coin process is using the data directory.
-    fs::path pathLockFile = GetDataDir() / ".lock";
+    // Make sure only a single X Coin process is using the directory.
+    fs::path pathLockFile = directory / ".lock";
     FILE* file = fsbridge::fopen(pathLockFile, "a"); // empty lock file; created if it doesn't exist.
     if (file) fclose(file);
 
     try {
-        static boost::interprocess::file_lock lock(pathLockFile.string().c_str());
-        if (!lock.try_lock()) {
-            return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running."), strDataDir, _(PACKAGE_NAME)));
+        static std::map<std::string, std::unique_ptr<boost::interprocess::file_lock>> locks;
+        std::unique_ptr<boost::interprocess::file_lock>& lock = locks[pathLockFile.string()];
+        if (!lock)
+            lock.reset(new boost::interprocess::file_lock(pathLockFile.string().c_str()));
+        if (!lock->try_lock()) {
+            return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running."), directory.string(), _(PACKAGE_NAME)));
         }
         if (probeOnly) {
-            lock.unlock();
+            lock->unlock();
         }
     } catch(const boost::interprocess::interprocess_exception& e) {
-        return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running.") + " %s.", strDataDir, _(PACKAGE_NAME), e.what()));
+        return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running.") + " %s.", directory.string(), _(PACKAGE_NAME), e.what()));
     }
     return true;
+}
+
+static bool LockDataDirectory(bool probeOnly)
+{
+    if (!LockDirectory(GetDataDir(), probeOnly))
+        return false;
+    // Two nodes must not write the same block files either
+    return !gArgs.IsArgSet("-blocksdir") || LockDirectory(GetBlocksDir(), probeOnly);
 }
 
 bool AppInitSanityChecks()
@@ -1381,6 +1396,8 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         LogPrintf("Startup time: %s\n", DateTimeStrFormat("%Y-%m-%d %H:%M:%S", GetTime()));
     LogPrintf("Default data directory %s\n", GetDefaultDataDir().string());
     LogPrintf("Using data directory %s\n", GetDataDir().string());
+    if (gArgs.IsArgSet("-blocksdir"))
+        LogPrintf("Using blocks directory %s\n", GetBlocksDir().string());
     LogPrintf("Using config file %s\n", GetConfigFile(gArgs.GetArg("-conf", RAVEN_CONF_FILENAME)).string());
     LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", nMaxConnections, nFD);
 
@@ -1897,7 +1914,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
     }
     // ********************************************************* Step 10: import blocks
 
-    if (!CheckDiskSpace())
+    if (!CheckDiskSpace() || !CheckDiskSpace(0, true))
         return false;
 
     // Either install a handler to notify us when genesis activates, or set fHaveGenesis directly.
