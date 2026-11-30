@@ -314,7 +314,7 @@ UniValue sendmessage(const JSONRPCRequest& request) {
 
                 "\nArguments:\n"
                 "1. \"channel_name\"             (string, required) Name of the channel that you want to send a message with (message channel, administrator asset), if a non administrator asset name is given, the administrator '!' will be added to it\n"
-                "2. \"ipfs_hash\"                (string, required) The IPFS hash of the message\n"
+                "2. \"ipfs_hash\"                (string, required) The IPFS hash of the message, or a txid (64 hex characters)\n"
                 "3. \"expire_time\"              (numeric, optional) UTC timestamp of when the message expires\n"
 
                 "\nResult:[\n"
@@ -323,7 +323,8 @@ UniValue sendmessage(const JSONRPCRequest& request) {
 
                 "\nExamples:\n"
                 + HelpExampleCli("sendmessage", "\"ASSET_NAME!\" \"QmTqu3Lk3gmTsQVtjU7rYYM37EAW4xNmbuEAp2Mjr4AV7E\" 15863654")
-                + HelpExampleCli("sendmessage", "\"ASSET_NAME!\" \"QmTqu3Lk3gmTsQVtjU7rYYM37EAW4xNmbuEAp2Mjr4AV7E\" 15863654")
+                + HelpExampleCli("sendmessage", "\"ASSET_NAME!\" \"d4bc81b5ab45e5cd4ba1b5f4a1c56ef4d7c8c9a6f25ef1f2c9b0e7d3a1b2c3d4\"")
+                + HelpExampleRpc("sendmessage", "\"ASSET_NAME!\", \"QmTqu3Lk3gmTsQVtjU7rYYM37EAW4xNmbuEAp2Mjr4AV7E\", 15863654")
         );
 
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
