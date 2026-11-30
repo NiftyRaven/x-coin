@@ -898,6 +898,61 @@ void safe_advance(Iter& curr, const Iter& end, Incr n)
     std::advance(curr, n);
 };
 
+UniValue checkassetname(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 1)
+        throw std::runtime_error(
+                "checkassetname \"asset_name\"\n"
+                "\nTells whether an asset name is valid and whether it is still free.\n"
+
+                "\nArguments:\n"
+                "1. \"asset_name\"     (string, required) the name to check, with its prefix or suffix if it has one\n"
+
+                "\nResult:\n"
+                "{\n"
+                "  \"name\": \"xxxx\",      (string) the name that was checked\n"
+                "  \"valid\": true|false, (boolean) if the name follows the rules\n"
+                "  \"error\": \"xxxx\",     (string) what is wrong with it, only if it is not valid\n"
+                "  \"type\": \"xxxx\",      (string) ROOT, SUB, UNIQUE, OWNER, ... only if it is valid\n"
+                "  \"issued\": true|false, (boolean) if an asset with this name exists in the chain, only if the name is valid; see getassetdata\n"
+                "  \"pending\": true|false (boolean) if an unconfirmed transaction issues it, only if the name is valid\n"
+                "}\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("checkassetname", "\"ASSET_NAME\"")
+                + HelpExampleRpc("checkassetname", "\"ASSET_NAME\"")
+        );
+
+    const std::string name = request.params[0].get_str();
+    AssetType type;
+    std::string error;
+    const bool valid = IsAssetNameValid(name, type, error);
+
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("name", name));
+    result.push_back(Pair("valid", valid));
+    if (!valid) {
+        result.push_back(Pair("error", error));
+        return result;
+    }
+    result.push_back(Pair("type", AssetTypeToString(type)));
+
+    // An owner token is issued together with its asset and not stored on its own
+    std::string stored_name = name;
+    if (type == AssetType::OWNER)
+        stored_name.pop_back();
+
+    LOCK2(cs_main, mempool.cs);
+    auto currentActiveAssetCache = GetCurrentAssetCache();
+    if (!currentActiveAssetCache)
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "Asset cache isn't available.");
+
+    CNewAsset asset;
+    result.push_back(Pair("issued", currentActiveAssetCache->GetAssetMetaDataIfExists(stored_name, asset)));
+    result.push_back(Pair("pending", mempool.mapAssetToHash.count(stored_name) > 0));
+    return result;
+}
+
 UniValue getburnaddresses(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() != 0)
@@ -3330,6 +3385,7 @@ static const CRPCCommand commands[] =
     { "assets",   "getmainasset",               &getmainasset,               {"xaccount"}},
     { "assets",   "listassetbalancesbyaddress", &listassetbalancesbyaddress, {"address", "onlytotal", "count", "start"} },
     { "assets",   "getassetdata",               &getassetdata,               {"asset_name"}},
+    { "assets",   "checkassetname",             &checkassetname,             {"asset_name"}},
     { "assets",   "getburnaddresses",           &getburnaddresses,           {}},
     { "assets",   "listaddressesbyasset",       &listaddressesbyasset,       {"asset_name", "onlytotal", "count", "start"}},
 #ifdef ENABLE_WALLET

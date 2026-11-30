@@ -7,7 +7,7 @@
 """Testing asset use cases"""
 
 from test_framework.test_framework import RavenTestFramework
-from test_framework.util import assert_equal, assert_is_hash_string, assert_does_not_contain_key, assert_raises_rpc_error, JSONRPCException, Decimal
+from test_framework.util import assert_equal, assert_is_hash_string, assert_does_not_contain_key, assert_raises_rpc_error, JSONRPCException, Decimal, sync_blocks
 
 import string
 
@@ -377,6 +377,34 @@ class AssetTest(RavenTestFramework):
         assert burn["reissue_or_remint_asset"] in paid_to(n0.reissue("BURN_ADDR", 1, n0.getnewaddress())[0])
         n0.generate(1)
 
+    def check_names(self):
+        self.log.info("Checking checkassetname()...")
+        n0, n1 = self.nodes[0], self.nodes[1]
+
+        def check(node, name, asset_type, issued, pending):
+            assert_equal(node.checkassetname(name), {"name": name, "valid": True, "type": asset_type, "issued": issued, "pending": pending})
+
+        for name, reason in [("AB", "at least"), ("lower", "invalid characters"), ("A" * 33, "max length"), ("A" * 49, "max length of 48")]:
+            result = n0.checkassetname(name)
+            assert_equal(result["valid"], False)
+            assert "issued" not in result
+            assert reason in result["error"].lower(), result["error"]
+
+        check(n0, "NAME_CHECK", "ROOT", False, False)
+        check(n0, "#NAME_CHECK", "QUALIFIER", False, False)
+        check(n0, "$NAME_CHECK", "RESTRICTED", False, False)
+        n0.issue("NAME_CHECK")
+        check(n0, "NAME_CHECK", "ROOT", False, True)
+        check(n0, "NAME_CHECK!", "OWNER", False, True)
+        n0.generate(1)
+        sync_blocks([n0, n1])
+        for node in [n0, n1]:
+            check(node, "NAME_CHECK", "ROOT", True, False)
+            check(node, "NAME_CHECK!", "OWNER", True, False)
+            check(node, "NAME_CHECK/SUB", "SUB", False, False)
+            check(node, "NAME_CHECK#1", "UNIQUE", False, False)
+            check(node, "NAME_CHECK~MSG", "MSGCHANNEL", False, False)
+
     def run_test(self):
         self.activate_assets()
         self.help_text_regression()
@@ -387,6 +415,7 @@ class AssetTest(RavenTestFramework):
         self.db_corruption_regression()
         self.reissue_prec_change()
         self.burn_addresses()
+        self.check_names()
 
 
 if __name__ == '__main__':

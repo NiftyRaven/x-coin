@@ -206,10 +206,13 @@ bool IsAssetNameASubQualifier(const std::string& name)
 bool IsAssetNameValid(const std::string& name, AssetType& assetType, std::string& error)
 {
     // Do a max length check first to stop the possibility of a stack exhaustion.
-    if (name.length() > 48)
-        return false;
-
+    // We check for a value that is larger than the max asset name
     assetType = AssetType::INVALID;
+    if (name.length() > 48) {
+        error = "Name is greater than the max length of 48";
+        return false;
+    }
+
     if (std::regex_match(name, UNIQUE_INDICATOR))
     {
         bool ret = IsTypeCheckNameValid(AssetType::UNIQUE, name, error);
