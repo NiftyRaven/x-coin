@@ -32,6 +32,8 @@ class XRewardShare;
 class XRewardDividend;
 class XNodePage;
 class XSwap;
+class CoreMessagingBackend;
+class MessagingPage;
 
 QT_BEGIN_NAMESPACE
 class QModelIndex;
@@ -104,6 +106,8 @@ private:
     XRewardDividend *xRewardDividend;
     XNodePage *xNodePage;
     XSwap *xSwap;
+    CoreMessagingBackend *messagingBackend;
+    MessagingPage *messagingPage;
     /** XCOIN END */
 
 public Q_SLOTS:
@@ -169,9 +173,14 @@ public Q_SLOTS:
     void gotoMyNodePage();
     void gotoSwapPage();
 
+    /** Switch to the messages and channels page */
+    void gotoMessagingPage();
+
     /** XCOIN END */
 
 Q_SIGNALS:
+    /** Number of unread messages on message channels */
+    void unreadMessagesChanged(int count);
     /** Signal that we want to show the main window */
     void showNormalIfMinimized();
     /**  Fired when a message should be reported to the user */

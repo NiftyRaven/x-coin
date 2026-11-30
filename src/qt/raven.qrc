@@ -79,6 +79,8 @@
         <file alias="corvus-logo">res/icons/corvus-logo.png</file>
 	<file alias="restricted_asset">res/icons/restricted_asset.png</file>
 	<file alias="restricted_asset_selected">res/icons/restricted_asset_selected.png</file>
+        <file alias="messaging">res/icons/messaging.png</file>
+        <file alias="messaging_selected">res/icons/messaging_selected.png</file>
     </qresource>
     <qresource prefix="/movies">
         <file alias="spinner-000">res/movies/spinner-000.png</file>

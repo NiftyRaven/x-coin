@@ -275,6 +275,9 @@ public Q_SLOTS:
     /** Desktop notification for a lottery payout. Silent when the tray icon is hidden. */
     void lotteryPaid(const QString& summary);
 
+    /** Show the number of unread messages at the messaging button */
+    void setUnreadMessages(int count);
+
     /** Show the assets button if assets are active */
     void checkAssets();
 
@@ -311,6 +314,9 @@ private Q_SLOTS:
     void gotoMyNodePage();
     void gotoSwapPage();
     void onNavItemClicked(QTreeWidgetItem* item, int column);
+
+    /** Switch to the messages and channels page */
+    void gotoMessagingPage();
     /** XCOIN END */
 
 #endif // ENABLE_WALLET
