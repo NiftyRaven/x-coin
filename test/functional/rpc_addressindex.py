@@ -9,7 +9,7 @@
 import binascii
 import time
 from test_framework.test_framework import RavenTestFramework
-from test_framework.util import connect_nodes_bi, assert_equal
+from test_framework.util import connect_nodes_bi, assert_equal, assert_raises_rpc_error
 from test_framework.script import CScript, OP_HASH160, OP_EQUAL, OP_DUP, OP_EQUALVERIFY, OP_CHECKSIG
 from test_framework.mininode import CTransaction, CTxIn, CTxOut, COutPoint
 
@@ -341,6 +341,60 @@ class AddressIndexTest(RavenTestFramework):
         expected_tip_block_hash = self.nodes[1].getblockhash(267)
         assert_equal(utxos_with_info["height"], 267)
         assert_equal(utxos_with_info["hash"], expected_tip_block_hash)
+
+        self.log.info("Testing paged results...")
+        def pages(call, query, limit):
+            entries = []
+            while True:
+                page = call(dict(query, limit=limit, **({"after": entries[-1]} if entries else {})))
+                assert len(page) <= limit
+                entries += page
+                if len(page) < limit:
+                    return entries
+
+        node = self.nodes[1]
+        both = [address1, address2]
+        for addresses in [[address1], [address2], both]:
+            utxos = node.getaddressutxos({"addresses": addresses})
+            deltas = node.getaddressdeltas({"addresses": addresses})
+            assert len(deltas) > 0
+            for limit in [1, 2, 3, 1000]:
+                assert_equal(pages(node.getaddressutxos, {"addresses": addresses}, limit), utxos)
+                paged = pages(node.getaddressdeltas, {"addresses": addresses}, limit)
+                assert_equal([d["height"] for d in paged], sorted(d["height"] for d in deltas))
+                assert_equal(len(paged), len(deltas))
+                for delta in deltas:
+                    assert delta in paged
+        heights = [d["height"] for d in node.getaddressdeltas({"addresses": [address2]})]
+        query = {"addresses": [address2], "start": heights[0], "end": heights[1]}
+        assert_equal(pages(node.getaddressdeltas, query, 1), node.getaddressdeltas(query))
+        info = node.getaddressdeltas(dict(query, chainInfo=True, limit=1, after=node.getaddressdeltas(query)[0]))
+        assert_equal(info["start"]["height"], heights[0])
+        assert_equal(info["deltas"], node.getaddressdeltas(query)[1:2])
+        utxo = node.getaddressutxos({"addresses": [address2]})[0]
+        assert_raises_rpc_error(-8, "limit must be a positive number", node.getaddressutxos, {"addresses": [address2], "limit": 0})
+        assert_raises_rpc_error(-8, "limit must be a positive number", node.getaddressdeltas, {"addresses": [address2], "limit": "1"})
+        assert_raises_rpc_error(-8, "last entry of the previous page", node.getaddressutxos, {"addresses": [address2], "after": utxo["txid"]})
+        assert_raises_rpc_error(-8, "after needs height, txid, index", node.getaddressdeltas, {"addresses": [address2], "after": utxo})
+
+        self.log.info("Testing that a height range covers every asset...")
+        self.nodes[0].generate(440 - self.nodes[0].getblockcount())  # assets are active
+        asset_address = self.nodes[0].getnewaddress()
+        txids = []
+        for name in ["AAAA", "BBBB"]:
+            txids.append(self.nodes[0].issue(name, 10, asset_address)[0])
+        self.nodes[0].generate(1)
+        low = self.nodes[0].getblockcount()
+        later = [self.nodes[0].transfer(name, 1, asset_address)[0] for name in ["AAAA", "BBBB"]]
+        self.nodes[0].generate(1)
+        self.sync_all()
+        for node in self.nodes[1:2]:
+            assert_equal(set(node.getaddresstxids({"addresses": [asset_address], "start": low, "end": low}, True)), set(txids))
+            assert_equal(set(node.getaddresstxids({"addresses": [asset_address], "start": low, "end": low + 1}, True)), set(txids + later))
+            assert_equal(set(node.getaddresstxids({"addresses": [asset_address], "start": low + 1, "end": low + 1}, True)), set(later))
+            assets = {"addresses": [asset_address], "assetName": "*"}
+            assert_equal(len(node.getaddressutxos(assets)), 4)
+            assert_equal(pages(node.getaddressutxos, assets, 1), node.getaddressutxos(assets))
 
         self.log.info("All Tests Passed")
 
