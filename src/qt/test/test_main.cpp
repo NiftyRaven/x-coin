@@ -17,6 +17,7 @@
 #include "lotterychartstests.h"
 
 #ifdef ENABLE_WALLET
+#include "messagingtests.h"
 #include "paymentservertests.h"
 #include "wallettests.h"
 #include "assetareatests.h"
@@ -132,6 +133,10 @@ int main(int argc, char *argv[])
     }
     AssetAreaTests test6;
     if (QTest::qExec(&test6) != 0) {
+        fInvalid = true;
+    }
+    MessagingTests testMessaging;
+    if (QTest::qExec(&testMessaging) != 0) {
         fInvalid = true;
     }
 #endif
