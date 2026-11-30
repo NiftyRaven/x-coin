@@ -81,7 +81,7 @@ class MessagingTest(RavenTestFramework):
         assert_equal(0, len(n1_messages))
 
         # n0 sends more messages on channels one and two
-        n0.sendmessage(channel_one, ipfs_hash)
+        txid = n0.sendmessage(channel_one, ipfs_hash)[0]
         n0.sendmessage(channel_two, ipfs_hash)
         n0.generate(1)
         self.sync_all()
@@ -95,6 +95,18 @@ class MessagingTest(RavenTestFramework):
         n1.clearmessages()
         n1_messages = n1.viewallmessages()
         assert_equal(0, len(n1_messages))
+
+        # a txid is a message too
+        assert "txid (64 hex characters)" in n0.help("sendmessage")
+        n0.sendmessage(channel_one, txid)
+        n0.generate(1)
+        self.sync_all()
+        n1_messages = n1.viewallmessages()
+        assert_equal(1, len(n1_messages))
+        assert_contains_pair("Message", txid, n1_messages[0])
+        n1.clearmessages()
+        assert_raises_rpc_error(-32602, "Invalid IPFS/Txid hash", n0.sendmessage, channel_one, "z" * 64)
+        assert_raises_rpc_error(-32602, "must be 64 characters", n0.sendmessage, channel_one, txid[:-1])
 
         # n1 unsubscribes
         n1.unsubscribefromchannel(owner_name)
