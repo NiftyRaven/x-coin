@@ -3,18 +3,30 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "assets/assets.h"
 #include "base58.h"
 #include "chain.h"
+#include "coins.h"
+#include "consensus/consensus.h"
+#include "keystore.h"
+#include "policy/fees.h"
+#include "policy/policy.h"
 #include "rpc/safemode.h"
 #include "rpc/server.h"
 #include "init.h"
 #include "validation.h"
 #include "script/script.h"
+#include "script/sign.h"
 #include "script/standard.h"
 #include "sync.h"
+#include "txdb.h"
+#include "txmempool.h"
 #include "util.h"
+#include "utilmoneystr.h"
 #include "utiltime.h"
 #include "wallet.h"
+#include "wallet/coincontrol.h"
+#include "wallet/fees.h"
 #include "merkleblock.h"
 #include "core_io.h"
 
@@ -25,6 +37,7 @@
 
 #include <boost/algorithm/string.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
+#include <boost/thread.hpp>
 
 #include <univalue.h>
 
@@ -286,6 +299,232 @@ UniValue importaddress(const JSONRPCRequest& request)
     }
 
     return NullUniValue;
+}
+
+extern UniValue sendrawtransaction(const JSONRPCRequest& request);
+extern UniValue UnitValueFromAmount(const CAmount& amount, const std::string asset_name);
+
+//! Enough inputs for a transaction of about 75 kB, below the standard limit of 100 kB
+static const size_t SWEEP_MAX_INPUTS = 500;
+
+UniValue sweepprivkey(const JSONRPCRequest& request)
+{
+    CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "sweepprivkey \"privkey\" ( \"to_address\" )\n"
+            "\nSends all coins and assets of a private key to an address of this wallet. The key is not added to the wallet,\n"
+            "so nothing is left on a key that someone else may know, like that of a paper wallet.\n"
+            "Finds the outputs that pay to the public key or to its address, by a scan of the UTXO set which takes a while.\n"
+            "The fee is paid from the coins of the key. Assets that may not be moved, because the asset or the address\n"
+            "is frozen or the new address does not meet the verifier of a restricted asset, are left where they are.\n"
+            "Sends one transaction with at most " + std::to_string(SWEEP_MAX_INPUTS) + " inputs; call it again if there are outputs remaining.\n"
+            "\nArguments:\n"
+            "1. \"privkey\"      (string, required) The private key (see dumpprivkey)\n"
+            "2. \"to_address\"   (string, optional) The address to send to, by default a new one of this wallet\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"txid\": \"hash\",            (string) The transaction id\n"
+            "  \"address\": \"address\",      (string) The address everything was sent to\n"
+            "  \"inputs\": n,               (numeric) The number of outputs that were swept\n"
+            "  \"amount\": x.xxx,           (numeric) The amount in " + CURRENCY_UNIT + " that was sent, without the fee\n"
+            "  \"fee\": x.xxx,              (numeric) The fee in " + CURRENCY_UNIT + "\n"
+            "  \"assets\": {                (json object) The assets that were sent\n"
+            "    \"name\": x.xxx, ...\n"
+            "  },\n"
+            "  \"skipped\": {               (json object) The assets that were left, and why\n"
+            "    \"name\": \"reason\", ...\n"
+            "  },\n"
+            "  \"remaining\": n             (numeric) The number of outputs left for the next call\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("sweepprivkey", "\"myprivkey\"")
+            + HelpExampleRpc("sweepprivkey", "\"myprivkey\"")
+        );
+
+    ObserveSafeMode();
+
+    CRavenSecret vchSecret;
+    if (!vchSecret.SetString(request.params[0].get_str()))
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid private key encoding");
+    const CKey key = vchSecret.GetKey();
+    if (!key.IsValid())
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Private key outside allowed range");
+    const CPubKey pubkey = key.GetPubKey();
+    const CKeyID keyID = pubkey.GetID();
+
+    CTxDestination dest;
+    if (!request.params[1].isNull()) {
+        dest = DecodeDestination(request.params[1].get_str());
+        if (!IsValidDestination(dest))
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Raven address");
+        LOCK2(cs_main, pwallet->cs_wallet);
+        if (IsMine(*pwallet, dest) != ISMINE_SPENDABLE)
+            throw JSONRPCError(RPC_WALLET_ERROR, "The address is not one this wallet can spend from");
+        if (dest == CTxDestination(keyID))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "The address is the one of the private key");
+    }
+
+    // Find the outputs of the key
+    std::unique_ptr<CCoinsViewCursor> cursor;
+    {
+        LOCK(cs_main);
+        FlushStateToDisk();
+        cursor.reset(pcoinsdbview->Cursor());
+    }
+    std::vector<std::pair<COutPoint, Coin>> found;
+    for (; cursor->Valid(); cursor->Next()) {
+        boost::this_thread::interruption_point();
+        COutPoint outpoint;
+        Coin coin;
+        if (!cursor->GetKey(outpoint) || !cursor->GetValue(coin))
+            throw JSONRPCError(RPC_DATABASE_ERROR, "Unable to read UTXO set");
+        const CScript& script = coin.out.scriptPubKey;
+        // Cheap test first, hardly any output has anything to do with the key
+        if (std::search(script.begin(), script.end(), keyID.begin(), keyID.end()) == script.end() &&
+            std::search(script.begin(), script.end(), pubkey.begin(), pubkey.end()) == script.end())
+            continue;
+        CTxDestination coin_dest;
+        if (ExtractDestination(script, coin_dest) && coin_dest == CTxDestination(keyID))
+            found.emplace_back(outpoint, coin);
+    }
+
+    LOCK2(cs_main, pwallet->cs_wallet);
+
+    // The key may be locked out of some assets
+    UniValue skipped(UniValue::VOBJ);
+    std::set<std::string> skippedAssets;
+    auto canMove = [&](const std::string& name) {
+        if (!IsAssetNameAnRestricted(name))
+            return true;
+        if (skippedAssets.count(name))
+            return false;
+        std::string reason;
+        CNullAssetTxVerifierString verifier;
+        if (passets->CheckForGlobalRestriction(name, true))
+            reason = "the asset is frozen";
+        else if (passets->CheckForAddressRestriction(name, EncodeDestination(keyID), true))
+            reason = "the address is frozen";
+        else if (!passets->GetAssetVerifierStringIfExists(name, verifier))
+            reason = "the verifier is not known";
+        else if (!IsValidDestination(dest))
+            reason = "to_address is needed, it has to meet the verifier";
+        else if (!ContextualCheckVerifierString(passets, verifier.verifier_string, EncodeDestination(dest), reason) && reason.empty())
+            reason = "the address does not meet the verifier";
+        if (reason.empty())
+            return true;
+        skippedAssets.insert(name);
+        skipped.push_back(Pair(name, reason));
+        return false;
+    };
+
+    std::vector<std::pair<COutPoint, Coin>> coins, assetCoins;
+    for (const auto& item : found) {
+        const Coin& coin = pcoinsTip->AccessCoin(item.first);
+        if (coin.IsSpent() || mempool.isSpent(item.first))
+            continue;
+        if (coin.IsCoinBase() && chainActive.Height() + 1 - (int)coin.nHeight < COINBASE_MATURITY)
+            continue;
+        CAssetOutputEntry data;
+        if (!coin.IsAsset())
+            coins.push_back(item);
+        else if (GetAssetData(coin.out.scriptPubKey, data) && canMove(data.assetName))
+            assetCoins.push_back(item);
+    }
+    if (coins.empty() && assetCoins.empty())
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, skippedAssets.empty() ? "The private key has no confirmed coins or assets" : "The private key has no coins, and no assets that can be moved");
+
+    // The largest coins come first, they pay the fee for the assets
+    std::sort(coins.begin(), coins.end(), [](const std::pair<COutPoint, Coin>& a, const std::pair<COutPoint, Coin>& b) {
+        return a.second.out.nValue > b.second.out.nValue;
+    });
+    const size_t coinsFirst = std::min<size_t>(coins.size(), 10);
+    std::vector<std::pair<COutPoint, Coin>> inputs(coins.begin(), coins.begin() + coinsFirst);
+    inputs.insert(inputs.end(), assetCoins.begin(), assetCoins.end());
+    inputs.insert(inputs.end(), coins.begin() + coinsFirst, coins.end());
+    const size_t remaining = inputs.size() > SWEEP_MAX_INPUTS ? inputs.size() - SWEEP_MAX_INPUTS : 0;
+    inputs.resize(inputs.size() - remaining);
+
+    EnsureWalletIsUnlocked(pwallet);
+    if (!IsValidDestination(dest)) {
+        CPubKey newKey;
+        if (!pwallet->GetKeyFromPool(newKey))
+            throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+        dest = newKey.GetID();
+    }
+    const CScript destScript = GetScriptForDestination(dest);
+
+    CMutableTransaction mtx;
+    CAmount total = 0;
+    std::map<std::string, CAmount> assets;
+    for (const auto& item : inputs) {
+        mtx.vin.emplace_back(item.first);
+        CAssetOutputEntry data;
+        if (item.second.IsAsset() && GetAssetData(item.second.out.scriptPubKey, data))
+            assets[data.assetName] += data.nAmount;
+        else
+            total += item.second.out.nValue;
+    }
+    UniValue assetResult(UniValue::VOBJ);
+    for (const auto& asset : assets) {
+        CScript script = destScript;
+        CAssetTransfer(asset.first, asset.second).ConstructTransaction(script);
+        mtx.vout.emplace_back(0, script);
+        assetResult.push_back(Pair(asset.first, UnitValueFromAmount(asset.second, asset.first)));
+    }
+    mtx.vout.emplace_back(total, destScript);
+
+    CBasicKeyStore keystore;
+    keystore.AddKey(key);
+    auto sign = [&]() {
+        const CTransaction tx(mtx);
+        for (size_t i = 0; i < inputs.size(); i++) {
+            SignatureData sigdata;
+            if (!ProduceSignature(TransactionSignatureCreator(&keystore, &tx, i, inputs[i].second.out.nValue, SIGHASH_ALL), inputs[i].second.out.scriptPubKey, sigdata))
+                throw JSONRPCError(RPC_WALLET_ERROR, "Signing transaction failed");
+            UpdateTransaction(mtx, i, sigdata);
+        }
+    };
+
+    // Sign once for the size, and again with the fee. A signature can be two bytes longer.
+    sign();
+    const size_t size = GetVirtualTransactionSize(CTransaction(mtx)) + 2 * inputs.size();
+    CAmount fee = GetMinimumFee(size, CCoinControl(), ::mempool, ::feeEstimator, nullptr);
+    if (total < fee)
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, strprintf("The private key has %s %s and the fee is %s. Send some to %s first.", FormatMoney(total), CURRENCY_UNIT, FormatMoney(fee), EncodeDestination(keyID)));
+    mtx.vout.back().nValue = total - fee;
+    if (IsDust(mtx.vout.back(), ::dustRelayFee)) {
+        if (assets.empty())
+            throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "The coins of the private key are worth less than the fee to move them");
+        fee = total;
+        mtx.vout.pop_back();
+    }
+    for (CTxIn& in : mtx.vin)
+        in.scriptSig.clear();
+    sign();
+
+    if (request.params[1].isNull())
+        pwallet->SetAddressBook(dest, "", "receive");
+
+    JSONRPCRequest send;
+    send.params.setArray();
+    send.params.push_back(EncodeHexTx(CTransaction(mtx)));
+    const UniValue txid = sendrawtransaction(send);
+
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("txid", txid));
+    result.push_back(Pair("address", EncodeDestination(dest)));
+    result.push_back(Pair("inputs", (uint64_t)inputs.size()));
+    result.push_back(Pair("amount", ValueFromAmount(total - fee)));
+    result.push_back(Pair("fee", ValueFromAmount(fee)));
+    result.push_back(Pair("assets", assetResult));
+    result.push_back(Pair("skipped", skipped));
+    result.push_back(Pair("remaining", (uint64_t)remaining));
+    return result;
 }
 
 UniValue removewatchonly(const JSONRPCRequest& request)
