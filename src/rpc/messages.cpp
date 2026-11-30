@@ -258,6 +258,57 @@ UniValue setmessagestatus(const JSONRPCRequest& request) {
     throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid status, must be one of READ, UNREAD, SPAM, HIDDEN");
 }
 
+UniValue scanmessages(const JSONRPCRequest& request) {
+    if (request.fHelp || !AreMessagesDeployed() || request.params.size() > 2)
+        throw std::runtime_error(
+                "scanmessages ( \"channel_name\" start_height )\n"
+                + MessageActivationWarning() +
+                "\nRead the blocks for messages that were sent before the channel was subscribed to\n"
+                "Messages that have expired are not found, and the scan may take long. It fails on a pruned node.\n"
+
+                "\nArguments:\n"
+                "1. \"channel_name\"     (string, optional, default=\"\") The channel to look for, it must be subscribed to. All subscribed channels if it is empty\n"
+                "2. start_height         (number, optional, default=0) The height of the block to start with\n"
+
+                "\nResult:\n"
+                "n                       (number) How many messages were added\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("scanmessages", "")
+                + HelpExampleCli("scanmessages", "\"ASSET_NAME!\" 1100000")
+                + HelpExampleRpc("scanmessages", "\"ASSET_NAME!\", 1100000")
+        );
+
+    EnsureMessagingIsAvailable();
+
+    std::set<std::string> setChannels = GetSubscribedChannels();
+    if (!request.params[0].isNull() && !request.params[0].get_str().empty()) {
+        std::string channel_name;
+        std::string strError;
+        if (!GetChannelName(request.params[0].get_str(), channel_name, strError))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strError);
+        if (!setChannels.count(channel_name))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Not subscribed to channel: " + channel_name);
+        setChannels = {channel_name};
+    }
+
+    int nStartHeight = 0;
+    if (!request.params[1].isNull())
+        nStartHeight = request.params[1].get_int();
+    {
+        LOCK(cs_main);
+        if (nStartHeight < 0 || nStartHeight > chainActive.Height())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Block height out of range");
+    }
+
+    int nFound = 0;
+    std::string strError;
+    if (!ScanForMessages(setChannels, nStartHeight, nFound, strError))
+        throw JSONRPCError(RPC_MISC_ERROR, strError);
+
+    return nFound;
+}
+
 #ifdef ENABLE_WALLET
 UniValue sendmessage(const JSONRPCRequest& request) {
     if (request.fHelp || !AreMessagesDeployed() || request.params.size() < 2 || request.params.size() > 3)
@@ -352,6 +403,43 @@ UniValue sendmessage(const JSONRPCRequest& request) {
     UniValue result(UniValue::VARR);
     result.push_back(txid);
     return result;
+}
+
+UniValue scanmessagechannels(const JSONRPCRequest& request) {
+    if (request.fHelp || !AreMessagesDeployed() || request.params.size() != 0)
+        throw std::runtime_error(
+                "scanmessagechannels\n"
+                + MessageActivationWarning() +
+                "\nRead the blocks for assets that were sent to this wallet, and subscribe to their channels\n"
+                "This is done once when the message database is created. The scan may take long, and it fails on a pruned node.\n"
+
+                "\nResult:[\n"
+                "\"Asset Name\"                      (string) The channels that were subscribed to\n"
+                "\n]\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("scanmessagechannels", "")
+                + HelpExampleRpc("scanmessagechannels", "")
+        );
+
+    CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    EnsureMessagingIsAvailable();
+
+    const std::set<std::string> setBefore = GetSubscribedChannels();
+    std::string strError;
+    if (!ScanForMessageChannels(pwallet, strError))
+        throw JSONRPCError(RPC_MISC_ERROR, strError);
+
+    UniValue channels(UniValue::VARR);
+    for (const auto& name : GetSubscribedChannels()) {
+        if (!setBefore.count(name))
+            channels.push_back(name);
+    }
+    return channels;
 }
 
 UniValue viewmytaggedaddresses(const JSONRPCRequest& request) {
@@ -453,9 +541,11 @@ static const CRPCCommand commands[] =
             { "messages",       "unsubscribefromchannel",     &unsubscribefromchannel,     {"channel_name"}},
 #ifdef ENABLE_WALLET
             { "messages",       "sendmessage",                &sendmessage,                {"channel", "ipfs_hash", "expire_time"}},
+            { "messages",       "scanmessagechannels",        &scanmessagechannels,        {}},
 #endif
             { "messages",       "clearmessages",              &clearmessages,              {}},
             { "messages",       "setmessagestatus",           &setmessagestatus,           {"txid", "vout", "status"}},
+            { "messages",       "scanmessages",               &scanmessages,               {"channel_name", "start_height"}},
     };
 
 void RegisterMessageRPCCommands(CRPCTable &t)

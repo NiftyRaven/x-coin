@@ -216,10 +216,71 @@ class MessagingTest(RavenTestFramework):
         assert_equal(1, len(n1.viewallmessages()))
         self.reconnect_node_1()
 
+    def test_scan(self):
+        self.log.info("Testing the scans for messages and channels...")
+        n0, n2 = self.nodes[0], self.nodes[2]
+        ipfs_hash = "QmZPGfJojdTzaqCWJu2m3krark38X1rqEHBo4SjeqHKB26"
+
+        n0.issue("SCAN", 100)
+        n0.generate(1)
+        n0.issue("SCAN~NEWS")
+        n0.generate(1)
+        # node 2 isn't subscribed to anything
+        self.sync_all()
+        assert_equal([], n2.viewallmessagechannels())
+        # a transfer of the token with a message to another address is not a message
+        n0.transfer("SCAN~NEWS", 1, n0.getnewaddress(), ipfs_hash)
+        n0.generate(1)
+        txid = n0.sendmessage("SCAN~NEWS", ipfs_hash)[0]
+        n0.generate(1)
+        height = n0.getblockcount()
+        owner_txid = n0.sendmessage("SCAN", ipfs_hash)[0]
+        n0.generate(1)
+        self.sync_all()
+        assert_equal([], n2.viewallmessages())
+
+        assert_raises_rpc_error(-8, "Not subscribed to channel: SCAN~NEWS", n2.scanmessages, "SCAN~NEWS")
+        assert_equal(0, n2.scanmessages())
+        n2.subscribetochannel("SCAN~NEWS")
+        n2.subscribetochannel("SCAN")
+        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "SCAN~NEWS", n2.getblockcount() + 1)
+        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "SCAN~NEWS", -1)
+        assert_equal(0, n2.scanmessages("SCAN~NEWS", height + 1))
+        assert_equal(1, n2.scanmessages("SCAN~NEWS", height))
+        assert_equal(txid, n2.viewallmessages()[0]["Txid"])
+        assert_equal(height, n2.viewallmessages()[0]["Block Height"])
+        assert_equal(n0.getblock(n0.getblockhash(height))['time'], n2.viewallmessages()[0]["Timestamp"])
+        # what is stored isn't found again, and keeps its status
+        n2.setmessagestatus(txid, n2.viewallmessages()[0]["Vout"], "HIDDEN")
+        assert_equal(1, n2.scanmessages())
+        assert_equal({txid: "HIDDEN", owner_txid: "UNREAD"}, {m["Txid"]: m["Status"] for m in n2.viewallmessages()})
+        assert_equal(0, n2.scanmessages())
+        assert_equal("Erased 2 Messages from the database and cache", n2.clearmessages())
+        assert_equal(2, n2.scanmessages())
+        # the same as what node 0 stored when the blocks were connected
+        assert_equal([m for m in n0.viewallmessages() if m["Asset Name"].startswith("SCAN")], n2.viewallmessages())
+
+        # a wallet finds the channels of the assets that it was sent
+        n2.unsubscribefromchannel("SCAN")
+        n2.unsubscribefromchannel("SCAN~NEWS")
+        n0.transfer("SCAN", 10, n2.getnewaddress())
+        n0.generate(1)
+        self.sync_all()
+        assert_equal(["SCAN!"], n2.viewallmessagechannels())
+        n2.unsubscribefromchannel("SCAN")
+        assert_equal([], n2.scanmessagechannels())  # the address can't subscribe the wallet again
+        before = n0.viewallmessagechannels()
+        for name in before:
+            n0.unsubscribefromchannel(name)
+        assert_equal(before, n0.scanmessagechannels())
+        assert_equal(before, n0.viewallmessagechannels())
+        assert_equal([], n0.scanmessagechannels())
+
     def run_test(self):
         self.activate_messaging()
         self.test_messaging()
         self.test_status()
+        self.test_scan()
 
 
 if __name__ == '__main__':

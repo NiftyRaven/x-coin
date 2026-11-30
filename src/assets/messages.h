@@ -11,6 +11,7 @@
 #include <sync.h>
 #include <uint256.h>
 
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -89,8 +90,20 @@ int ClearMessages();
  */
 bool GetChannelName(const std::string& name, std::string& channel, std::string& strError);
 
+/** Called after each block of a scan with its height and the height of the tip. The scan stops if it returns false. */
+typedef std::function<bool(int nHeight, int nTipHeight)> MessageScanProgress;
+
+/**
+ * Read the blocks from nStartHeight for messages of the given channels that are not stored, and store them. A message is
+ * taken under the same conditions as when its block is connected. Takes no lock while it reads the blocks.
+ */
+bool ScanForMessages(const std::set<std::string>& setChannels, int nStartHeight, int& nFound, std::string& strError, const MessageScanProgress& progress = MessageScanProgress());
+
 #ifdef ENABLE_WALLET
-bool ScanForMessageChannels(std::string& strError);
+class CWallet;
+
+/** Read the blocks for assets that were sent to the wallet, and subscribe to their channels. Takes no lock while it reads the blocks. */
+bool ScanForMessageChannels(CWallet* pwallet, std::string& strError, const MessageScanProgress& progress = MessageScanProgress());
 #endif
 bool IsAddressSeen(const std::string &address); // Has this address already been sent an asset before
 void AddAddressSeen(const std::string &address);

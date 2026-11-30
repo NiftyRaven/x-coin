@@ -7,6 +7,8 @@
 #include <utilstrencodings.h>
 #include <validation.h>
 #include <chainparams.h>
+#include <init.h>
+#include <undo.h>
 #include <wallet/wallet.h>
 #include <script/ismine.h>
 #include <base58.h>
@@ -368,82 +370,217 @@ bool GetChannelName(const std::string& name, std::string& channel, std::string& 
     return true;
 }
 
-#ifdef ENABLE_WALLET
-bool ScanForMessageChannels(std::string& strError)
+/** The first block that can contain an asset */
+static int GetFirstAssetHeight()
 {
-    LOCK2(cs_messaging, cs_main);
+    return GetParams().GetAssetActivationHeight();
+}
 
-    LogPrintf("%s : Start Scanning For Message Channels\n", __func__);
+/** The first block that can contain a message */
+static int GetFirstMessageHeight()
+{
+    return std::max<int>(GetFirstAssetHeight(), GetParams().MessagingActivationBlock());
+}
 
-    if (vpwallets.size() == 0) {
-        strError = "Wallet isn't active on this client. Can't scan for MsgChannels";
-        return false;
+/**
+ * Read the blocks of the active chain one after the other, from the given height to the tip.
+ * Only fnBlock takes locks, so that a scan of the whole chain doesn't stop the node.
+ */
+static bool ScanBlocks(int nStartHeight, bool fUndo, std::string& strError, const MessageScanProgress& progress,
+                       const std::function<bool(const CBlockIndex* pindex, const CBlock& block, const CBlockUndo& undo)>& fnBlock)
+{
+    const CBlockIndex* pindex = nullptr;
+    {
+        LOCK(cs_main);
+        pindex = chainActive[std::max(nStartHeight, 0)];
     }
 
-    CBlockIndex* blockIndex = chainActive[GetParams().GetAssetActivationHeight()];
+    while (pindex) {
+        if (ShutdownRequested()) {
+            strError = "Scan interrupted by the shutdown";
+            return false;
+        }
 
-    while (blockIndex) {
+        CDiskBlockPos posUndo;
+        {
+            LOCK(cs_main);
+            if (!(pindex->nStatus & BLOCK_HAVE_DATA) || (fUndo && pindex->pprev && !(pindex->nStatus & BLOCK_HAVE_UNDO))) {
+                strError = strprintf("Block %d is not on disk (pruned)", pindex->nHeight);
+                return false;
+            }
+            posUndo = pindex->GetUndoPos();
+        }
+
         CBlock block;
-        if (!ReadBlockFromDisk(block, blockIndex, GetParams().GetConsensus())) {
+        if (!ReadBlockFromDisk(block, pindex, GetParams().GetConsensus())) {
             strError = "Block not found on disk";
             return false;
         }
 
-        for (const auto& tx : block.vtx) {
-
-            auto ptx = tx.get();
-            if (!ptx) {
-                strError = "Failed to get transaction pointer";
+        CBlockUndo undo;
+        if (fUndo && pindex->pprev) {
+            if (!UndoReadFromDisk(undo, posUndo, pindex->pprev->GetBlockHash()) || undo.vtxundo.size() + 1 != block.vtx.size()) {
+                strError = "Undo data of a block not found on disk";
                 return false;
             }
+        }
 
-            for (auto out : ptx->vout) {
-                int nType = -1;
-                bool fOwner = false;
-                if (vpwallets[0]->IsMine(out) == ISMINE_SPENDABLE) { // Is the out mine
-                    if (out.scriptPubKey.IsAssetScript(nType, fOwner)) {
-                        CAssetOutputEntry assetData;
-                        // Get the asset data from the script
-                        if (GetAssetData(out.scriptPubKey, assetData)) {
-                            AssetType type;
-                            IsAssetNameValid(assetData.assetName, type);
+        if (!fnBlock(pindex, block, undo)) {
+            strError = "Failed to read the transactions of a block";
+            return false;
+        }
 
-                            if (assetData.type == TX_TRANSFER_ASSET) {
-                                if (type == AssetType::MSGCHANNEL || type == AssetType::OWNER) { // Subscribe to any channels or owner tokens you own
-                                    AddChannel(assetData.assetName);
-                                    AddAddressSeen(EncodeDestination(assetData.destination));
-                                } else if (type == AssetType::ROOT || type == AssetType::SUB) { // Subscribe to any assets you are sent, if they are sent to a new address
-                                    if (!IsChannelSubscribed(assetData.assetName + OWNER_TAG)) {
-                                        if (!IsAddressSeen(EncodeDestination(assetData.destination))) {
-                                            AddChannel(assetData.assetName + OWNER_TAG);
-                                            AddAddressSeen(EncodeDestination(assetData.destination));
-                                        }
-                                    }
-                                }
-                            } else if (assetData.type == TX_NEW_ASSET || assetData.type == TX_REISSUE_ASSET) {
-                                if (fOwner || type == AssetType::MSGCHANNEL) {
-                                    AddChannel(assetData.assetName);
-                                    AddAddressSeen(EncodeDestination(assetData.destination));
-                                } else if (type == AssetType::ROOT || type == AssetType::SUB || type == AssetType::RESTRICTED) {
-                                    AddChannel(assetData.assetName + "!");
-                                    AddAddressSeen(EncodeDestination(assetData.destination));
-                                }
-                            }
-                        } else {
-                            LogPrintf("%s : Failed to get GetAssetData call\n", __func__);
+        const int nHeight = pindex->nHeight;
+        int nTipHeight = 0;
+        {
+            LOCK(cs_main);
+            // If the block was disconnected meanwhile, go on after the last block that it has in common with the chain
+            pindex = chainActive.Next(chainActive.Contains(pindex) ? pindex : chainActive.FindFork(pindex));
+            nTipHeight = chainActive.Height();
+        }
+
+        if (progress && !progress(nHeight, nTipHeight)) {
+            strError = "Scan cancelled";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool ScanForMessages(const std::set<std::string>& setChannels, int nStartHeight, int& nFound, std::string& strError, const MessageScanProgress& progress)
+{
+    nFound = 0;
+
+    return ScanBlocks(std::max(nStartHeight, GetFirstMessageHeight()), true, strError, progress,
+        [&setChannels, &nFound](const CBlockIndex* pindex, const CBlock& block, const CBlockUndo& undo) {
+            std::vector<CMessage> vMessages;
+            const int64_t nNow = GetTime();
+
+            // The first transaction is the coinbase, it has no undo data
+            for (size_t i = 1; i < block.vtx.size(); i++) {
+                const CTransaction& tx = *block.vtx[i];
+                std::map<std::string, std::string> mapAddresses; // of the first input of each asset
+                bool fInputsRead = false;
+
+                for (size_t n = 0; n < tx.vout.size(); n++) {
+                    int nType = 0;
+                    bool fOwner = false;
+                    if (!tx.vout[n].scriptPubKey.IsAssetScript(nType, fOwner) || nType != TX_TRANSFER_ASSET)
+                        continue;
+
+                    CAssetTransfer transfer;
+                    std::string address;
+                    if (!TransferAssetFromScript(tx.vout[n].scriptPubKey, transfer, address))
+                        return false;
+
+                    if (transfer.message.empty() || !setChannels.count(transfer.strName))
+                        continue;
+
+                    // The same rule as in CheckTxAssets: not expired, and sent back to the address it came from
+                    if (transfer.nExpireTime != 0 && transfer.nExpireTime <= nNow)
+                        continue;
+
+                    if (!fInputsRead) {
+                        fInputsRead = true;
+                        for (const Coin& coin : undo.vtxundo[i - 1].vprevout) {
+                            CAssetOutputEntry data;
+                            if (coin.IsAsset() && GetAssetData(coin.out.scriptPubKey, data))
+                                mapAddresses.insert(std::make_pair(data.assetName, EncodeDestination(data.destination)));
+                        }
+                    }
+
+                    auto it = mapAddresses.find(transfer.strName);
+                    if (it == mapAddresses.end() || it->second != address)
+                        continue;
+
+                    CMessage message(COutPoint(tx.GetHash(), n), transfer.strName, transfer.message, transfer.nExpireTime, block.nTime);
+                    message.nBlockHeight = pindex->nHeight;
+                    vMessages.push_back(message);
+                }
+            }
+
+            if (!vMessages.empty()) {
+                LOCK2(cs_main, cs_messaging);
+                // The block may have been disconnected since it was read
+                if (chainActive.Contains(pindex)) {
+                    for (const CMessage& message : vMessages) {
+                        CMessage known;
+                        if (mapDirtyMessagesOrphaned.count(message.out) || !GetMessage(message.out, known) || known.status == MessageStatus::ORPHAN) {
+                            AddMessage(message);
+                            nFound++;
                         }
                     }
                 }
             }
-        }
-        blockIndex = chainActive[blockIndex->nHeight + 1];
+            return true;
+        });
+}
+
+#ifdef ENABLE_WALLET
+bool ScanForMessageChannels(CWallet* pwallet, std::string& strError, const MessageScanProgress& progress)
+{
+    LogPrintf("%s : Start Scanning For Message Channels\n", __func__);
+
+    if (!pwallet) {
+        strError = "Wallet isn't active on this client. Can't scan for MsgChannels";
+        return false;
     }
 
-    LogPrintf("%s : Finished Scanning For Message Channels. Subscribed Messages Channels Found: %u\n", __func__, setDirtyChannelsAdd.size());
-    for (auto item : setDirtyChannelsAdd) {
-        LogPrintf("%s, ",item);
-    }
-    LogPrintf("\n");
+    bool ret = ScanBlocks(GetFirstAssetHeight(), false, strError, progress,
+        [pwallet](const CBlockIndex* pindex, const CBlock& block, const CBlockUndo& undo) {
+            for (const auto& tx : block.vtx) {
+                for (const auto& out : tx->vout) {
+                    int nType = -1;
+                    bool fOwner = false;
+                    if (!out.scriptPubKey.IsAssetScript(nType, fOwner) || pwallet->IsMine(out) != ISMINE_SPENDABLE)
+                        continue;
+
+                    CAssetOutputEntry assetData;
+                    // Get the asset data from the script
+                    if (!GetAssetData(out.scriptPubKey, assetData)) {
+                        LogPrintf("%s : Failed to get GetAssetData call\n", __func__);
+                        continue;
+                    }
+
+                    AssetType type;
+                    IsAssetNameValid(assetData.assetName, type);
+
+                    LOCK(cs_messaging);
+                    if (assetData.type == TX_TRANSFER_ASSET) {
+                        if (type == AssetType::MSGCHANNEL || type == AssetType::OWNER) { // Subscribe to any channels or owner tokens you own
+                            AddChannel(assetData.assetName);
+                            AddAddressSeen(EncodeDestination(assetData.destination));
+                        } else if (type == AssetType::ROOT || type == AssetType::SUB) { // Subscribe to any assets you are sent, if they are sent to a new address
+                            if (!IsChannelSubscribed(assetData.assetName + OWNER_TAG)) {
+                                if (!IsAddressSeen(EncodeDestination(assetData.destination))) {
+                                    AddChannel(assetData.assetName + OWNER_TAG);
+                                    AddAddressSeen(EncodeDestination(assetData.destination));
+                                }
+                            }
+                        }
+                    } else if (assetData.type == TX_NEW_ASSET || assetData.type == TX_REISSUE_ASSET) {
+                        if (fOwner || type == AssetType::MSGCHANNEL) {
+                            AddChannel(assetData.assetName);
+                            AddAddressSeen(EncodeDestination(assetData.destination));
+                        } else if (type == AssetType::ROOT || type == AssetType::SUB) {
+                            AddChannel(assetData.assetName + OWNER_TAG);
+                            AddAddressSeen(EncodeDestination(assetData.destination));
+                        } else if (type == AssetType::RESTRICTED) {
+                            AddChannel(RestrictedNameToOwnerName(assetData.assetName));
+                            AddAddressSeen(EncodeDestination(assetData.destination));
+                        }
+                    }
+                }
+            }
+            return true;
+        });
+
+    if (!ret)
+        return false;
+
+    const std::set<std::string> setChannels = GetSubscribedChannels();
+    LogPrintf("%s : Finished Scanning For Message Channels. Subscribed Messages Channels: %u\n", __func__, setChannels.size());
     return true;
 }
 #endif
