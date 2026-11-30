@@ -38,6 +38,18 @@ std::string MessageActivationWarning()
     return AreMessagesDeployed() ? "" : "\nTHIS COMMAND IS NOT YET ACTIVE!\nhttps://github.com/RavenProject/rips/blob/master/rip-0005.mediawiki\n";
 }
 
+static void EnsureMessagingIsAvailable()
+{
+    if (!fMessaging)
+        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
+
+    if (!pMessagesCache || !pmessagedb)
+        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging database and cache are having problems (a wallet restart might fix this issue)");
+
+    if (!pMessageSubscribedChannelsCache || !pmessagechanneldb)
+        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging channel database and cache are having problems (a wallet restart might fix this issue)");
+}
+
 UniValue viewallmessages(const JSONRPCRequest& request) {
     if (request.fHelp || !AreMessagesDeployed() || request.params.size() != 0)
         throw std::runtime_error(
@@ -48,11 +60,16 @@ UniValue viewallmessages(const JSONRPCRequest& request) {
                 "\nResult:\n"
                 "\"Asset Name:\"                     (string) The name of the asset the message was sent on\n"
                 "\"Message:\"                        (string) The IPFS hash of the message\n"
+                "\"Txid:\"                           (string) The transaction that contains the message\n"
+                "\"Vout:\"                           (number) The output of the transaction that contains the message\n"
                 "\"Time:\"                           (Date) The time as a date in the format (YY-mm-dd Hour-minute-second)\n"
+                "\"Timestamp:\"                      (number) The same time as a UTC number\n"
                 "\"Block Height:\"                   (number) The height of the block the message was included in\n"
                 "\"Status:\"                         (string) Status of the message (READ, UNREAD, ORPHAN, EXPIRED, SPAM, HIDDEN, ERROR)\n"
                 "\"Expire Time:\"                    (Date, optional) If the message had an expiration date assigned, it will be shown here in the format (YY-mm-dd Hour-minute-second)\n"
                 "\"Expire UTC Time:\"                (Date, optional) If the message contains an expire date that is too large, the UTC number will be displayed\n"
+                "\"Expire Timestamp:\"               (number, optional) The expiration date as a UTC number\n"
+                "\"Expired:\"                        (boolean, optional) If the expiration date has passed\n"
 
 
                 "\nExamples:\n"
@@ -60,49 +77,19 @@ UniValue viewallmessages(const JSONRPCRequest& request) {
                 + HelpExampleRpc("viewallmessages", "")
         );
 
-    if (!fMessaging) {
-        UniValue ret(UniValue::VSTR);
-        ret.push_back("Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
-        return ret;
-    }
-
-    if (!pMessagesCache || !pmessagedb) {
-        UniValue ret(UniValue::VSTR);
-        ret.push_back("Messaging database and cache are having problems (a wallet restart might fix this issue)");
-        return ret;
-    }
-
-    std::set<CMessage> setMessages;
-
-    pmessagedb->LoadMessages(setMessages);
-
-    for (auto pair : mapDirtyMessagesOrphaned) {
-        CMessage message = pair.second;
-        message.status = MessageStatus::ORPHAN;
-        if (setMessages.count(message))
-            setMessages.erase(message);
-        setMessages.insert(message);
-    }
-
-    for (auto out : setDirtyMessagesRemove) {
-        CMessage message;
-        message.out = out;
-        setMessages.erase(message);
-    }
-
-    for (auto pair : mapDirtyMessagesAdd) {
-        setMessages.erase(pair.second);
-        setMessages.insert(pair.second);
-    }
+    EnsureMessagingIsAvailable();
 
     UniValue messages(UniValue::VARR);
 
-    for (auto message : setMessages) {
+    for (const auto& message : GetStoredMessages()) {
         UniValue obj(UniValue::VOBJ);
 
         obj.push_back(Pair("Asset Name", message.strName));
         obj.push_back(Pair("Message", EncodeAssetData(message.ipfsHash)));
+        obj.push_back(Pair("Txid", message.out.hash.GetHex()));
+        obj.push_back(Pair("Vout", (int)message.out.n));
         obj.push_back(Pair("Time", DateTimeStrFormat("%Y-%m-%d %H:%M:%S", message.time)));
+        obj.push_back(Pair("Timestamp", message.time));
         obj.push_back(Pair("Block Height", message.nBlockHeight));
         obj.push_back(Pair("Status", MessageStatusToString(message.status)));
         try {
@@ -111,6 +98,10 @@ UniValue viewallmessages(const JSONRPCRequest& request) {
                 obj.push_back(Pair("Expire Time", date));
         } catch (...) {
             obj.push_back(Pair("Expire UTC Time", message.nExpiredTime));
+        }
+        if (message.nExpiredTime) {
+            obj.push_back(Pair("Expire Timestamp", message.nExpiredTime));
+            obj.push_back(Pair("Expired", message.nExpiredTime <= GetTime()));
         }
 
         messages.push_back(obj);
@@ -135,35 +126,11 @@ UniValue viewallmessagechannels(const JSONRPCRequest& request) {
                 + HelpExampleRpc("viewallmessagechannels", "")
         );
 
-    if (!fMessaging) {
-        UniValue ret(UniValue::VSTR);
-        ret.push_back("Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
-        return ret;
-    }
-
-    if (!pMessageSubscribedChannelsCache || !pmessagechanneldb) {
-        UniValue ret(UniValue::VSTR);
-        ret.push_back("Messaging channel database and cache are having problems (a wallet restart might fix this issue)");
-        return ret;
-    }
-
-    std::set<std::string> setChannels;
-
-    pmessagechanneldb->LoadMyMessageChannels(setChannels);
-
-    LogPrintf("%s: Checking caches removeSize:%u, addSize:%u\n", __func__, setDirtyChannelsRemove.size(), setDirtyChannelsAdd.size());
-
-    for (auto name : setDirtyChannelsRemove) {
-        setChannels.erase(name);
-    }
-
-    for (auto name : setDirtyChannelsAdd) {
-        setChannels.insert(name);
-    }
+    EnsureMessagingIsAvailable();
 
     UniValue channels(UniValue::VARR);
 
-    for (auto name : setChannels) {
+    for (const auto& name : GetSubscribedChannels()) {
         channels.push_back(name);
     }
 
@@ -178,7 +145,7 @@ UniValue subscribetochannel(const JSONRPCRequest& request) {
                 "\nSubscribe to a certain message channel\n"
 
                 "\nArguments:\n"
-                "1. \"channel_name\"            (string, required) The channel name to subscribe to, it must end with '!' or have an '~' in the name\n"
+                "1. \"channel_name\"            (string, required) The channel name to subscribe to, it must end with '!' or have an '~' in the name. The name of an asset stands for its owner token\n"
 
                 "\nResult:[\n"
                 "\n]\n"
@@ -187,33 +154,14 @@ UniValue subscribetochannel(const JSONRPCRequest& request) {
                 + HelpExampleRpc("subscribetochannel", "\"ASSET_NAME!\"")
         );
 
-    if (!fMessaging) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
-    }
+    EnsureMessagingIsAvailable();
 
-    if (!pMessageSubscribedChannelsCache || !pmessagechanneldb) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Message database isn't setup");
-    }
+    std::string channel_name;
+    std::string strError;
+    if (!GetChannelName(request.params[0].get_str(), channel_name, strError))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strError);
 
-    std::string channel_name = request.params[0].get_str();
-
-    AssetType type;
-    if (!IsAssetNameValid(channel_name, type))
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name is not valid.");
-
-    // if the given asset name is a root of sub asset, subscribe to that assets owner token
-    if (type == AssetType::ROOT || type == AssetType::SUB) {
-        channel_name += "!";
-        if (!IsAssetNameValid(channel_name, type))
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name is not valid.");
-    }
-
-    if (type != AssetType::OWNER && type != AssetType::MSGCHANNEL)
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name must be a owner asset, or a message channel asset e.g OWNER!, MSG_CHANNEL~123.");
-
+    LOCK(cs_messaging);
     AddChannel(channel_name);
 
     return "Subscribed to channel: " + channel_name;
@@ -237,34 +185,14 @@ UniValue unsubscribefromchannel(const JSONRPCRequest& request) {
                 + HelpExampleRpc("unsubscribefromchannel", "\"ASSET_NAME!\"")
         );
 
-    if (!fMessaging) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
-    }
+    EnsureMessagingIsAvailable();
 
-    if (!pMessageSubscribedChannelsCache || !pmessagechanneldb) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Message database isn't setup");
-    }
+    std::string channel_name;
+    std::string strError;
+    if (!GetChannelName(request.params[0].get_str(), channel_name, strError))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strError);
 
-    std::string channel_name = request.params[0].get_str();
-
-    AssetType type;
-    if (!IsAssetNameValid(channel_name, type))
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name is not valid.");
-
-    // if the given asset name is a root of sub asset, subscribe to that assets owner token
-    if (type == AssetType::ROOT || type == AssetType::SUB) {
-        channel_name += "!";
-
-        if (!IsAssetNameValid(channel_name, type))
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name is not valid.");
-    }
-
-    if (type != AssetType::OWNER && type != AssetType::MSGCHANNEL)
-        throw JSONRPCError(
-                RPC_INVALID_PARAMETER, "Channel Name must be a owner asset, or a message channel asset e.g OWNER!, MSG_CHANNEL~123.");
-
+    LOCK(cs_messaging);
     RemoveChannel(channel_name);
 
     return "Unsubscribed from channel: " + channel_name;
@@ -284,24 +212,50 @@ UniValue clearmessages(const JSONRPCRequest& request) {
                 + HelpExampleRpc("clearmessages", "")
         );
 
-    if (!fMessaging) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Messaging is disabled. To enable messaging, run the wallet without -disablemessaging or remove disablemessaging from your xcoin.conf");
-    }
+    EnsureMessagingIsAvailable();
 
-    if (!pMessagesCache || !pmessagedb) {
-        throw JSONRPCError(RPC_DATABASE_ERROR, "Message database isn't setup");
-    }
-
-    int count = 0;
-    count += mapDirtyMessagesAdd.size();
-
-    pMessagesCache->Clear();
-    setDirtyMessagesRemove.clear();
-    mapDirtyMessagesAdd.clear();
-    mapDirtyMessagesOrphaned.clear();
-    pmessagedb->EraseAllMessages(count);
+    int count = ClearMessages();
 
     return "Erased " + std::to_string(count) + " Messages from the database and cache";
+}
+
+UniValue setmessagestatus(const JSONRPCRequest& request) {
+    if (request.fHelp || !AreMessagesDeployed() || request.params.size() != 3)
+        throw std::runtime_error(
+                "setmessagestatus \"txid\" vout \"status\"\n"
+                + MessageActivationWarning() +
+                "\nSet the status of a stored message\n"
+
+                "\nArguments:\n"
+                "1. \"txid\"            (string, required) The transaction that contains the message\n"
+                "2. vout                (number, required) The output of the transaction that contains the message\n"
+                "3. \"status\"          (string, required) One of READ, UNREAD, SPAM, HIDDEN\n"
+
+                "\nResult:\n"
+                "\"status\"             (string) The new status\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("setmessagestatus", "\"d4bc81b5ab45e5cd4ba1b5f4a1c56ef4d7c8c9a6f25ef1f2c9b0e7d3a1b2c3d4\" 0 \"READ\"")
+                + HelpExampleRpc("setmessagestatus", "\"d4bc81b5ab45e5cd4ba1b5f4a1c56ef4d7c8c9a6f25ef1f2c9b0e7d3a1b2c3d4\", 0, \"READ\"")
+        );
+
+    EnsureMessagingIsAvailable();
+
+    const uint256 txid = ParseHashV(request.params[0], "txid");
+    const int n = request.params[1].get_int();
+    if (n < 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
+
+    const std::string strStatus = request.params[2].get_str();
+    for (MessageStatus status : {MessageStatus::READ, MessageStatus::UNREAD, MessageStatus::SPAM, MessageStatus::HIDDEN}) {
+        if (strStatus != MessageStatusToString(status))
+            continue;
+        if (!SetMessageStatus(COutPoint(txid, n), status))
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No such message, or it was orphaned");
+        return strStatus;
+    }
+
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid status, must be one of READ, UNREAD, SPAM, HIDDEN");
 }
 
 #ifdef ENABLE_WALLET
@@ -501,6 +455,7 @@ static const CRPCCommand commands[] =
             { "messages",       "sendmessage",                &sendmessage,                {"channel", "ipfs_hash", "expire_time"}},
 #endif
             { "messages",       "clearmessages",              &clearmessages,              {}},
+            { "messages",       "setmessagestatus",           &setmessagestatus,           {"txid", "vout", "status"}},
     };
 
 void RegisterMessageRPCCommands(CRPCTable &t)

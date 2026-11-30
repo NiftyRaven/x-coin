@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <assets/assets.h>
+#include <ui_interface.h>
 #include <utilstrencodings.h>
 #include <validation.h>
 #include <chainparams.h>
@@ -150,16 +151,22 @@ bool GetMessage(const COutPoint& out, CMessage& message)
 
 void AddChannel(const std::string &name)
 {
+    AssertLockHeld(cs_messaging);
+
     // Add channel to dirty cache to add
     setDirtyChannelsAdd.insert(name);
 
     // If the channel name is in the dirty remove cache. Remove it so it doesn't get deleted on flush
     setDirtyChannelsRemove.erase(name);
     setSubscribedChannelsAskedForFalse.erase(name);
+
+    uiInterface.NotifyMessageChannelChanged(name, true);
 }
 
 void RemoveChannel(const std::string &name)
 {
+    AssertLockHeld(cs_messaging);
+
     // Add channel to dirty cache to remove
     setDirtyChannelsRemove.insert(name);
 
@@ -169,16 +176,31 @@ void RemoveChannel(const std::string &name)
     // The flush empties the dirty caches, so the channel must not be left in the cache
     if (pMessageSubscribedChannelsCache)
         pMessageSubscribedChannelsCache->Erase(name);
+
+    uiInterface.NotifyMessageChannelChanged(name, false);
 }
 
 void AddMessage(const CMessage& message)
 {
+    AssertLockHeld(cs_messaging);
+
+    // A message that is connected again keeps what the user did with it
+    CMessage newMessage = message;
+    CMessage known;
+    if (GetMessage(message.out, known) && (known.status == MessageStatus::READ || known.status == MessageStatus::SPAM || known.status == MessageStatus::HIDDEN))
+        newMessage.status = known.status;
+
     // Add message to dirty map cache to add
-    mapDirtyMessagesAdd.insert(std::make_pair(message.out, message));
+    mapDirtyMessagesAdd[message.out] = newMessage;
 
     // Remove message Out from dirty set Cache to remove
     setDirtyMessagesRemove.erase(message.out);
     mapDirtyMessagesOrphaned.erase(message.out);
+
+    if (pMessagesCache)
+        pMessagesCache->Erase(message.out.ToSerializedString());
+
+    uiInterface.NotifyMessageChanged(message.out, CT_NEW);
 }
 
 void RemoveMessage(const CMessage& message)
@@ -188,12 +210,19 @@ void RemoveMessage(const CMessage& message)
 
 void RemoveMessage(const COutPoint &out)
 {
+    AssertLockHeld(cs_messaging);
+
     // Add message out to dirty set Cache to remove
     setDirtyMessagesRemove.insert(out);
 
     // Remove message from map Dirty Message to add
     mapDirtyMessagesAdd.erase(out);
     mapDirtyMessagesOrphaned.erase(out);
+
+    if (pMessagesCache)
+        pMessagesCache->Erase(out.ToSerializedString());
+
+    uiInterface.NotifyMessageChanged(out, CT_DELETED);
 }
 
 void OrphanMessage(const COutPoint &out)
@@ -205,10 +234,138 @@ void OrphanMessage(const COutPoint &out)
 
 void OrphanMessage(const CMessage& message)
 {
+    AssertLockHeld(cs_messaging);
+
     mapDirtyMessagesOrphaned[message.out] = message;
+    mapDirtyMessagesOrphaned[message.out].status = MessageStatus::ORPHAN;
 
     // Remove from other dirty caches
     mapDirtyMessagesAdd.erase(message.out);
+
+    if (pMessagesCache)
+        pMessagesCache->Erase(message.out.ToSerializedString());
+
+    uiInterface.NotifyMessageChanged(message.out, CT_UPDATED);
+}
+
+std::set<CMessage> GetStoredMessages()
+{
+    LOCK(cs_messaging);
+
+    std::set<CMessage> setMessages;
+    if (!pmessagedb)
+        return setMessages;
+
+    pmessagedb->LoadMessages(setMessages);
+
+    for (const auto& pair : mapDirtyMessagesOrphaned) {
+        setMessages.erase(pair.second);
+        setMessages.insert(pair.second);
+    }
+
+    for (const auto& out : setDirtyMessagesRemove) {
+        CMessage message;
+        message.out = out;
+        setMessages.erase(message);
+    }
+
+    for (const auto& pair : mapDirtyMessagesAdd) {
+        setMessages.erase(pair.second);
+        setMessages.insert(pair.second);
+    }
+
+    return setMessages;
+}
+
+std::set<std::string> GetSubscribedChannels()
+{
+    LOCK(cs_messaging);
+
+    std::set<std::string> setChannels;
+    if (!pmessagechanneldb)
+        return setChannels;
+
+    pmessagechanneldb->LoadMyMessageChannels(setChannels);
+
+    for (const auto& name : setDirtyChannelsRemove)
+        setChannels.erase(name);
+
+    setChannels.insert(setDirtyChannelsAdd.begin(), setDirtyChannelsAdd.end());
+
+    return setChannels;
+}
+
+bool SetMessageStatus(const COutPoint& out, MessageStatus status)
+{
+    if (status != MessageStatus::READ && status != MessageStatus::UNREAD && status != MessageStatus::SPAM && status != MessageStatus::HIDDEN)
+        return false;
+
+    LOCK(cs_messaging);
+
+    CMessage message;
+    if (mapDirtyMessagesOrphaned.count(out) || !GetMessage(out, message) || message.status == MessageStatus::ORPHAN)
+        return false;
+
+    if (message.status == status)
+        return true;
+
+    message.status = status;
+    mapDirtyMessagesAdd[out] = message;
+    if (pMessagesCache)
+        pMessagesCache->Erase(out.ToSerializedString());
+
+    uiInterface.NotifyMessageChanged(out, CT_UPDATED);
+    return true;
+}
+
+int ClearMessages()
+{
+    LOCK(cs_messaging);
+
+    if (!pmessagedb)
+        return 0;
+
+    int count = GetStoredMessages().size();
+    int erased = 0;
+
+    if (pMessagesCache)
+        pMessagesCache->Clear();
+    setDirtyMessagesRemove.clear();
+    mapDirtyMessagesAdd.clear();
+    mapDirtyMessagesOrphaned.clear();
+    pmessagedb->EraseAllMessages(erased);
+
+    uiInterface.NotifyMessageChanged(COutPoint(), CT_DELETED);
+    return count;
+}
+
+bool GetChannelName(const std::string& name, std::string& channel, std::string& strError)
+{
+    channel = name;
+
+    AssetType type;
+    std::string strNameError;
+    if (!IsAssetNameValid(name, type, strNameError)) {
+        strError = "Channel Name is not valid.";
+        return false;
+    }
+
+    // If the name is of a root, sub or restricted asset, the channel is the owner token of that asset
+    if (type == AssetType::ROOT || type == AssetType::SUB)
+        channel = name + OWNER_TAG;
+    else if (type == AssetType::RESTRICTED)
+        channel = RestrictedNameToOwnerName(name);
+    else if (type != AssetType::OWNER && type != AssetType::MSGCHANNEL) {
+        strError = "Channel Name must be a owner asset, or a message channel asset e.g OWNER!, MSG_CHANNEL~123.";
+        return false;
+    }
+
+    if (!IsAssetNameValid(channel, type, strNameError)) {
+        strError = "Channel Name is not valid.";
+        return false;
+    }
+
+    return true;
 }
 
 #ifdef ENABLE_WALLET
@@ -336,6 +493,8 @@ size_t GetMessageDirtyCacheSize()
     // CTxOut: CAmount + CScript (105 + 8 = 113 bytes)
     // CMessage: Max 123 Bytes
 
+
+    LOCK(cs_messaging);
 
     size_t size = 0;
     // Messages Caches

@@ -15,6 +15,7 @@
 
 class CWallet;
 class CBlockIndex;
+class COutPoint;
 
 /** General change type (added, updated, removed). */
 enum ChangeType
@@ -110,6 +111,15 @@ public:
 
     /** Best header has changed */
     boost::signals2::signal<void (bool, const CBlockIndex *)> NotifyHeaderTip;
+
+    /**
+     * A stored message was added, changed or removed. A null outpoint stands for "all of them".
+     * Called with cs_messaging held, and from validation also with cs_main: take no lock, queue the work.
+     */
+    boost::signals2::signal<void (const COutPoint& out, ChangeType status)> NotifyMessageChanged;
+
+    /** A message channel was subscribed to or unsubscribed from. Called like NotifyMessageChanged. */
+    boost::signals2::signal<void (const std::string& channel, bool fSubscribed)> NotifyMessageChannelChanged;
 
     /** Banlist did change. */
     boost::signals2::signal<void (void)> BannedListChanged;

@@ -17,6 +17,21 @@
 
 class CMessage;
 
+enum class MessageStatus {
+    READ = 0,
+    UNREAD = 1,
+    EXPIRED = 2,
+    SPAM = 3,
+    HIDDEN = 4,
+    ORPHAN = 5,
+    MSG_ERROR = 6
+};
+
+int8_t IntFromMessageStatus(MessageStatus status);
+MessageStatus MessageStatusFromInt(int8_t nStatus);
+
+std::string MessageStatusToString(MessageStatus status);
+
 // Message Database caches
 extern std::set<COutPoint> setDirtyMessagesRemove;
 extern std::map<COutPoint, CMessage> mapDirtyMessagesAdd;
@@ -54,26 +69,31 @@ void RemoveMessage(const COutPoint &out);
 void OrphanMessage(const CMessage &message);
 void OrphanMessage(const COutPoint &out);
 
+/** The stored messages with all changes that are not flushed yet */
+std::set<CMessage> GetStoredMessages();
+
+/** The subscribed channels with all changes that are not flushed yet */
+std::set<std::string> GetSubscribedChannels();
+
+/**
+ * Set the status of a stored message to READ, UNREAD, SPAM or HIDDEN.
+ * Returns false if there is no such message, or if it was orphaned by a reorganisation.
+ */
+bool SetMessageStatus(const COutPoint& out, MessageStatus status);
+
+/** Delete all stored messages, returns how many there were */
+int ClearMessages();
+
+/**
+ * Get the channel that a name given by the user stands for: "NAME" means "NAME!", and "$NAME" does too.
+ */
+bool GetChannelName(const std::string& name, std::string& channel, std::string& strError);
+
 #ifdef ENABLE_WALLET
 bool ScanForMessageChannels(std::string& strError);
 #endif
 bool IsAddressSeen(const std::string &address); // Has this address already been sent an asset before
 void AddAddressSeen(const std::string &address);
-
-enum class MessageStatus {
-    READ = 0,
-    UNREAD = 1,
-    EXPIRED = 2,
-    SPAM = 3,
-    HIDDEN = 4,
-    ORPHAN = 5,
-    MSG_ERROR = 6
-};
-
-int8_t IntFromMessageStatus(MessageStatus status);
-MessageStatus MessageStatusFromInt(int8_t nStatus);
-
-std::string MessageStatusToString(MessageStatus status);
 
 class CMessage {
 public:
