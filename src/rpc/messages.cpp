@@ -365,33 +365,18 @@ UniValue sendmessage(const JSONRPCRequest& request) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid asset_name: Only message channels, root, sub, restricted, and owner assets are allowed"));
     }
 
-    if (type == AssetType::ROOT || type == AssetType::SUB || type == AssetType::RESTRICTED)
-        asset_name += OWNER_TAG;
+    std::string strError;
+    if (!GetChannelName(std::string(asset_name), asset_name, strError))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strError);
 
     std::pair<int, std::string> error;
-    std::vector< std::pair<CAssetTransfer, std::string> >vTransfers;
-
-    std::map<std::string, std::vector<COutput> > mapAssetCoins;
-    pwallet->AvailableAssets(mapAssetCoins);
-
-    if (!mapAssetCoins.count(asset_name)) {
-        throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Wallet doesn't own the asset_name: " + asset_name));
-    }
-
-    // Get the address that the coin resides in, because to send a valid message. You need to send it to the same address that it currently resides in.
-    CTxDestination dest;
-    ExtractDestination(mapAssetCoins.at(asset_name)[0].tx->tx->vout[mapAssetCoins.at(asset_name)[0].i].scriptPubKey, dest);
-    std::string address = EncodeDestination(dest);
-
-    vTransfers.emplace_back(std::make_pair(CAssetTransfer(asset_name, OWNER_ASSET_AMOUNT, DecodeAssetData(ipfs_hash), expire_time), address));
     CReserveKey reservekey(pwallet);
     CWalletTx transaction;
     CAmount nRequiredFee;
 
-    CCoinControl ctrl;
-
     // Create the Transaction
-    if (!CreateTransferAssetTransaction(pwallet, ctrl, vTransfers, "", error, transaction, reservekey, nRequiredFee))
+    CCoinControl ctrl;
+    if (!CreateMessageTransaction(pwallet, ctrl, asset_name, ipfs_hash, expire_time, error, transaction, reservekey, nRequiredFee))
         throw JSONRPCError(error.first, error.second);
 
     // Send the Transaction to the network

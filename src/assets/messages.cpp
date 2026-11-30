@@ -12,9 +12,13 @@
 #include <wallet/wallet.h>
 #include <script/ismine.h>
 #include <base58.h>
+#include <rpc/protocol.h>
+#include <script/standard.h>
 #include "messages.h"
 #include "myassetsdb.h"
 #include <primitives/block.h>
+
+#include <boost/algorithm/string/case_conv.hpp>
 
 
 std::set<COutPoint> setDirtyMessagesRemove;
@@ -517,7 +521,84 @@ bool ScanForMessages(const std::set<std::string>& setChannels, int nStartHeight,
         });
 }
 
+bool FindChannels(const std::string& prefix, size_t nLimit, std::vector<std::string>& vChannels, std::string& strError)
+{
+    vChannels.clear();
+
+    if (prefix.size() < MIN_ASSET_LENGTH) {
+        strError = strprintf("Enter at least %u characters", MIN_ASSET_LENGTH);
+        return false;
+    }
+
+    if (!passetsdb) {
+        strError = "Asset database isn't available";
+        return false;
+    }
+
+    // Asset names are upper case, only the tag of a channel may be lower case
+    const std::string::size_type nTag = prefix.find('~');
+    std::string strFilter = boost::to_upper_copy(prefix.substr(0, nTag));
+    if (nTag != std::string::npos)
+        strFilter += prefix.substr(nTag);
+    if (strFilter.back() == '!')
+        strFilter.pop_back();
+    if (strFilter[0] == '$')
+        strFilter.erase(0, 1);
+
+    std::vector<CDatabasedAssetData> vAssets;
+    if (!passetsdb->AssetDir(vAssets, strFilter + "*", MAX_SIZE, 0)) {
+        strError = "Couldn't read the asset database";
+        return false;
+    }
+
+    std::set<std::string> setChannels;
+    for (const auto& data : vAssets) {
+        AssetType type;
+        std::string channel;
+        std::string strNameError;
+        if (IsAssetNameValid(data.asset.strName, type) && type != AssetType::RESTRICTED && GetChannelName(data.asset.strName, channel, strNameError))
+            setChannels.insert(channel);
+    }
+
+    for (const auto& channel : setChannels) {
+        if (vChannels.size() >= nLimit)
+            break;
+        vChannels.push_back(channel);
+    }
+    return true;
+}
+
 #ifdef ENABLE_WALLET
+bool CreateMessageTransaction(CWallet* pwallet, const CCoinControl& coinControl, const std::string& channel, const std::string& hash, int64_t nExpireTime,
+                              std::pair<int, std::string>& error, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRequired)
+{
+    LOCK2(cs_main, pwallet->cs_wallet);
+
+    nFeeRequired = 0;
+
+    std::map<std::string, std::vector<COutput> > mapAssetCoins;
+    pwallet->AvailableAssets(mapAssetCoins);
+
+    auto it = mapAssetCoins.find(channel);
+    if (it == mapAssetCoins.end() || it->second.empty()) {
+        error = std::make_pair(RPC_INVALID_PARAMETER, std::string("Wallet doesn't own the asset_name: ") + channel);
+        return false;
+    }
+
+    // Get the address that the coin resides in, because to send a valid message. You need to send it to the same address that it currently resides in.
+    const COutput& coin = it->second[0];
+    CTxDestination dest;
+    if (!ExtractDestination(coin.tx->tx->vout[coin.i].scriptPubKey, dest)) {
+        error = std::make_pair(RPC_WALLET_ERROR, std::string("Can't find the address of the channel: ") + channel);
+        return false;
+    }
+
+    std::vector<std::pair<CAssetTransfer, std::string> > vTransfers;
+    vTransfers.emplace_back(CAssetTransfer(channel, OWNER_ASSET_AMOUNT, DecodeAssetData(hash), nExpireTime), EncodeDestination(dest));
+
+    return CreateTransferAssetTransaction(pwallet, coinControl, vTransfers, "", error, wtxNew, reservekey, nFeeRequired);
+}
+
 bool ScanForMessageChannels(CWallet* pwallet, std::string& strError, const MessageScanProgress& progress)
 {
     LogPrintf("%s : Start Scanning For Message Channels\n", __func__);

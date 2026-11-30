@@ -6,6 +6,7 @@
 #ifndef RAVENCOIN_MESSAGES_H
 #define RAVENCOIN_MESSAGES_H
 
+#include <amount.h>
 #include <primitives/transaction.h>
 #include <serialize.h>
 #include <sync.h>
@@ -15,6 +16,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 class CMessage;
 
@@ -99,8 +102,24 @@ typedef std::function<bool(int nHeight, int nTipHeight)> MessageScanProgress;
  */
 bool ScanForMessages(const std::set<std::string>& setChannels, int nStartHeight, int& nFound, std::string& strError, const MessageScanProgress& progress = MessageScanProgress());
 
+/**
+ * Find the channels on the chain whose name starts with the given prefix (3 characters or more): the owner tokens of
+ * assets, and message channels. Sorted, not more than nLimit. Reads the asset database; don't call it on the GUI thread.
+ */
+bool FindChannels(const std::string& prefix, size_t nLimit, std::vector<std::string>& vChannels, std::string& strError);
+
 #ifdef ENABLE_WALLET
+class CCoinControl;
+class CReserveKey;
 class CWallet;
+class CWalletTx;
+
+/**
+ * Create the transaction that sends a message: it sends the token of the channel back to the address that holds it.
+ * The wallet must be unlocked, and must own the token.
+ */
+bool CreateMessageTransaction(CWallet* pwallet, const CCoinControl& coinControl, const std::string& channel, const std::string& hash, int64_t nExpireTime,
+                              std::pair<int, std::string>& error, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRequired);
 
 /** Read the blocks for assets that were sent to the wallet, and subscribe to their channels. Takes no lock while it reads the blocks. */
 bool ScanForMessageChannels(CWallet* pwallet, std::string& strError, const MessageScanProgress& progress = MessageScanProgress());
