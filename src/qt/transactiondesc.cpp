@@ -50,20 +50,26 @@ QString TransactionDesc::FormatTxStatus(const CWalletTx& wtx)
 static QString GetFromAddresses(CWallet *wallet, const CWalletTx& wtx)
 {
     QStringList addresses;
+    bool fUnknown = false;
     for (const CTxIn& txin : wtx.tx->vin)
     {
         const CWalletTx* previous = wallet->GetWalletTx(txin.prevout.hash);
-        if (!previous || txin.prevout.n >= previous->tx->vout.size())
-            continue;
-
         CTxDestination address;
-        if (ExtractDestination(previous->tx->vout[txin.prevout.n].scriptPubKey, address))
+        if (previous && txin.prevout.n < previous->tx->vout.size() &&
+            ExtractDestination(previous->tx->vout[txin.prevout.n].scriptPubKey, address))
         {
             const QString encoded = QString::fromStdString(EncodeDestination(address));
             if (!addresses.contains(encoded))
                 addresses.append(encoded);
         }
+        else
+        {
+            fUnknown = true;
+        }
     }
+    // The wallet only knows the inputs that spend its own transactions
+    if (fUnknown && !addresses.isEmpty())
+        addresses.append(TransactionDesc::tr("unknown"));
     return addresses.join(", ");
 }
 
@@ -115,7 +121,8 @@ QString TransactionDesc::toHTML(CWallet *wallet, CWalletTx &wtx, TransactionReco
             if (IsValidDestination(address)) {
                 if (wallet->mapAddressBook.count(address))
                 {
-                    strHTML += "<b>" + tr("From") + ":</b> " + tr("unknown") + "<br>";
+                    if (fromAddresses.isEmpty())
+                        strHTML += "<b>" + tr("From") + ":</b> " + tr("unknown") + "<br>";
                     strHTML += "<b>" + tr("To") + ":</b> ";
                     strHTML += GUIUtil::HtmlEscape(rec->address);
                     QString addressOwned = (::IsMine(*wallet, address) == ISMINE_SPENDABLE) ? tr("own address") : tr("watch-only");
@@ -353,7 +360,8 @@ QString TransactionDesc::toAssetHTML(CWallet *wallet, CWalletTx &wtx, Transactio
             if (IsValidDestination(address)) {
                 if (wallet->mapAddressBook.count(address))
                 {
-                    strHTML += "<b>" + tr("From") + ":</b> " + tr("unknown") + "<br>";
+                    if (fromAddresses.isEmpty())
+                        strHTML += "<b>" + tr("From") + ":</b> " + tr("unknown") + "<br>";
                     strHTML += "<b>" + tr("To") + ":</b> ";
                     strHTML += GUIUtil::HtmlEscape(rec->address);
                     QString addressOwned = (::IsMine(*wallet, address) == ISMINE_SPENDABLE) ? tr("own address") : tr("watch-only");
