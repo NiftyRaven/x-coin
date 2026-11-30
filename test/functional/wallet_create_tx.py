@@ -5,7 +5,6 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 import time
-from decimal import Decimal
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 from test_framework.blocktools import REGTEST_GENISIS_BLOCK_TIME
@@ -23,7 +22,6 @@ class CreateTxWalletTest(RavenTestFramework):
 
         self.test_anti_fee_sniping()
         self.test_tx_size_too_large()
-        self.test_settxfee_minimum()
 
     def test_anti_fee_sniping(self):
         self.log.info('Check that we have some (old) blocks and that anti-fee-sniping is disabled')
@@ -72,19 +70,6 @@ class CreateTxWalletTest(RavenTestFramework):
         assert_raises_rpc_error(-6, "Transaction too large for fee policy", lambda: self.nodes[0].sendmany(fromaccount="", amounts=outputs),)
         assert_raises_rpc_error(-4, "Transaction too large for fee policy", lambda: self.nodes[0].fundrawtransaction(hexstring=raw_tx),)
         self.nodes[0].settxfee(0)
-
-    def test_settxfee_minimum(self):
-        self.log.info('Check that settxfee refuses a fee the wallet would not use')
-        self.restart_node(0, extra_args=['-mintxfee=0.02', '-minrelaytxfee=0.01'])
-        assert_raises_rpc_error(-8, "The fee can't be less than the minimum of 0.02000000", self.nodes[0].settxfee, 0.0199)
-        assert_equal(self.nodes[0].getwalletinfo()['paytxfee'], 0)
-        self.restart_node(0, extra_args=['-mintxfee=0.01', '-minrelaytxfee=0.03'])
-        assert_raises_rpc_error(-8, "The fee can't be less than the minimum of 0.03000000", self.nodes[0].settxfee, 0.0299)
-        assert_equal(self.nodes[0].getwalletinfo()['paytxfee'], 0)
-        self.nodes[0].settxfee(0.03)
-        assert_equal(self.nodes[0].getwalletinfo()['paytxfee'], Decimal('0.03'))
-        self.nodes[0].settxfee(0)
-        assert_equal(self.nodes[0].getwalletinfo()['paytxfee'], 0)
 
 
 if __name__ == '__main__':
