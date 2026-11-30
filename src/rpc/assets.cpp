@@ -898,6 +898,46 @@ void safe_advance(Iter& curr, const Iter& end, Incr n)
     std::advance(curr, n);
 };
 
+UniValue getburnaddresses(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 0)
+        throw std::runtime_error(
+                "getburnaddresses\n"
+                "\nReturns the addresses that asset operations pay their fee to. Nobody can spend from them.\n"
+
+                "\nResult:\n"
+                "{\n"
+                "  \"issue_asset\": \"address\",               (string) issue of a root asset\n"
+                "  \"issue_sub_asset\": \"address\",           (string) issue of a sub asset\n"
+                "  \"issue_unique_asset\": \"address\",        (string) issue of a unique asset\n"
+                "  \"issue_msg_channel_asset\": \"address\",   (string) issue of a message channel\n"
+                "  \"issue_qualifier_asset\": \"address\",     (string) issue of a qualifier\n"
+                "  \"issue_sub_qualifier_asset\": \"address\", (string) issue of a sub qualifier\n"
+                "  \"issue_restricted_asset\": \"address\",    (string) issue of a restricted asset\n"
+                "  \"reissue_or_remint_asset\": \"address\",   (string) reissue of any asset\n"
+                "  \"add_null_qualifier_tag\": \"address\",    (string) tagging or untagging of an address\n"
+                "  \"global_burn_address\": \"address\"        (string) general purpose\n"
+                "}\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("getburnaddresses", "")
+                + HelpExampleRpc("getburnaddresses", "")
+        );
+
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("issue_asset", GetParams().IssueAssetBurnAddress()));
+    result.push_back(Pair("issue_sub_asset", GetParams().IssueSubAssetBurnAddress()));
+    result.push_back(Pair("issue_unique_asset", GetParams().IssueUniqueAssetBurnAddress()));
+    result.push_back(Pair("issue_msg_channel_asset", GetParams().IssueMsgChannelAssetBurnAddress()));
+    result.push_back(Pair("issue_qualifier_asset", GetParams().IssueQualifierAssetBurnAddress()));
+    result.push_back(Pair("issue_sub_qualifier_asset", GetParams().IssueSubQualifierAssetBurnAddress()));
+    result.push_back(Pair("issue_restricted_asset", GetParams().IssueRestrictedAssetBurnAddress()));
+    result.push_back(Pair("reissue_or_remint_asset", GetParams().ReissueAssetBurnAddress()));
+    result.push_back(Pair("add_null_qualifier_tag", GetParams().AddNullQualifierTagBurnAddress()));
+    result.push_back(Pair("global_burn_address", GetParams().GlobalBurnAddress()));
+    return result;
+}
+
 #ifdef ENABLE_WALLET
 UniValue listmyassets(const JSONRPCRequest &request)
 {
@@ -3188,6 +3228,7 @@ static const CRPCCommand commands[] =
     { "assets",   "getmainasset",               &getmainasset,               {"xaccount"}},
     { "assets",   "listassetbalancesbyaddress", &listassetbalancesbyaddress, {"address", "onlytotal", "count", "start"} },
     { "assets",   "getassetdata",               &getassetdata,               {"asset_name"}},
+    { "assets",   "getburnaddresses",           &getburnaddresses,           {}},
     { "assets",   "listaddressesbyasset",       &listaddressesbyasset,       {"asset_name", "onlytotal", "count", "start"}},
 #ifdef ENABLE_WALLET
     { "assets",   "transferfromaddress",        &transferfromaddress,        {"asset_name", "from_address", "qty", "to_address", "message", "expire_time", "rvn_change_address", "asset_change_address"}},

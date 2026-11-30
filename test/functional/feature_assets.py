@@ -357,6 +357,26 @@ class AssetTest(RavenTestFramework):
         n0.generate(1)
         assert_equal(Decimal('11.11111111'), n0.listassets("*", True)[asset_name]["amount"])
 
+    def burn_addresses(self):
+        self.log.info("Checking getburnaddresses()...")
+        n0 = self.nodes[0]
+        burn = n0.getburnaddresses()
+        for address in burn.values():
+            assert n0.validateaddress(address)["isvalid"]
+            assert not n0.validateaddress(address)["ismine"]
+
+        def paid_to(txid):
+            tx = n0.getrawtransaction(txid, True)
+            return [a for out in tx["vout"] for a in out["scriptPubKey"].get("addresses", [])]
+
+        assert burn["issue_asset"] in paid_to(n0.issue("BURN_ADDR")[0])
+        n0.generate(1)
+        assert burn["issue_sub_asset"] in paid_to(n0.issue("BURN_ADDR/SUB")[0])
+        assert burn["issue_unique_asset"] in paid_to(n0.issue("BURN_ADDR#1")[0])
+        assert burn["issue_msg_channel_asset"] in paid_to(n0.issue("BURN_ADDR~MSG")[0])
+        assert burn["reissue_or_remint_asset"] in paid_to(n0.reissue("BURN_ADDR", 1, n0.getnewaddress())[0])
+        n0.generate(1)
+
     def run_test(self):
         self.activate_assets()
         self.help_text_regression()
@@ -366,6 +386,7 @@ class AssetTest(RavenTestFramework):
         self.ipfs_state()
         self.db_corruption_regression()
         self.reissue_prec_change()
+        self.burn_addresses()
 
 
 if __name__ == '__main__':
