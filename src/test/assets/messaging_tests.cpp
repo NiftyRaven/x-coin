@@ -3,6 +3,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <assets/assets.h>
+#include <assets/messages.h>
+#include <assets/myassetsdb.h>
 
 #include <test/test_raven.h>
 
@@ -12,6 +14,7 @@
 #include <base58.h>
 #include <chainparams.h>
 #include "consensus/consensus.h"
+#include "validation.h"
 
 
 BOOST_FIXTURE_TEST_SUITE(messaging_tests, BasicTestingSetup)
@@ -77,5 +80,36 @@ BOOST_FIXTURE_TEST_SUITE(messaging_tests, BasicTestingSetup)
 
     }
 
+
+    BOOST_FIXTURE_TEST_CASE(unsubscribe_survives_flush, TestingSetup)
+    {
+        std::unique_ptr<CMessageChannelDB> db(new CMessageChannelDB(1 << 20, true, true));
+        CLRUCache<std::string, int> channels(1000);
+        pmessagechanneldb = db.get();
+        pMessageSubscribedChannelsCache = &channels;
+
+        {
+            LOCK(cs_messaging);
+            AddChannel("CHANNEL!");
+            BOOST_CHECK(db->Flush());
+            // Reading it from the database puts it into the cache
+            BOOST_CHECK(IsChannelSubscribed("CHANNEL!"));
+
+            RemoveChannel("CHANNEL!");
+            BOOST_CHECK(!IsChannelSubscribed("CHANNEL!"));
+            BOOST_CHECK(db->Flush());
+            BOOST_CHECK(!IsChannelSubscribed("CHANNEL!"));
+
+            AddChannel("CHANNEL!");
+            BOOST_CHECK(IsChannelSubscribed("CHANNEL!"));
+            BOOST_CHECK(db->Flush());
+            BOOST_CHECK(IsChannelSubscribed("CHANNEL!"));
+            RemoveChannel("CHANNEL!");
+            BOOST_CHECK(db->Flush());
+        }
+
+        pmessagechanneldb = nullptr;
+        pMessageSubscribedChannelsCache = nullptr;
+    }
 
 BOOST_AUTO_TEST_SUITE_END()

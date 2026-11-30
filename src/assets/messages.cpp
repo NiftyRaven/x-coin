@@ -144,6 +144,10 @@ void RemoveChannel(const std::string &name)
 
     // If the channel name is in the dirty add cache. Remove it so it doesn't get added on flush
     setDirtyChannelsAdd.erase(name);
+
+    // The flush empties the dirty caches, so the channel must not be left in the cache
+    if (pMessageSubscribedChannelsCache)
+        pMessageSubscribedChannelsCache->Erase(name);
 }
 
 void AddMessage(const CMessage& message)
@@ -295,7 +299,7 @@ bool IsAddressSeen(const std::string &address)
 void AddAddressSeen(const std::string &address)
 {
     setDirtySeenAddressAdd.insert(address);
-    setSubscribedChannelsAskedForFalse.erase(address);
+    setAddressAskedForFalse.erase(address);
 }
 
 size_t GetMessageDirtyCacheSize()
