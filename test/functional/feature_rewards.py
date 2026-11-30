@@ -264,7 +264,7 @@ class RewardsTest(RavenTestFramework):
         self.log.info("Requesting snapshot of STOCK2 ownership in 100 blocks")
         n0.requestsnapshot(asset_name="STOCK2", block_height=tgt_block_height)
 
-        # Mine 60 blocks to make sure the -minrewardsheight is met
+        # Mine 60 blocks to make sure the -minrewardheight is met
         n0.generate(61)
 
         self.log.info("Retrieving snapshot request")
@@ -453,7 +453,7 @@ class RewardsTest(RavenTestFramework):
         self.log.info(
             "Initiating failing reward payout because we are only 15 block ahead of the snapshot instead of 60")
         assert_raises_rpc_error(-32600,
-                                "For security of the rewards payout, it is recommended to wait until chain is 60 blocks ahead of the snapshot height. You can modify this by using the -minrewardsheight.",
+                                "For security of the rewards payout, it is recommended to wait until chain is 60 blocks ahead of the snapshot height. You can change this with the -minrewardheight option.",
                                 n0.distributereward, "STOCK6", tgt_block_height, "RVN", 2000, owner_addr0)
 
     # Attempts a payout using a custom rewards height of 15, and they have low rvn balance

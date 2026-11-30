@@ -385,9 +385,10 @@ UniValue distributereward(const JSONRPCRequest& request) {
             throw JSONRPCError(RPC_INVALID_REQUEST, std::string("Wallet doesn't have the ownership token(!) for the distribution asset"));
     }
 
-    if (chainActive.Height() - snapshot_height < gArgs.GetArg("-minrewardheight", MINIMUM_REWARDS_PAYOUT_HEIGHT)) {
-        throw JSONRPCError(RPC_INVALID_REQUEST, std::string(
-                "For security of the rewards payout, it is recommended to wait until chain is 60 blocks ahead of the snapshot height. You can modify this by using the -minrewardsheight."));
+    const int64_t min_reward_height = gArgs.GetArg("-minrewardheight", MINIMUM_REWARDS_PAYOUT_HEIGHT);
+    if (chainActive.Height() - snapshot_height < min_reward_height) {
+        throw JSONRPCError(RPC_INVALID_REQUEST, strprintf(
+                "For security of the rewards payout, it is recommended to wait until chain is %d blocks ahead of the snapshot height. You can change this with the -minrewardheight option.", min_reward_height));
     }
 
     if (!passets)
