@@ -3169,10 +3169,7 @@ UniValue purgesnapshot(const JSONRPCRequest& request)
 
 
     std::string asset_name = request.params[0].get_str();
-    int block_height = 0;
-    if (request.params.size() > 1) {
-        block_height = request.params[2].get_int();
-    }
+    int block_height = request.params[1].get_int();
 
     if (!pAssetSnapshotDb)
         throw JSONRPCError(RPC_DATABASE_ERROR, std::string("Asset Snapshot database is not setup. Please restart wallet to try again"));

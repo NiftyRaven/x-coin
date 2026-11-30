@@ -193,6 +193,11 @@ class RewardsTest(RavenTestFramework):
         assert_equal(n1.getreceivedbyaddress(shareholder_addr3, 0), 500)
         assert_equal(n0.getreceivedbyaddress(shareholder_addr4, 0), 600)
 
+        self.log.info("Purging the snapshot")
+        assert_equal(n2.purgesnapshot("STOCK1", tgt_block_height), {"name": "STOCK1", "height": tgt_block_height})
+        assert_equal(n2.getsnapshot("STOCK1", tgt_block_height), None)
+        assert_equal(n0.getsnapshot("STOCK1", tgt_block_height)["name"], "STOCK1")
+
     # Basic functionality test - ASSET reward
     # - create the main owner address
     # - mine blocks to have enough RVN for the reward fees, plus purchasing the asset
@@ -500,6 +505,11 @@ class RewardsTest(RavenTestFramework):
         self.sync_all()
 
         assert_equal(n1.getdistributestatus("STOCK7", tgt_block_height, "RVN", 2000, owner_addr0)['Status'], 3)
+        for height_name in ["snapshot_height", "block_height"]:  # block_height is the old name
+            status = n1.cli.getdistributestatus(**{"asset_name": "STOCK7", height_name: tgt_block_height, "distribution_asset_name": "RVN",
+                                                   "gross_distribution_amount": 2000, "exception_addresses": owner_addr0})
+            assert_equal(status['Status'], 3)
+        assert_equal(n1.cli.listaddressesbyasset(asset_name="STOCK7", onlytotal="true"), n1.listaddressesbyasset("STOCK7", True))
 
         n0.sendtoaddress(n1.getnewaddress(), 3000)
         n0.generate(5)
