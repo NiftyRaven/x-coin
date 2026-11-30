@@ -120,6 +120,7 @@ BASE_SCRIPTS= [
     'feature_versionbits_warning.py',
     'rpc_getblockstats.py',
     'rpc_getindexinfo.py',
+    'mempool_entry_fields.py',
     'rpc_spentindex.py',
     'feature_rawassettransactions.py',
     'wallet_importmulti.py',
