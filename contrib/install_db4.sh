@@ -153,29 +153,31 @@ CONFIG_GUESS_HASH='2d1ff7bca773d2ec3c6217118129220fa72d8adda67c7d2bf79994b312923
 CONFIG_SUB_HASH='3a4befde9bcdf0fdb2763fc1bfa74e8696df94e1ad7aac8042d133c8ff1d2e32'
 
 # Args: <file name> <sha256_hash>
+# The GNU web server is often slow or down, so the second source is the GNU git server.
 fetch_config_file() {
-    local name="$1" hash="$2" tmp="dist/$1.tmp" attempt url
-    for attempt in 1 2 3; do
-        for url in \
-            "https://git.savannah.gnu.org/cgit/config.git/plain/${name}?id=${CONFIG_COMMIT}" \
-            "https://gitweb.git.savannah.gnu.org/gitweb/?p=config.git;a=blob_plain;f=${name};hb=${CONFIG_COMMIT}"; do
-            rm -f "${tmp}"
-            if check_exists curl; then
-                curl -fsSL --max-time 60 "${url}" -o "${tmp}" 2>/dev/null || true
-            else
-                wget -q --timeout=60 "${url}" -O "${tmp}" 2>/dev/null || true
+    local name="$1" hash="$2" tmp="dist/$1.tmp" repo="dist/config-git" source
+    local url="https://git.savannah.gnu.org/cgit/config.git/plain/${name}?id=${CONFIG_COMMIT}"
+    for source in web git web; do
+        rm -f "${tmp}"
+        if [ "${source}" = git ]; then
+            if check_exists git; then
+                [ -d "${repo}" ] || git clone -q --bare https://https.git.savannah.gnu.org/git/config.git "${repo}" || true
+                git --git-dir="${repo}" show "${CONFIG_COMMIT}:${name}" > "${tmp}" 2>/dev/null || true
             fi
-            if [ -s "${tmp}" ] && sha256_check "${hash}" "${tmp}" >/dev/null 2>&1; then
-                mv "${tmp}" "dist/${name}"
-                chmod +x "dist/${name}"
-                print_status "Verified ${name}"
-                return 0
-            fi
-        done
-        sleep 5
+        elif check_exists curl; then
+            curl -fsSL --max-time 30 "${url}" -o "${tmp}" 2>/dev/null || true
+        else
+            wget -q --tries=1 --timeout=30 "${url}" -O "${tmp}" 2>/dev/null || true
+        fi
+        if [ -s "${tmp}" ] && sha256_check "${hash}" "${tmp}" >/dev/null 2>&1; then
+            mv "${tmp}" "dist/${name}"
+            chmod +x "dist/${name}"
+            print_status "Verified ${name}"
+            return 0
+        fi
     done
     rm -f "${tmp}"
-    echo "Could not download a verified ${name}" >&2
+    print_error "Could not download a verified ${name}" >&2
     return 1
 }
 
