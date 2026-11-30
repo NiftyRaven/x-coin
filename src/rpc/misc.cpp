@@ -1321,11 +1321,57 @@ UniValue getspentinfo(const JSONRPCRequest& request)
     return obj;
 }
 
+UniValue getindexinfo(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 1)
+        throw std::runtime_error(
+            "getindexinfo ( \"index_name\" )\n"
+            "\nReturns the status of the indexes that are enabled in the node.\n"
+            "All of them are written together with the chain state, so none of them lags behind the tip.\n"
+            "\nArguments:\n"
+            "1. \"index_name\"     (string, optional) Return only this index, or nothing if it is not enabled\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"name\": {                    (json object) txindex, addressindex, assetindex, spentindex or timestampindex\n"
+            "    \"synced\": true|false,      (boolean) Whether the index has reached the best header the node knows\n"
+            "    \"best_block_height\": xxx   (numeric) The height of the last block in the index\n"
+            "  }, ...\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getindexinfo", "")
+            + HelpExampleRpc("getindexinfo", "")
+            + HelpExampleCli("getindexinfo", "txindex")
+            + HelpExampleRpc("getindexinfo", "\"txindex\"")
+        );
+
+    const std::string wanted = request.params[0].isNull() ? "" : request.params[0].get_str();
+    const std::pair<const char*, bool> indexes[] = {
+        {"txindex", fTxIndex},
+        {"addressindex", fAddressIndex},
+        {"assetindex", fAssetIndex},
+        {"spentindex", fSpentIndex},
+        {"timestampindex", fTimestampIndex},
+    };
+
+    LOCK(cs_main);
+    UniValue result(UniValue::VOBJ);
+    for (const auto& index : indexes) {
+        if (!index.second || (!wanted.empty() && wanted != index.first))
+            continue;
+        UniValue entry(UniValue::VOBJ);
+        entry.push_back(Pair("synced", !fReindex && !fImporting && pindexBestHeader != nullptr && chainActive.Height() >= pindexBestHeader->nHeight));
+        entry.push_back(Pair("best_block_height", chainActive.Height()));
+        result.push_back(Pair(index.first, entry));
+    }
+    return result;
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
     { "control",            "getinfo",                &getinfo,                {} }, /* uses wallet if enabled */
     { "control",            "getmemoryinfo",          &getmemoryinfo,          {"mode"} },
+    { "util",               "getindexinfo",           &getindexinfo,           {"index_name"} },
     { "util",               "validateaddress",        &validateaddress,        {"address"} }, /* uses wallet if enabled */
     { "util",               "createmultisig",         &createmultisig,         {"nrequired","keys"} },
     { "util",               "verifymessage",          &verifymessage,          {"address","signature","message"} },
