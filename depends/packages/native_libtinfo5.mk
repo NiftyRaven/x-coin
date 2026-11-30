@@ -1,3 +1,5 @@
+# The pinned clang 11 binary was built on Ubuntu 16.04 and needs libtinfo.so.5, which
+# Ubuntu 24.04 and later no longer have. Last Ubuntu 22.04 package, from Launchpad's permanent archive.
 package=native_libtinfo5
 $(package)_version=6.3-2ubuntu0.1
 $(package)_download_path=https://launchpad.net/ubuntu/+archive/primary/+files

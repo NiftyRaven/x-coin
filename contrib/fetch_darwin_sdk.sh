@@ -33,7 +33,7 @@ fi
 SDK_VERSION="11.3.1-11C505"
 SDK_FILENAME="Xcode-${SDK_VERSION}-extracted-SDK-with-libcxx-headers.tar.gz"
 SDK_URL="https://bitcoincore.org/depends-sources/sdks/${SDK_FILENAME}"
-SDK_DIR="SDKs"
+SDK_DIR="$(cd "$(dirname "$0")/../depends" && pwd)/SDKs"
 SDK_PATH="${SDK_DIR}/Xcode-${SDK_VERSION}-extracted-SDK-with-libcxx-headers"
 
 # Expected SHA256 hash (update this with actual hash)
