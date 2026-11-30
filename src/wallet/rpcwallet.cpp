@@ -2740,13 +2740,14 @@ UniValue settxfee(const JSONRPCRequest& request)
         throw std::runtime_error(
             "settxfee amount\n"
             "\nSet the transaction fee per kB. Overwrites the paytxfee parameter.\n"
+            "The amount can't be lower than the wallet's minimum fee (-mintxfee) or the relay fee (-minrelaytxfee).\n"
             "\nArguments:\n"
-            "1. amount         (numeric or string, required) The transaction fee in " + CURRENCY_UNIT + "/kB\n"
+            "1. amount         (numeric or string, required) The transaction fee in " + CURRENCY_UNIT + "/kB, 0 to go back to the automatic fee\n"
             "\nResult\n"
             "true|false        (boolean) Returns true if successful\n"
             "\nExamples:\n"
-            + HelpExampleCli("settxfee", "0.00001")
-            + HelpExampleRpc("settxfee", "0.00001")
+            + HelpExampleCli("settxfee", "0.02")
+            + HelpExampleRpc("settxfee", "0.02")
         );
 
     LOCK2(cs_main, pwallet->cs_wallet);
@@ -2754,7 +2755,15 @@ UniValue settxfee(const JSONRPCRequest& request)
     // Amount
     CAmount nAmount = AmountFromValue(request.params[0]);
 
-    payTxFee = CFeeRate(nAmount, 1000);
+    const CFeeRate feeRate(nAmount, 1000);
+    if (feeRate != CFeeRate(0)) {
+        // The wallet would silently pay the minimum instead, see GetRequiredFee()
+        const CFeeRate minimum = std::max(::minRelayTxFee, CWallet::minTxFee);
+        if (feeRate < minimum)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("The fee can't be less than the minimum of %s", minimum.ToString()));
+    }
+
+    payTxFee = feeRate;
     return true;
 }
 
