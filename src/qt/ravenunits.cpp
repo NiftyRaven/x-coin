@@ -228,7 +228,8 @@ bool RavenUnits::assetParse(int assetUnit, const QString &value, CAmount *val_ou
     QString str = whole + decimals.leftJustified(num_decimals, '0');
 
     CAmount retvalue(str.toLongLong(&ok));
-    if (!ok || retvalue > maxMoney())
+    // The result is in the smallest unit of the asset, the limit in the smallest unit there is
+    if (!ok || retvalue > maxMoney() / factorAsset(MAX_ASSET_UNITS - assetUnit))
         return false;
     if(val_out)
     {
