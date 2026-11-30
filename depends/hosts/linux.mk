@@ -1,5 +1,6 @@
-linux_CFLAGS=-pipe
-linux_CXXFLAGS=$(linux_CFLAGS)
+# GCC 15 compiles C as gnu23 by default, which several packages are too old for.
+linux_CFLAGS=-pipe -std=gnu17
+linux_CXXFLAGS=-pipe
 
 linux_release_CFLAGS=-O2
 linux_release_CXXFLAGS=$(linux_release_CFLAGS)

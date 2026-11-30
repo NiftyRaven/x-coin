@@ -1,5 +1,6 @@
-mingw32_CFLAGS=-pipe
-mingw32_CXXFLAGS=$(mingw32_CFLAGS)
+# GCC 15 compiles C as gnu23 by default, which several packages are too old for.
+mingw32_CFLAGS=-pipe -std=gnu17
+mingw32_CXXFLAGS=-pipe
 
 mingw32_release_CFLAGS=-O2
 mingw32_release_CXXFLAGS=$(mingw32_release_CFLAGS)
