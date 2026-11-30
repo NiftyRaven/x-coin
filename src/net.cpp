@@ -1502,13 +1502,11 @@ void ThreadMapPort()
     struct IGDdatas data;
     int r;
 
-#if MINIUPNPC_API_VERSION >= 18
-    // API version 18+ - UPNP_GetValidIGD() prototype changed to include IPv6
-    char ipv6[64];
-    r = UPNP_GetValidIGD(devlist, &urls, &data, lanaddr, sizeof(lanaddr), ipv6, sizeof(ipv6));
-#else
-    // API version < 18 - original UPNP_GetValidIGD() prototype
+#if MINIUPNPC_API_VERSION < 18
     r = UPNP_GetValidIGD(devlist, &urls, &data, lanaddr, sizeof(lanaddr));
+#else
+    // API version 18 (miniupnpc 2.2.8) also returns the WAN address, which is not used here.
+    r = UPNP_GetValidIGD(devlist, &urls, &data, lanaddr, sizeof(lanaddr), nullptr, 0);
 #endif
     if (r == 1)
     {

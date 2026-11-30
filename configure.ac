@@ -738,9 +738,8 @@ if test x$use_upnp != xno; then
     [AC_CHECK_LIB([miniupnpc], [upnpDiscover], [MINIUPNPC_LIBS=-lminiupnpc], [have_miniupnpc=no])],
     [have_miniupnpc=no]
   )
-dnl The minimum supported miniUPnPc API version is set to 17. This modernizes
-dnl the requirement from the ancient version 10 while maintaining compatibility
-dnl with current Ubuntu LTS releases. Set this to 18 for Ubuntu 26.04 LTS.
+dnl The minimum supported miniUPnPc API version is set to 17, the version in
+dnl Ubuntu 20.04 to 24.04. Version 18 and later are supported too.
 if test x$have_miniupnpc != xno; then
   AC_MSG_CHECKING([whether miniUPnPc API version is supported])
   AC_PREPROC_IFELSE([AC_LANG_PROGRAM([[
@@ -775,7 +774,8 @@ fi
 if test x$use_boost = xyes; then
 
 dnl Minimum required Boost version
-define(MINIMUM_REQUIRED_BOOST, 1.83.0)
+dnl (1.74.0 is the first version with boost::filesystem::copy_options)
+define(MINIMUM_REQUIRED_BOOST, 1.74.0)
 
 dnl Check for boost libs
 AX_BOOST_BASE([MINIMUM_REQUIRED_BOOST])
