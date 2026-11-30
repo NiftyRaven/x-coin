@@ -87,4 +87,46 @@ BOOST_FIXTURE_TEST_SUITE(main_tests, TestingSetup)
         BOOST_CHECK(Test());
     }
 
+    BOOST_FIXTURE_TEST_CASE(read_block_from_disk_test, TestChain100Setup)
+    {
+        LOCK(cs_main);
+        const Consensus::Params& params = GetParams().GetConsensus();
+        CBlockIndex* pindex = chainActive.Tip();
+        const uint256 hash = pindex->GetBlockHash();
+
+        CBlock block;
+        BOOST_CHECK(ReadBlockFromDisk(block, pindex, params));
+        BOOST_CHECK(block.GetHash() == hash);
+        BOOST_CHECK(!block.vtx.empty());
+
+        // A header that equals the one in the index is not hashed again
+        CBlockIndex index(*pindex);
+        const uint256 label = uint256S("01");
+        index.phashBlock = &label;
+        BOOST_CHECK(ReadBlockFromDisk(block, &index, params));
+
+        // Any other header is hashed and has to match
+        for (int field = 0; field < 4; field++) {
+            CBlockIndex changed(*pindex);
+            changed.phashBlock = &label;
+            if (field == 0) changed.nVersion ^= 1;
+            if (field == 1) changed.hashMerkleRoot = label;
+            if (field == 2) changed.nTime++;
+            if (field == 3) changed.pprev = pindex->pprev->pprev;
+            BOOST_CHECK(!ReadBlockFromDisk(block, &changed, params));
+            // ... with the hash of the index, not with its header
+            changed.phashBlock = &hash;
+            BOOST_CHECK(ReadBlockFromDisk(block, &changed, params));
+        }
+
+        // The wrong block at the position
+        CBlockIndex moved(*pindex);
+        moved.nDataPos = pindex->pprev->nDataPos;
+        BOOST_CHECK(!ReadBlockFromDisk(block, &moved, params));
+
+        // A read by position alone still checks the proof of work
+        BOOST_CHECK(ReadBlockFromDisk(block, pindex->GetBlockPos(), params));
+        BOOST_CHECK(block.GetHash() == hash);
+    }
+
 BOOST_AUTO_TEST_SUITE_END()

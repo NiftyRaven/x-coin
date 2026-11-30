@@ -1317,7 +1317,7 @@ static bool WriteBlockToDisk(const CBlock& block, CDiskBlockPos& pos, const CMes
     return true;
 }
 
-bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const Consensus::Params& consensusParams)
+static bool ReadBlockDataFromDisk(CBlock& block, const CDiskBlockPos& pos)
 {
     block.SetNull();
 
@@ -1334,6 +1334,14 @@ bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const Consensus:
         return error("%s: Deserialize or I/O error - %s at %s", __func__, e.what(), pos.ToString());
     }
 
+    return true;
+}
+
+bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const Consensus::Params& consensusParams)
+{
+    if (!ReadBlockDataFromDisk(block, pos))
+        return false;
+
     // Check the header
     if (!CheckProofOfWork(block.GetHash(), block.nBits, consensusParams))
         return error("ReadBlockFromDisk: Errors in block header at %s", pos.ToString());
@@ -1341,10 +1349,28 @@ bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const Consensus:
     return true;
 }
 
+/** Whether two headers have the same bytes, and so the same hash */
+static bool IsSameHeader(const CBlockHeader& a, const CBlockHeader& b)
+{
+    CDataStream streamA(SER_NETWORK, PROTOCOL_VERSION);
+    CDataStream streamB(SER_NETWORK, PROTOCOL_VERSION);
+    streamA << a;
+    streamB << b;
+    return streamA.size() == streamB.size() && std::equal(streamA.begin(), streamA.end(), streamB.begin());
+}
+
 bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const Consensus::Params& consensusParams)
 {
-    if (!ReadBlockFromDisk(block, pindex->GetBlockPos(), consensusParams))
+    if (!ReadBlockDataFromDisk(block, pindex->GetBlockPos()))
         return false;
+
+    // The header in the index was checked when it was accepted. If the block on disk has the same one there
+    // is no need to compute its proof-of-work hash again, which takes longer than reading the block.
+    if (IsSameHeader(block.GetBlockHeader(), pindex->GetBlockHeader()))
+        return true;
+
+    if (!CheckProofOfWork(block.GetHash(), block.nBits, consensusParams))
+        return error("ReadBlockFromDisk: Errors in block header at %s", pindex->GetBlockPos().ToString());
     if (block.GetHash() != pindex->GetBlockHash())
         return error("ReadBlockFromDisk(CBlock&, CBlockIndex*): GetHash() doesn't match index for %s at %s",
                 pindex->ToString(), pindex->GetBlockPos().ToString());
