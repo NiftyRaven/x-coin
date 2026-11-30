@@ -118,6 +118,7 @@ BASE_SCRIPTS= [
     'p2p_feefilter.py',
     'p2p_leak.py',
     'feature_versionbits_warning.py',
+    'rpc_getblockstats.py',
     'rpc_spentindex.py',
     'feature_rawassettransactions.py',
     'wallet_importmulti.py',

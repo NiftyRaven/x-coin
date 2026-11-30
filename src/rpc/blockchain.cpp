@@ -27,12 +27,17 @@
 #include "sync.h"
 #include "txdb.h"
 #include "txmempool.h"
+#include "undo.h"
 #include "util.h"
 #include "utilstrencodings.h"
 #include "hash.h"
 #include "warnings.h"
 
 #include <stdint.h>
+
+#include <algorithm>
+#include <limits>
+#include <set>
 
 #include <univalue.h>
 
@@ -1910,6 +1915,259 @@ UniValue clearmempool(const JSONRPCRequest& request)
 }
 
 
+static CAmount CalculateTruncatedMedian(std::vector<CAmount>& scores)
+{
+    if (scores.empty())
+        return 0;
+    std::sort(scores.begin(), scores.end());
+    const size_t size = scores.size();
+    return size % 2 == 0 ? (scores[size / 2 - 1] + scores[size / 2]) / 2 : scores[size / 2];
+}
+
+void CalculatePercentilesByWeight(CAmount result[NUM_GETBLOCKSTATS_PERCENTILES], std::vector<std::pair<CAmount, int64_t>>& scores, int64_t total_weight)
+{
+    if (scores.empty())
+        return;
+
+    std::sort(scores.begin(), scores.end());
+
+    // 10th, 25th, 50th, 75th, and 90th percentile weight units
+    const double weights[NUM_GETBLOCKSTATS_PERCENTILES] = {
+        total_weight / 10.0, total_weight / 4.0, total_weight / 2.0, (total_weight * 3.0) / 4.0, (total_weight * 9.0) / 10.0
+    };
+
+    size_t next = 0;
+    int64_t cumulative_weight = 0;
+    for (const auto& element : scores) {
+        cumulative_weight += element.second;
+        while (next < NUM_GETBLOCKSTATS_PERCENTILES && cumulative_weight >= weights[next])
+            result[next++] = element.first;
+    }
+
+    // Fill any remaining percentiles with the last value
+    for (; next < NUM_GETBLOCKSTATS_PERCENTILES; next++)
+        result[next] = scores.back().first;
+}
+
+// The size a coin takes in the UTXO set next to its output: outpoint, height and coinbase flag
+static const size_t PER_UTXO_OVERHEAD = sizeof(COutPoint) + sizeof(uint32_t) + sizeof(bool);
+
+UniValue getblockstats(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
+        throw std::runtime_error(
+            "getblockstats hash_or_height ( stats )\n"
+            "\nCompute statistics about one block of the active chain. All amounts are in satoshis.\n"
+            "The coinbase counts for the outputs and txs fields only. Asset amounts are not counted.\n"
+            "It won't work for blocks whose data was pruned.\n"
+            "\nArguments:\n"
+            "1. \"hash_or_height\"     (string or numeric, required) The block hash or height of the target block\n"
+            "2. \"stats\"              (array, optional) Values to return, by default all of them\n"
+            "    [\n"
+            "      \"height\",         (string, optional) Selected statistic\n"
+            "      \"time\",           (string, optional) Selected statistic\n"
+            "      ,...\n"
+            "    ]\n"
+            "\nResult:\n"
+            "{                           (json object)\n"
+            "  \"avgfee\": xxxxx,          (numeric) Average fee in the block\n"
+            "  \"avgfeerate\": xxxxx,      (numeric) Average feerate (in satoshis per virtual byte)\n"
+            "  \"avgtxsize\": xxxxx,       (numeric) Average transaction size\n"
+            "  \"blockhash\": xxxxx,       (string) The block hash (to check for potential reorgs)\n"
+            "  \"feerate_percentiles\": [  (array of numeric) Feerates at the 10th, 25th, 50th, 75th, and 90th percentile weight unit (in satoshis per virtual byte)\n"
+            "      \"10th_percentile_feerate\",\n"
+            "      \"25th_percentile_feerate\",\n"
+            "      \"50th_percentile_feerate\",\n"
+            "      \"75th_percentile_feerate\",\n"
+            "      \"90th_percentile_feerate\"\n"
+            "  ],\n"
+            "  \"height\": xxxxx,          (numeric) The height of the block\n"
+            "  \"ins\": xxxxx,             (numeric) The number of inputs (excluding coinbase)\n"
+            "  \"maxfee\": xxxxx,          (numeric) Maximum fee in the block\n"
+            "  \"maxfeerate\": xxxxx,      (numeric) Maximum feerate (in satoshis per virtual byte)\n"
+            "  \"maxtxsize\": xxxxx,       (numeric) Maximum transaction size\n"
+            "  \"medianfee\": xxxxx,       (numeric) Truncated median fee in the block\n"
+            "  \"mediantime\": xxxxx,      (numeric) The block median time past\n"
+            "  \"mediantxsize\": xxxxx,    (numeric) Truncated median transaction size\n"
+            "  \"minfee\": xxxxx,          (numeric) Minimum fee in the block\n"
+            "  \"minfeerate\": xxxxx,      (numeric) Minimum feerate (in satoshis per virtual byte)\n"
+            "  \"mintxsize\": xxxxx,       (numeric) Minimum transaction size\n"
+            "  \"outs\": xxxxx,            (numeric) The number of outputs\n"
+            "  \"subsidy\": xxxxx,         (numeric) The block subsidy\n"
+            "  \"swtotal_size\": xxxxx,    (numeric) Total size of all segwit transactions\n"
+            "  \"swtotal_weight\": xxxxx,  (numeric) Total weight of all segwit transactions\n"
+            "  \"swtxs\": xxxxx,           (numeric) The number of segwit transactions\n"
+            "  \"time\": xxxxx,            (numeric) The block time\n"
+            "  \"total_out\": xxxxx,       (numeric) Total amount in all outputs (excluding coinbase)\n"
+            "  \"total_size\": xxxxx,      (numeric) Total size of all non-coinbase transactions\n"
+            "  \"total_weight\": xxxxx,    (numeric) Total weight of all non-coinbase transactions\n"
+            "  \"totalfee\": xxxxx,        (numeric) The fee total\n"
+            "  \"txs\": xxxxx,             (numeric) The number of transactions\n"
+            "  \"utxo_increase\": xxxxx,   (numeric) The increase/decrease in the number of unspent outputs\n"
+            "  \"utxo_size_inc\": xxxxx    (numeric) The increase/decrease in size of the unspent outputs\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getblockstats", "1000 '[\"minfeerate\",\"avgfeerate\"]'")
+            + HelpExampleRpc("getblockstats", "1000, [\"minfeerate\",\"avgfeerate\"]")
+        );
+
+    LOCK(cs_main);
+
+    // raven-cli passes the height as a string too, so that a hash needs no extra quotes
+    const CBlockIndex* pindex;
+    const UniValue& target = request.params[0];
+    int32_t height;
+    if (target.isNum() || (target.isStr() && target.get_str().size() < 64 && ParseInt32(target.get_str(), &height))) {
+        if (target.isNum())
+            height = target.get_int();
+        if (height < 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Target block height %d is negative", height));
+        if (height > chainActive.Height())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Target block height %d after current tip %d", height, chainActive.Height()));
+        pindex = chainActive[height];
+    } else {
+        const uint256 hash = ParseHashV(target, "hash_or_height");
+        auto it = mapBlockIndex.find(hash);
+        if (it == mapBlockIndex.end())
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+        pindex = it->second;
+        if (!chainActive.Contains(pindex))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Block is not in chain %s", GetParams().NetworkIDString()));
+    }
+
+    std::set<std::string> stats;
+    if (!request.params[1].isNull()) {
+        const UniValue stats_univalue = request.params[1].get_array();
+        for (unsigned int i = 0; i < stats_univalue.size(); i++)
+            stats.insert(stats_univalue[i].get_str());
+    }
+
+    if (fHavePruned && !(pindex->nStatus & BLOCK_HAVE_DATA) && pindex->nTx > 0)
+        throw JSONRPCError(RPC_MISC_ERROR, "Block not available (pruned data)");
+    CBlock block;
+    if (!ReadBlockFromDisk(block, pindex, GetParams().GetConsensus()))
+        throw JSONRPCError(RPC_MISC_ERROR, "Block not found on disk");
+
+    CBlockUndo blockUndo;
+    if (pindex->nHeight > 0) {
+        const CDiskBlockPos pos = pindex->GetUndoPos();
+        if (pos.IsNull())
+            throw JSONRPCError(RPC_MISC_ERROR, "Undo data not available");
+        if (!UndoReadFromDisk(blockUndo, pos, pindex->pprev->GetBlockHash()) || blockUndo.vtxundo.size() + 1 != block.vtx.size())
+            throw JSONRPCError(RPC_MISC_ERROR, "Undo data couldn't be read");
+    }
+
+    CAmount maxfee = 0, maxfeerate = 0, minfee = MAX_MONEY, minfeerate = MAX_MONEY, total_out = 0, totalfee = 0;
+    int64_t inputs = 0, outputs = 0, maxtxsize = 0, mintxsize = std::numeric_limits<int64_t>::max();
+    int64_t swtotal_size = 0, swtotal_weight = 0, swtxs = 0, total_size = 0, total_weight = 0, utxos = 0, utxo_size_inc = 0;
+    std::vector<CAmount> fee_array;
+    std::vector<std::pair<CAmount, int64_t>> feerate_array;
+    std::vector<int64_t> txsize_array;
+
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        const CTransaction& tx = *block.vtx[i];
+        outputs += tx.vout.size();
+
+        CAmount tx_total_out = 0;
+        for (const CTxOut& out : tx.vout) {
+            tx_total_out += out.nValue;
+            // The genesis block's outputs are not in the UTXO set either
+            if (pindex->nHeight > 0 && !out.scriptPubKey.IsUnspendable()) {
+                utxos++;
+                utxo_size_inc += GetSerializeSize(out, SER_NETWORK, PROTOCOL_VERSION) + PER_UTXO_OVERHEAD;
+            }
+        }
+
+        if (tx.IsCoinBase())
+            continue;
+
+        inputs += tx.vin.size();
+        total_out += tx_total_out;
+
+        const int64_t tx_size = tx.GetTotalSize();
+        txsize_array.push_back(tx_size);
+        maxtxsize = std::max(maxtxsize, tx_size);
+        mintxsize = std::min(mintxsize, tx_size);
+        total_size += tx_size;
+
+        const int64_t weight = GetTransactionWeight(tx);
+        total_weight += weight;
+        if (tx.HasWitness()) {
+            swtxs++;
+            swtotal_size += tx_size;
+            swtotal_weight += weight;
+        }
+
+        CAmount tx_total_in = 0;
+        for (const Coin& coin : blockUndo.vtxundo.at(i - 1).vprevout) {
+            tx_total_in += coin.out.nValue;
+            utxos--;
+            utxo_size_inc -= GetSerializeSize(coin.out, SER_NETWORK, PROTOCOL_VERSION) + PER_UTXO_OVERHEAD;
+        }
+
+        const CAmount txfee = tx_total_in - tx_total_out;
+        fee_array.push_back(txfee);
+        maxfee = std::max(maxfee, txfee);
+        minfee = std::min(minfee, txfee);
+        totalfee += txfee;
+
+        const CAmount feerate = weight ? (txfee * WITNESS_SCALE_FACTOR) / weight : 0;
+        feerate_array.emplace_back(feerate, weight);
+        maxfeerate = std::max(maxfeerate, feerate);
+        minfeerate = std::min(minfeerate, feerate);
+    }
+
+    CAmount percentiles[NUM_GETBLOCKSTATS_PERCENTILES] = {0};
+    CalculatePercentilesByWeight(percentiles, feerate_array, total_weight);
+    UniValue feerates(UniValue::VARR);
+    for (const CAmount feerate : percentiles)
+        feerates.push_back(feerate);
+
+    const int64_t count = (int64_t)block.vtx.size() - 1; // without the coinbase
+    UniValue all(UniValue::VOBJ);
+    all.push_back(Pair("avgfee", count ? totalfee / count : 0));
+    all.push_back(Pair("avgfeerate", total_weight ? (totalfee * WITNESS_SCALE_FACTOR) / total_weight : 0));
+    all.push_back(Pair("avgtxsize", count ? total_size / count : 0));
+    all.push_back(Pair("blockhash", pindex->GetBlockHash().GetHex()));
+    all.push_back(Pair("feerate_percentiles", feerates));
+    all.push_back(Pair("height", (int64_t)pindex->nHeight));
+    all.push_back(Pair("ins", inputs));
+    all.push_back(Pair("maxfee", maxfee));
+    all.push_back(Pair("maxfeerate", maxfeerate));
+    all.push_back(Pair("maxtxsize", maxtxsize));
+    all.push_back(Pair("medianfee", CalculateTruncatedMedian(fee_array)));
+    all.push_back(Pair("mediantime", pindex->GetMedianTimePast()));
+    all.push_back(Pair("mediantxsize", CalculateTruncatedMedian(txsize_array)));
+    all.push_back(Pair("minfee", count ? minfee : 0));
+    all.push_back(Pair("minfeerate", count ? minfeerate : 0));
+    all.push_back(Pair("mintxsize", count ? mintxsize : 0));
+    all.push_back(Pair("outs", outputs));
+    all.push_back(Pair("subsidy", GetBlockSubsidy(pindex->nHeight, GetParams().GetConsensus())));
+    all.push_back(Pair("swtotal_size", swtotal_size));
+    all.push_back(Pair("swtotal_weight", swtotal_weight));
+    all.push_back(Pair("swtxs", swtxs));
+    all.push_back(Pair("time", pindex->GetBlockTime()));
+    all.push_back(Pair("total_out", total_out));
+    all.push_back(Pair("total_size", total_size));
+    all.push_back(Pair("total_weight", total_weight));
+    all.push_back(Pair("totalfee", totalfee));
+    all.push_back(Pair("txs", (int64_t)block.vtx.size()));
+    all.push_back(Pair("utxo_increase", utxos));
+    all.push_back(Pair("utxo_size_inc", utxo_size_inc));
+
+    if (stats.empty())
+        return all;
+
+    UniValue ret(UniValue::VOBJ);
+    for (const std::string& stat : stats) {
+        const UniValue& value = find_value(all, stat);
+        if (value.isNull())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid selected statistic %s", stat));
+        ret.push_back(Pair(stat, value));
+    }
+    return ret;
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
@@ -1923,6 +2181,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getblockdeltas",         &getblockdeltas,         {} },
     { "blockchain",         "getblockhashes",         &getblockhashes,         {} },
     { "blockchain",         "getblockhash",           &getblockhash,           {"height"} },
+    { "blockchain",         "getblockstats",          &getblockstats,          {"hash_or_height","stats"} },
     { "blockchain",         "getblockheader",         &getblockheader,         {"blockhash","verbose"} },
     { "blockchain",         "getchaintips",           &getchaintips,           {} },
     { "blockchain",         "getdifficulty",          &getdifficulty,          {} },
