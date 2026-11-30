@@ -1318,6 +1318,111 @@ UniValue transfer(const JSONRPCRequest& request)
     return result;
 }
 
+UniValue transfermany(const JSONRPCRequest& request)
+{
+    if (request.fHelp || !AreAssetsDeployed() || request.params.size() < 2 || request.params.size() > 6)
+        throw std::runtime_error(
+                "transfermany \"asset_name\" {\"address\":qty,...} ( \"message\" expire_time \"change_address\" \"asset_change_address\" )\n"
+                + AssetActivationWarning() +
+                "\nTransfers an owned asset to several addresses in one transaction, like sendmany does with RVN"
+
+                "\nArguments:\n"
+                "1. \"asset_name\"               (string, required) name of asset\n"
+                "2. \"amounts\"                  (string, required) a json object with addresses and quantities\n"
+                "    {\n"
+                "      \"address\":qty           (numeric or string) the raven address is the key, the quantity of the asset it gets is the value\n"
+                "      ,...\n"
+                "    }\n"
+                "3. \"message\"                  (string, optional) ipfs hash or txid hash to send along with every transfer\n"
+                "4. \"expire_time\"              (numeric, optional) UTC timestamp of when the message expires\n"
+                "5. \"change_address\"           (string, optional, default = \"\") the transactions RVN change will be sent to this address\n"
+                "6. \"asset_change_address\"     (string, optional, default = \"\") the transactions Asset change will be sent to this address\n"
+
+                "\nResult:\n"
+                "\"txid\"                        (string) the transaction id\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("transfermany", "\"ASSET_NAME\" \"{\\\"address1\\\":20,\\\"address2\\\":5}\"")
+                + HelpExampleRpc("transfermany", "\"ASSET_NAME\", {\"address1\":20,\"address2\":5}")
+        );
+
+    CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    ObserveSafeMode();
+    LOCK2(cs_main, pwallet->cs_wallet);
+
+    EnsureWalletIsUnlocked(pwallet);
+
+    const std::string asset_name = request.params[0].get_str();
+    if (IsAssetNameAQualifier(asset_name))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Please use the rpc call transferqualifier to send qualifier assets from this wallet.");
+
+    const UniValue& amounts = request.params[1].get_obj();
+    const std::vector<std::string> addresses = amounts.getKeys();
+    if (addresses.empty())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "amounts must not be empty");
+
+    const std::string message = request.params[2].isNull() ? "" : request.params[2].get_str();
+    const int64_t expireTime = message.empty() || request.params[3].isNull() ? 0 : request.params[3].get_int64();
+    if (!message.empty()) {
+        if (!AreMessagesDeployed())
+            throw JSONRPCError(RPC_INVALID_PARAMS, std::string("Unable to send messages until Messaging RIP5 is enabled"));
+        CheckIPFSTxidMessage(message, expireTime);
+    }
+
+    CCoinControl ctrl;
+    if (!request.params[4].isNull() && !request.params[4].get_str().empty()) {
+        ctrl.destChange = DecodeDestination(request.params[4].get_str());
+        if (!IsValidDestination(ctrl.destChange))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("RVN change address must be a valid address. Invalid address: ") + request.params[4].get_str());
+    }
+    if (!request.params[5].isNull() && !request.params[5].get_str().empty()) {
+        ctrl.assetDestChange = DecodeDestination(request.params[5].get_str());
+        if (!IsValidDestination(ctrl.assetDestChange))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Asset change address must be a valid address. Invalid address: ") + request.params[5].get_str());
+    }
+
+    std::set<CTxDestination> destinations;
+    std::vector<std::pair<CAssetTransfer, std::string>> vTransfers;
+    CAmount total = 0;
+    for (size_t i = 0; i < addresses.size(); i++) {
+        const CTxDestination dest = DecodeDestination(addresses[i]);
+        if (!IsValidDestination(dest))
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Raven address: ") + addresses[i]);
+        if (!destinations.insert(dest).second)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid parameter, duplicated address: ") + addresses[i]);
+
+        // By position, find_value() would return the first of two equal keys
+        const CAmount nAmount = AmountFromValue(amounts[i]);
+        if (nAmount <= 0)
+            throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for send");
+        total += nAmount;
+        if (!MoneyRange(total))
+            throw JSONRPCError(RPC_TYPE_ERROR, "Amount out of range");
+
+        vTransfers.emplace_back(CAssetTransfer(asset_name, nAmount, DecodeAssetData(message), expireTime), addresses[i]);
+    }
+
+    std::pair<int, std::string> error;
+    CReserveKey reservekey(pwallet);
+    CWalletTx transaction;
+    CAmount nRequiredFee;
+    if (!CreateTransferAssetTransaction(pwallet, ctrl, vTransfers, "", error, transaction, reservekey, nRequiredFee))
+        throw JSONRPCError(error.first, error.second);
+
+    // Do a validity check before commiting the transaction
+    CheckRestrictedAssetTransferInputs(transaction, asset_name);
+
+    std::string txid;
+    if (!SendAssetTransaction(pwallet, transaction, reservekey, error, txid))
+        throw JSONRPCError(error.first, error.second);
+
+    return txid;
+}
+
 UniValue transferfromaddresses(const JSONRPCRequest& request)
 {
     if (request.fHelp || !AreAssetsDeployed() || request.params.size() < 4 || request.params.size() > 8)
@@ -3234,6 +3339,7 @@ static const CRPCCommand commands[] =
     { "assets",   "transferfromaddress",        &transferfromaddress,        {"asset_name", "from_address", "qty", "to_address", "message", "expire_time", "rvn_change_address", "asset_change_address"}},
     { "assets",   "transferfromaddresses",      &transferfromaddresses,      {"asset_name", "from_addresses", "qty", "to_address", "message", "expire_time", "rvn_change_address", "asset_change_address"}},
     { "assets",   "transfer",                   &transfer,                   {"asset_name", "qty", "to_address", "message", "expire_time", "change_address", "asset_change_address"}},
+    { "assets",   "transfermany",               &transfermany,               {"asset_name", "amounts", "message", "expire_time", "change_address", "asset_change_address"}},
     { "assets",   "reissue",                    &reissue,                    {"asset_name", "qty", "to_address", "change_address", "reissuable", "new_units", "new_ipfs"}},
 #endif
     { "assets",   "listassets",                 &listassets,                 {"asset", "verbose", "count", "start"}},
