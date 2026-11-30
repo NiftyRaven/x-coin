@@ -410,7 +410,7 @@ UniValue distributereward(const JSONRPCRequest& request) {
         throw JSONRPCError(RPC_INVALID_REQUEST, std::string("Snapshot request not found"));
 
     CRewardSnapshot distribRewardSnapshotData(asset_name, distribution_asset_name, exception_addresses, distribution_amount, snapshot_height);
-    if (!AddDistributeRewardSnapshot(distribRewardSnapshotData))
+    if (!AddDistributeRewardSnapshot(distribRewardSnapshotData, CRewardPayer(walletPtr->GetName(), change_address)))
         throw JSONRPCError(RPC_INVALID_REQUEST, std::string("Distribution of reward has already be created. You must remove the distribution before creating another one"));
 
     // Trigger the distribution
@@ -476,7 +476,71 @@ UniValue getdistributestatus(const JSONRPCRequest& request) {
     responseObj.push_back(std::make_pair("Distribution Amount", ValueFromAmount(temp.nDistributionAmount)));
     responseObj.push_back(std::make_pair("Status", temp.nStatus));
 
+    UniValue txids(UniValue::VARR);
+    uint256 txid;
+    for (int i = 0; pDistributeSnapshotDb->GetDistributeTransaction(hash, i, txid); i++)
+        txids.push_back(txid.GetHex());
+    responseObj.push_back(std::make_pair("Transactions", txids));
+
     return responseObj;
+}
+
+UniValue canceldistribution(const JSONRPCRequest& request) {
+    if (request.fHelp || request.params.size() < 4 || request.params.size() > 5)
+        throw std::runtime_error(
+                "canceldistribution \"asset_name\" snapshot_height \"distribution_asset_name\" gross_distribution_amount ( \"exception_addresses\" )\n"
+                "\nStops a reward distribution that is not complete, so that it is not tried again with every block.\n"
+                "Payments that were sent can't be taken back. They stay known: calling distributereward with the same\n"
+                "arguments later only sends what was not sent.\n"
+
+                "\nArguments:\n"
+                "1. \"asset_name\"                 (string, required) The reward would be distributed all owners of this asset\n"
+                "2. \"snapshot_height\"            (number, required) The block height of the ownership snapshot\n"
+                "3. \"distribution_asset_name\"    (string, required) The name of the asset that would be distributed, or RVN\n"
+                "4. \"gross_distribution_amount\"  (number, required) The amount of the distribution asset that would be split amongst all owners\n"
+                "5. \"exception_addresses\"        (string, optional) Ownership addresses that are excluded\n"
+
+                "\nResult:\n"
+                "{\n"
+                "  \"cancelled\": true,             (boolean) The distribution was stopped\n"
+                "  \"transactions\": [\"txid\",...]  (array) The payments that were sent before\n"
+                "}\n"
+
+                "\nExamples:\n"
+                + HelpExampleCli("canceldistribution", "\"TRONCO\" 12345 \"RVN\" 1000")
+                + HelpExampleRpc("canceldistribution", "\"TRONCO\", 34987, \"DIVIDENDS\", 100000")
+        );
+
+    ObserveSafeMode();
+    LOCK(cs_main);
+
+    const std::string distribution_asset_name = request.params[2].get_str();
+    const CRewardSnapshot snapshot(request.params[0].get_str(), distribution_asset_name,
+                                   request.params[4].isNull() ? "" : request.params[4].get_str(),
+                                   AmountFromValue(request.params[3], distribution_asset_name == "RVN"),
+                                   request.params[1].get_int());
+    const uint256 hash = snapshot.GetHash();
+
+    if (!pDistributeSnapshotDb)
+        throw JSONRPCError(RPC_INVALID_REQUEST, std::string("Snapshot request database is not setup.  Please restart wallet to try again"));
+
+    CRewardSnapshot stored;
+    if (!pDistributeSnapshotDb->RetrieveDistributeSnapshotRequest(hash, stored))
+        throw JSONRPCError(RPC_INVALID_REQUEST, std::string("Distribution not found"));
+    if (stored.nStatus == CRewardSnapshot::COMPLETE)
+        throw JSONRPCError(RPC_INVALID_REQUEST, std::string("The distribution is complete"));
+    if (!CancelDistributeRewardSnapshot(hash))
+        throw JSONRPCError(RPC_DATABASE_ERROR, std::string("Failed to remove the distribution"));
+
+    UniValue txids(UniValue::VARR);
+    uint256 txid;
+    for (int i = 0; pDistributeSnapshotDb->GetDistributeTransaction(hash, i, txid); i++)
+        txids.push_back(txid.GetHex());
+
+    UniValue result(UniValue::VOBJ);
+    result.push_back(std::make_pair("cancelled", true));
+    result.push_back(std::make_pair("transactions", txids));
+    return result;
 }
 #endif
 
@@ -491,7 +555,8 @@ static const CRPCCommand commands[] =
             {   "rewards",      "listsnapshotrequests",         &listsnapshotrequests,         {"asset_name", "block_height"}},
             {   "rewards",      "cancelsnapshotrequest",      &cancelsnapshotrequest,      {"asset_name", "block_height"}},
             {   "rewards",      "distributereward",           &distributereward,           {"asset_name", "snapshot_height", "distribution_asset_name", "gross_distribution_amount", "exception_addresses", "change_address"}},
-            {   "rewards",      "getdistributestatus",        &getdistributestatus,            {"asset_name", "snapshot_height|block_height", "distribution_asset_name", "gross_distribution_amount", "exception_addresses"}}
+            {   "rewards",      "getdistributestatus",        &getdistributestatus,            {"asset_name", "snapshot_height|block_height", "distribution_asset_name", "gross_distribution_amount", "exception_addresses"}},
+            {   "rewards",      "canceldistribution",         &canceldistribution,         {"asset_name", "snapshot_height", "distribution_asset_name", "gross_distribution_amount", "exception_addresses"}}
     #endif
     };
 

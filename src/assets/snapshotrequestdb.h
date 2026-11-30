@@ -104,6 +104,10 @@ public:
     // Remove a snapshot request
     bool RemoveDistributeSnapshotRequest(const uint256& hash);
 
+    //  Who pays a distribution
+    bool WriteDistributePayer(const uint256& hash, const CRewardPayer& p_payer);
+    bool ReadDistributePayer(const uint256& hash, CRewardPayer& p_payer);
+
     bool AddDistributeTransaction(const uint256& hash, const int& nBatchNumber, const uint256& txid);
     bool GetDistributeTransaction(const uint256& hash, const int& nBatchNumber, uint256& txid);
 

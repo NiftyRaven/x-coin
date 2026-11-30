@@ -141,13 +141,41 @@ public:
     }
 };
 
+//! Who pays a distribution. Stored next to it, distributions made by versions without resuming have none.
+class CRewardPayer {
+public:
+    std::string strWallet;
+    std::string strChangeAddress;
+
+    CRewardPayer() {}
+    CRewardPayer(const std::string& p_strWallet, const std::string& p_strChangeAddress) : strWallet(p_strWallet), strChangeAddress(p_strChangeAddress) {}
+
+    ADD_SERIALIZE_METHODS;
+
+    template <typename Stream, typename Operation>
+    inline void SerializationOp(Stream& s, Operation ser_action)
+    {
+        READWRITE(strWallet);
+        READWRITE(strChangeAddress);
+    }
+};
+
 enum {
     FAILED_GETTING_DISTRIBUTION_LIST = 1,
     FAILED_
 };
 
 bool GenerateDistributionList(const CRewardSnapshot& p_rewardSnapshot, std::vector<OwnerAndAmount>& vecDistributionList);
-bool AddDistributeRewardSnapshot(CRewardSnapshot& p_rewardSnapshot);
+
+//! Stores a distribution and starts it. Returns false if it is already under way or complete. One that was
+//! cancelled, or that a version without resuming left behind, is started again; the payments that were sent count.
+bool AddDistributeRewardSnapshot(CRewardSnapshot& p_rewardSnapshot, const CRewardPayer& p_payer);
+
+//! Stops a distribution. Payments that were sent stay known, so that asking for it again only sends the others.
+bool CancelDistributeRewardSnapshot(const uint256& hash);
+
+//! Continues with the distributions that were under way when the node was stopped
+void LoadDistributeRewardSnapshots();
 
 #ifdef ENABLE_WALLET
 void DistributeRewardSnapshot(CWallet * p_wallet, const CRewardSnapshot& p_rewardSnapshot);
@@ -157,7 +185,7 @@ bool BuildTransaction(
         const std::vector<OwnerAndAmount> & p_pendingPayments, const int& start,
         std::string& change_address, uint256& retTxid);
 
-void CheckRewardDistributions(CWallet * p_wallet);
+void CheckRewardDistributions();
 #endif //ENABLE_WALLET
 
 

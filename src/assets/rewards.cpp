@@ -26,19 +26,52 @@ uint256 CRewardSnapshot::GetHash() const
     return SerializeHash(*this, SER_GETHASH);
 }
 
-bool AddDistributeRewardSnapshot(CRewardSnapshot& p_rewardSnapshot)
+static void SetRewardStatus(const uint256& hash, int nStatus)
+{
+    auto it = mapRewardSnapshots.find(hash);
+    if (it == mapRewardSnapshots.end() || it->second.nStatus == nStatus)
+        return;
+    it->second.nStatus = nStatus;
+    pDistributeSnapshotDb->OverrideDistributeSnapshot(hash, it->second);
+}
+
+bool AddDistributeRewardSnapshot(CRewardSnapshot& p_rewardSnapshot, const CRewardPayer& p_payer)
 {
     auto hash = p_rewardSnapshot.GetHash();
-    CRewardSnapshot temp;
-    if (pDistributeSnapshotDb->RetrieveDistributeSnapshotRequest(hash, temp)) {
+    CRewardSnapshot stored;
+    if (mapRewardSnapshots.count(hash))
         return false;
-    }
+    if (pDistributeSnapshotDb->RetrieveDistributeSnapshotRequest(hash, stored) && stored.nStatus == CRewardSnapshot::COMPLETE)
+        return false;
 
-    if (pDistributeSnapshotDb->AddDistributeSnapshot(hash, p_rewardSnapshot)) {
-        mapRewardSnapshots[hash] = p_rewardSnapshot;
-    }
+    if (!pDistributeSnapshotDb->WriteDistributePayer(hash, p_payer) || !pDistributeSnapshotDb->AddDistributeSnapshot(hash, p_rewardSnapshot))
+        return false;
+    mapRewardSnapshots[hash] = p_rewardSnapshot;
 
     return true;
+}
+
+bool CancelDistributeRewardSnapshot(const uint256& hash)
+{
+    CRewardSnapshot stored;
+    if (!pDistributeSnapshotDb->RetrieveDistributeSnapshotRequest(hash, stored) || stored.nStatus == CRewardSnapshot::COMPLETE)
+        return false;
+    mapRewardSnapshots.erase(hash);
+    return pDistributeSnapshotDb->RemoveDistributeSnapshotRequest(hash);
+}
+
+void LoadDistributeRewardSnapshots()
+{
+    std::map<uint256, CRewardSnapshot> stored;
+    pDistributeSnapshotDb->LoadAllDistributeSnapshot(stored);
+    mapRewardSnapshots.clear();
+    for (const auto& item : stored) {
+        // Distributions that older versions left behind have no payer. Nobody expects them to go on after
+        // all this time, so they only do when they are asked for again.
+        CRewardPayer payer;
+        if (item.second.nStatus != CRewardSnapshot::COMPLETE && pDistributeSnapshotDb->ReadDistributePayer(item.first, payer))
+            mapRewardSnapshots.insert(item);
+    }
 }
 
 bool GenerateDistributionList(const CRewardSnapshot& p_rewardSnapshot, std::vector<OwnerAndAmount>& vecDistributionList)
@@ -178,6 +211,28 @@ bool GenerateDistributionList(const CRewardSnapshot& p_rewardSnapshot, std::vect
 
 #ifdef ENABLE_WALLET
 
+//! Marks the wallet transaction that pays one batch of a distribution
+static const std::string REWARD_MAP_KEY = "reward_batch";
+
+static std::string RewardMapValue(const uint256& hash, int nBatch)
+{
+    return strprintf("%s:%d", hash.GetHex(), nBatch);
+}
+
+static bool FindRewardTransaction(CWallet* p_wallet, const uint256& hash, int nBatch, uint256& txid)
+{
+    LOCK(p_wallet->cs_wallet);
+    const std::string value = RewardMapValue(hash, nBatch);
+    for (const auto& item : p_wallet->mapWallet) {
+        auto it = item.second.mapValue.find(REWARD_MAP_KEY);
+        if (it != item.second.mapValue.end() && it->second == value) {
+            txid = item.first;
+            return true;
+        }
+    }
+    return false;
+}
+
 void DistributeRewardSnapshot(CWallet * p_wallet, const CRewardSnapshot& p_rewardSnapshot)
 {
     if (p_wallet->IsLocked()) {
@@ -205,18 +260,29 @@ void DistributeRewardSnapshot(CWallet * p_wallet, const CRewardSnapshot& p_rewar
         return;
     }
 
-    int nNumberOfTransactions = ((int)paymentDetails.size() / MAX_PAYMENTS_PER_TRANSACTION) + 1;
-    CRewardSnapshot copyRewardSnapshot = p_rewardSnapshot;
+    const uint256 hash = p_rewardSnapshot.GetHash();
+    CRewardPayer payer;
+    if (!pDistributeSnapshotDb->ReadDistributePayer(hash, payer)) {
+        LogPrint(BCLog::REWARDS, "Failed to read who pays the distribution!\n");
+        return;
+    }
+
+    const int nNumberOfTransactions = ((int)paymentDetails.size() + MAX_PAYMENTS_PER_TRANSACTION - 1) / MAX_PAYMENTS_PER_TRANSACTION;
+    bool fAllConfirmed = true;
     for (int i = 0; i < nNumberOfTransactions; i++) {
         uint256 txid;
-        if (pDistributeSnapshotDb->GetDistributeTransaction(p_rewardSnapshot.GetHash(), i, txid)) {
-            CTransactionRef txRef;
-            uint256 hashBlock;
+        if (!pDistributeSnapshotDb->GetDistributeTransaction(hash, i, txid) && FindRewardTransaction(p_wallet, hash, i, txid)) {
+            // The node stopped after the transaction was sent and before it was recorded
+            LogPrint(BCLog::REWARDS, "Found the transaction in the wallet: %s\n", txid.GetHex());
+            pDistributeSnapshotDb->AddDistributeTransaction(hash, i, txid);
+        }
+        if (!txid.IsNull()) {
             auto walletTx = p_wallet->GetWalletTx(txid);
             if (walletTx) {
                 int depth = walletTx->GetDepthInMainChain();
                 if (depth < 0) {
                     LogPrint(BCLog::REWARDS, "Failed distribution: Tx conflict with another tx: %s: number of block back %d!\n", txid.GetHex(), depth);
+                    SetRewardStatus(hash, CRewardSnapshot::STUCK_TX);
                     return;
                 } else if (depth == 0) {
                     LogPrint(BCLog::REWARDS, "Tx is in the mempool! %s\n", txid.GetHex());
@@ -233,14 +299,20 @@ void DistributeRewardSnapshot(CWallet * p_wallet, const CRewardSnapshot& p_rewar
             // Create a new transaction and database it
             int start = i * MAX_PAYMENTS_PER_TRANSACTION;
             uint256 retTxid;
-            std::string change = "";
-            if (!BuildTransaction(p_wallet, p_rewardSnapshot, paymentDetails, start, change, retTxid)) {
+            if (!BuildTransaction(p_wallet, p_rewardSnapshot, paymentDetails, start, payer.strChangeAddress, retTxid)) {
                 LogPrint(BCLog::REWARDS, "Failed to build Tx: distribute: %s, amount: %d\n", p_rewardSnapshot.strDistributionAsset, p_rewardSnapshot.nDistributionAmount);
                 return;
             }
-            pDistributeSnapshotDb->AddDistributeTransaction(p_rewardSnapshot.GetHash(), i, retTxid);
+            pDistributeSnapshotDb->AddDistributeTransaction(hash, i, retTxid);
+            SetRewardStatus(hash, CRewardSnapshot::PROCESSING);
+            fAllConfirmed = false;
         }
     }
+    if (!fAllConfirmed)
+        return;
+
+    SetRewardStatus(hash, CRewardSnapshot::COMPLETE);
+    mapRewardSnapshots.erase(hash);
 }
 
 bool BuildTransaction(
@@ -253,7 +325,6 @@ bool BuildTransaction(
     CValidationState state;
 
     int stop = start + MAX_PAYMENTS_PER_TRANSACTION;
-    CRewardSnapshot copyRewardSnapshot = p_rewardSnapshot;
     auto rewardSnapshotHash = p_rewardSnapshot.GetHash();
 
     LogPrint(BCLog::REWARDS, "Generating transactions for payments...\n");
@@ -275,8 +346,7 @@ bool BuildTransaction(
         CAmount curBalance = p_walletPtr->GetBalance();
 
         if (p_walletPtr->GetBroadcastTransactions() && !g_connman) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::NETWORK_ERROR;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::NETWORK_ERROR);
             LogPrint(BCLog::REWARDS, "Error: Peer-to-peer functionality missing or disabled\n");
             return false;
         }
@@ -299,8 +369,7 @@ bool BuildTransaction(
 
         //  Verify funds
         if (totalPaymentAmt > curBalance) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::LOW_FUNDS;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots[rewardSnapshotHash]);
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::LOW_FUNDS);
             LogPrint(BCLog::REWARDS, "Insufficient funds: total payment %lld > available balance %lld\n",
                      totalPaymentAmt, curBalance);
             return false;
@@ -312,22 +381,21 @@ bool BuildTransaction(
 
         if (!p_walletPtr->CreateTransaction(vDestinations, *txnPtr.get(), *reserveKeyPtr.get(), nFeeRequired, nChangePosRet, strError, ctrl)) {
             if (totalPaymentAmt + nFeeRequired > curBalance) {
-                mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::NOT_ENOUGH_FEE;
-                pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+                SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::NOT_ENOUGH_FEE);
                 strError = strprintf("Error: This transaction requires a transaction fee of at least %s",
                                      FormatMoney(nFeeRequired));
             } else {
-                mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::FAILED_CREATE_TRANSACTION;
-                pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+                SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::FAILED_CREATE_TRANSACTION);
             }
 
             LogPrint(BCLog::REWARDS, "%s\n", strError.c_str());
             return false;
         }
 
+        // Written to the wallet together with the transaction, see FindRewardTransaction()
+        txnPtr->mapValue[REWARD_MAP_KEY] = RewardMapValue(rewardSnapshotHash, start / MAX_PAYMENTS_PER_TRANSACTION);
         if (!p_walletPtr->CommitTransaction(*txnPtr.get(), *reserveKeyPtr.get(), g_connman.get(), state)) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::FAILED_COMMIT_TRANSACTION;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::FAILED_COMMIT_TRANSACTION);
             LogPrint(BCLog::REWARDS, "%s\n", state.GetRejectReason());
             return false;
         }
@@ -353,8 +421,7 @@ bool BuildTransaction(
         }
 
         if (nTotalAssetAmount > totalAssetBalance) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::LOW_REWARDS;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots[rewardSnapshotHash]);
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::LOW_REWARDS);
             LogPrint(BCLog::REWARDS, "Insufficient asset funds: total payment %lld > available balance %lld\n",
                      nTotalAssetAmount, totalAssetBalance);
             return false;
@@ -362,15 +429,15 @@ bool BuildTransaction(
 
         // Create the Transaction (this also verifies dest address)
         if (!CreateTransferAssetTransaction(p_walletPtr, ctrl, vDestinations, "", error, *txnPtr.get(), *reserveKeyPtr.get(), nFeeRequired)) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::FAILED_CREATE_TRANSACTION;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::FAILED_CREATE_TRANSACTION);
             LogPrint(BCLog::REWARDS, "Failed to create transfer asset transaction: %s\n", error.second.c_str());
             return false;
         }
 
+        // Written to the wallet together with the transaction, see FindRewardTransaction()
+        txnPtr->mapValue[REWARD_MAP_KEY] = RewardMapValue(rewardSnapshotHash, start / MAX_PAYMENTS_PER_TRANSACTION);
         if (!p_walletPtr->CommitTransaction(*txnPtr.get(), *reserveKeyPtr.get(), g_connman.get(), state)) {
-            mapRewardSnapshots[rewardSnapshotHash].nStatus = CRewardSnapshot::FAILED_COMMIT_TRANSACTION;
-            pDistributeSnapshotDb->OverrideDistributeSnapshot(rewardSnapshotHash, mapRewardSnapshots.at(rewardSnapshotHash));
+            SetRewardStatus(rewardSnapshotHash, CRewardSnapshot::FAILED_COMMIT_TRANSACTION);
             LogPrint(BCLog::REWARDS, "%s\n", state.GetRejectReason());
             return false;
         }
@@ -382,14 +449,19 @@ bool BuildTransaction(
     return true;
 }
 
-void CheckRewardDistributions(CWallet * p_wallet)
+void CheckRewardDistributions()
 {
-    for (auto item : mapRewardSnapshots) {
-        DistributeRewardSnapshot(p_wallet, item.second);
+    // A distribution leaves the map when it is complete
+    const std::map<uint256, CRewardSnapshot> snapshots = mapRewardSnapshots;
+    for (const auto& item : snapshots) {
+        CRewardPayer payer;
+        if (!pDistributeSnapshotDb->ReadDistributePayer(item.first, payer))
+            continue;
+        for (CWallet* wallet : vpwallets) {
+            if (wallet->GetName() == payer.strWallet)
+                DistributeRewardSnapshot(wallet, item.second);
+        }
     }
 }
 
 #endif //ENABLE_WALLET
-
-
-

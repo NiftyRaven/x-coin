@@ -11,6 +11,7 @@ static const char SNAPSHOTREQUEST_FLAG = 'S';
 
 static const char DISTRIBUTEREQUEST_FLAG = 'D';
 static const char DISTRIBUTETRANSACTION_FLAG = 'T';
+static const char DISTRIBUTEPAYER_FLAG = 'P';
 
 CSnapshotRequestDBEntry::CSnapshotRequestDBEntry()
 {
@@ -172,8 +173,6 @@ bool CDistributeSnapshotRequestDB::OverrideDistributeSnapshot(const uint256& has
     return  Write(std::make_pair(DISTRIBUTEREQUEST_FLAG, hash), p_rewardSnapshot);
 }
 
-bool OverrideDistributeSnapshot(const uint256& hash, const CRewardSnapshot& p_rewardSnapshot);
-
 // Add a new distribution transaction
 bool CDistributeSnapshotRequestDB::AddDistributeTransaction(const uint256& hash, const int& nBatchNumber, const uint256& txid)
 {
@@ -195,7 +194,18 @@ bool CDistributeSnapshotRequestDB::RetrieveDistributeSnapshotRequest(const uint2
 // Remove a distribute snapshot request
 bool CDistributeSnapshotRequestDB::RemoveDistributeSnapshotRequest(const uint256& hash)
 {
+    Erase(std::make_pair(DISTRIBUTEPAYER_FLAG, hash));
     return Erase(std::make_pair(DISTRIBUTEREQUEST_FLAG, hash));
+}
+
+bool CDistributeSnapshotRequestDB::WriteDistributePayer(const uint256& hash, const CRewardPayer& p_payer)
+{
+    return Write(std::make_pair(DISTRIBUTEPAYER_FLAG, hash), p_payer);
+}
+
+bool CDistributeSnapshotRequestDB::ReadDistributePayer(const uint256& hash, CRewardPayer& p_payer)
+{
+    return Read(std::make_pair(DISTRIBUTEPAYER_FLAG, hash), p_payer);
 }
 
 // Load all distribute snapshot from database
