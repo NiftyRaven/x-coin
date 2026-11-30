@@ -25,7 +25,7 @@ Common `host-platform-triplets` for cross compilation are:
 - `i686-pc-linux-gnu` for Linux 32 bit
 - `x86_64-pc-linux-gnu` for x86 Linux
 - `x86_64-w64-mingw32` for Win64
-- `x86_64-apple-darwin14` for macOS
+- `x86_64-apple-darwin` for macOS (Intel; also runs on Apple Silicon with Rosetta 2)
 - `arm-linux-gnueabihf` for Linux ARM 32 bit
 - `aarch64-linux-gnu` for Linux ARM 64 bit
 
@@ -35,7 +35,8 @@ No other options are needed, the paths are automatically configured.
 
 #### For macOS cross compilation
 
-    sudo apt-get install curl librsvg2-bin libtiff-tools bsdmainutils cmake imagemagick libcap-dev libz-dev libbz2-dev python3-setuptools
+    sudo apt-get install make automake cmake curl g++-multilib libtool pkg-config python3 python3-setuptools patch bison lbzip2 \
+        librsvg2-bin libtiff-tools bsdextrautils imagemagick libcap-dev zlib1g-dev libbz2-dev
 
 #### For Win32/Win64 cross compilation
 
@@ -45,7 +46,7 @@ No other options are needed, the paths are automatically configured.
 
 Common linux dependencies:
 
-    sudo apt-get install make automake cmake curl g++-multilib libtool binutils-gold bsdmainutils pkg-config python3 patch bison lbzip2
+    sudo apt-get install make automake cmake curl g++-multilib libtool bsdextrautils pkg-config python3 patch bison lbzip2
 
 For linux ARM cross compilation:
 
@@ -82,144 +83,52 @@ options will be passed to X Coin's configure. In this case, `--disable-wallet`.
 - [description.md](description.md): General description of the depends system
 - [packages.md](packages.md): Steps for adding packages
 
-### Example of how to build for the machine host on Ubuntu 24.04.2 LTS and Ubuntu 24.10/25.04
-#### *(This yields static libraries -> static binaries for release, compile using the instructions in the doc directory for shared libraries -> shared binaries which require the user to install pre-requisites; shared libraries/binaries are good for development on local development machines)*
+### Examples (Ubuntu 24.04 LTS and 26.04 LTS)
 
-To begin you first want to ensure you have the dependencies to complete this process:
+The depends system builds static libraries, and so gives you binaries that can be released. To build against
+the libraries of your own system, use the instructions in the doc directory instead.
 
-    sudo apt install make automake cmake curl g++-multilib libtool binutils-gold bsdmainutils pkg-config python3 patch bison lbzip2 gettext doxygen
+Replace `-j$(nproc)` with a smaller number to leave processor cores free. All examples start in the root of
+the X Coin source directory, after the dependencies above are installed. The binaries end up in `src`,
+`src/qt` and `src/test`.
 
-Then you want to ensure that you start this process in $HOME (for simplicity sake), then make the directory for sources, and navigate into that directory.
+#### Linux
 
-    cd $HOME
-    mkdir src
-    cd src
-
-Clone (download) the evrmore source repo from github, navigate into that repo, and check out the develop branch for the most recent updates.
-
-    git clone https://github.com/EvrmoreOrg/Evrmore
-    cd Evrmore
-    git checkout develop
-
-Navigate to the depends directory, download the right dependencies for the static build process, and begin the build of our static libraries, once finished, go back one directory to the root of the Evrmore project.
-
-    cd depends
-    make -j$(nproc)
-    cd ..
-
-*You can adjust -j$(nproc) to be any number of processor cores/threads, for example, if you have a machine with 8 processing threads, you can run make -j4 to use half of them.*
-
-Now, we can build our static binaries (daemon, cli, qt, etc.) by running the autogen, configure, and build processes.
-
+    make -C depends -j$(nproc)
     ./autogen.sh
     CONFIG_SITE=$PWD/depends/x86_64-pc-linux-gnu/share/config.site ./configure --prefix=/usr/local
     make -j$(nproc)
 
-Now, you have two options as to what you want to do with these binaries...
+`sudo make install` copies the binaries to `/usr/local/bin`.
 
-You can first, install them locally from wherever you set the --prefix= path.
+#### Windows
 
-    sudo make install
+Install the cross compiler, and select the variant with `posix` in its name for both commands:
 
-*Now you can run the commands from anywhere on your system, when installed to /usr/local, /usr, or / : evrmored, evrmore-cli, evrmore-qt, etc.*
-
-The other option you have is navigating into the sources directory within the root of the Evrmore directory, and running the binaries from there and the other sub-directories in which they are nested within the sources directory.
-
-    cd src
-    ./evrmored
-    ./evrmore-cli getblockchaininfo
-
-*This will navigate the user to the sources directory if they are starting within the root of the Evrmore directory after the build process, then starts the daemon, and then uses the cli to check the blockchain info state.*
-
-### Example of how to build for Windows machines on Ubuntu 24.04.2 LTS and Ubuntu 24.10/25.04
-#### *(This yields static libraries -> static binaries for release, compile using the instructions in the doc directory for shared libraries -> shared binaries which require the user to install pre-requisites; shared libraries/binaries are good for development on local development machines)*
-
-To begin you first want to ensure you have the dependencies to complete this process:
-
-    sudo apt install make automake cmake curl g++-multilib build-essential libtool autotools-dev binutils-gold bsdmainutils pkg-config python3 patch bison lbzip2 gettext doxygen g++-mingw-w64-x86-64 mingw-w64-x86-64-dev mingw-w64-tools nsis
-
-Then you are going to want to update your x86_64-w64-mingw32-g++/gcc thread model from win32 to posix for better build support, starting with g++, then gcc:
-
+    sudo apt-get install g++-mingw-w64-x86-64 mingw-w64-x86-64-dev nsis
     sudo update-alternatives --config x86_64-w64-mingw32-g++
-
-When you do this, you will see a menu allowing you to use your numkeys to select your compiler thread model, you want the option with posix in the name, not win32, do the same for gcc:
-
     sudo update-alternatives --config x86_64-w64-mingw32-gcc
 
-Same as above.
+Then build:
 
-Once you have done that, then you want to ensure that you start this build process from $HOME (for simplicity sake), then make the directory for sources, and navigate into that directory.
-
-    cd $HOME
-    mkdir src
-    cd src
-
-Clone (download) the evrmore source repo from github, navigate into that repo, and check out the develop branch for the most recent updates.
-
-    git clone https://github.com/EvrmoreOrg/Evrmore
-    cd Evrmore
-    git checkout develop
-
-Navigate to the depends directory, download the right dependencies for the static build process, and begin the build of our static libraries, once finished, go back one directory to the root of the Evrmore project.
-
-    cd depends
-    make HOST=x86_64-w64-mingw32 -j$(nproc)
-    cd ..
-
-*You can adjust -j$(nproc) to be any number of processor cores/threads, for example, if you have a machine with 8 processing threads, you can run make -j4 to use half of them.*
-
-Now, we can build our static binaries (daemon, cli, qt, etc.) by running the autogen, configure, and build processes.
-
+    make -C depends HOST=x86_64-w64-mingw32 -j$(nproc)
     ./autogen.sh
-    CONFIG_SITE=$PWD/depends/x86_64-w64-mingw32/share/config.site ./configure --prefix=/usr/local LDFLAGS="-lbcrypt"
+    CONFIG_SITE=$PWD/depends/x86_64-w64-mingw32/share/config.site ./configure --prefix=/
     make -j$(nproc)
 
-You can now navigate to the sources directory within the root of the Evrmore project directory, this is where all your binaries will have ended up, here and sub-directories of this locations (src, src/qt, src/qt/test, src/test, src/bench).
+`make deploy` builds the installer.
 
-*You should end up with evrmored.exe, evrmore-cli.exe, evrmore-qt.exe, test_evrmore-qt.exe, test_evrmore.exe, test_evrmore_fuzzy.exe, test_evrmore_hash.exe, and bench_evrmore.exe*
+#### macOS
 
-### Example of how to build for MacOS machines on Ubuntu 24.04.2 LTS and Ubuntu 24.10/25.04
-#### *(This yields static libraries -> static binaries for release, compile using the instructions in the doc directory for shared libraries -> shared binaries which require the user to install pre-requisites; shared libraries/binaries are good for development on local development machines)*
+Download the macOS SDK once (about 50 MB). The script checks its hash and extracts it to `depends/SDKs`:
 
-To begin you first want to ensure you have the dependencies to complete this process:
+    contrib/fetch_darwin_sdk.sh
 
-    sudo apt install make automake cmake curl g++-multilib build-essential libtool librsvg2-bin libtiff-tools binutils-gold bsdmainutils pkg-config imagemagick libcap-dev libz-dev libbz2-dev python-is-python3 python3-setuptools python3 python3-dev patch sleuthkit bison lbzip2 gettext doxygen
+Then build:
 
-Once you have done that, then you want to ensure that you start this build process from $HOME (for simplicity sake), then make the directory for sources, and navigate into that directory.
-
-    cd $HOME
-    mkdir src
-    cd src
-
-Clone (download) the evrmore source repo from github, navigate into that repo, and check out the develop branch for the most recent updates.
-
-    git clone https://github.com/EvrmoreOrg/Evrmore
-    cd Evrmore
-    git checkout develop
-
-Navigate to the depends directory, run the SDK download for the static build process, and begin the build of our static libraries for x86_64 based MacOS (these will work on ARM Apple Silicon as well using Rosetta 2), once finished, go back one directory to the root of the Evrmore project.
-
-    cd depends
-    bash ../contrib/fetch_darwin_sdk.sh
-    make HOST=x86_64-apple-darwin -j$(nproc)
-    cd ..
-
-*You can adjust -j$(nproc) to be any number of processor cores/threads, for example, if you have a machine with 8 processing threads, you can run make -j4 to use half of them.*
-
-Now, we can build our static binaries (daemon, cli, qt, etc.) by running the autogen, configure, and build processes.
-
+    make -C depends HOST=x86_64-apple-darwin -j$(nproc)
     ./autogen.sh
-    CONFIG_SITE=$PWD/depends/x86_64-apple-darwin/share/config.site ./configure --prefix=/usr/local
+    CONFIG_SITE=$PWD/depends/x86_64-apple-darwin/share/config.site ./configure --prefix=/
     make -j$(nproc)
 
-*You now have two options as to what you can do at this point, we can deploy the .dmg, or package the binaries in tarball*
-
-If you follow the first option and deploy the .dmg, simply run:
-
-    make deploy
-
-*If it ran fine, which it should have, in the root of the Evrmore project directory, you will find Evrmore-Core.dmg, this is what we want to put on our Mac machine, mount the volume, and install the application*
-
-You can now also navigate to the sources directory within the root of the Evrmore project directory, this is where all your binaries will have ended up, here and sub-directories of this locations (src, src/qt, src/qt/test, src/test, src/bench).
-
-*You should end up with evrmored, evrmore-cli, evrmore-qt, test_evrmore-qt, test_evrmore, test_evrmore_fuzzy, test_evrmore_hash, and bench_evrmore*
+`make deploy` builds the disk image `Raven-Core.dmg`.

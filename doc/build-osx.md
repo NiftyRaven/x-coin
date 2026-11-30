@@ -6,6 +6,8 @@ The built-in one is located in
 /Applications/Utilities/Terminal.app
 ```
 
+To cross compile for macOS on Ubuntu, see [depends/README.md](../depends/README.md).
+
 Preparation
 -----------
 Install the macOS command line tools:
@@ -19,7 +21,7 @@ Then install [Homebrew](https://brew.sh).
 Dependencies
 ----------------------
 
-    brew install automake berkeley-db4 libtool boost miniupnpc openssl@1.1 pkg-config protobuf python qt libevent qrencode
+    brew install automake berkeley-db@4 libtool boost miniupnpc openssl@3 pkg-config protobuf python qt@5 libevent qrencode
 
 If you run into issues, check [Homebrew's troubleshooting page](https://docs.brew.sh/Troubleshooting).
 See [dependencies.md](dependencies.md) for a complete overview.
