@@ -6,6 +6,7 @@
 
 #include "rpc/server.h"
 
+#include "assets/messages.h"
 #include "base58.h"
 #include "fs.h"
 #include "init.h"
@@ -668,6 +669,11 @@ void CheckIPFSTxidMessage(const std::string &message, int64_t expireTime)
 
     if (fNotIPFS && !IsHex(message))
         throw JSONRPCError(RPC_INVALID_PARAMS, std::string("Invalid IPFS/Txid hash"));
+
+    // A hash that does not decode would leave the transaction without its message
+    std::string strHashError;
+    if (msglen && !CheckMessageHash(message, strHashError))
+        throw JSONRPCError(RPC_INVALID_PARAMS, strHashError);
 
     if (expireTime < 0)
         throw JSONRPCError(RPC_INVALID_PARAMS, std::string("Expire time must be a positive number"));

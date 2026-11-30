@@ -106,6 +106,11 @@ class MessagingTest(RavenTestFramework):
         assert_contains_pair("Message", txid, n1_messages[0])
         n1.clearmessages()
         assert_raises_rpc_error(-32602, "Invalid IPFS/Txid hash", n0.sendmessage, channel_one, "z" * 64)
+        # these used to be sent without their message: 0 is not in base58, and 46 hex characters are no IPFS hash
+        assert_raises_rpc_error(-32602, "Invalid IPFS/Txid hash", n0.sendmessage, channel_one, ipfs_hash[:-1] + "0")
+        assert_raises_rpc_error(-32602, "Invalid IPFS/Txid hash", n0.sendmessage, channel_one, "a" * 46)
+        assert_raises_rpc_error(-32602, "Invalid IPFS/Txid hash", n0.transfer, asset_name, 1, n0.getnewaddress(), ipfs_hash[:-1] + "0")
+        assert_raises_rpc_error(-8, "would already have expired", n0.sendmessage, channel_one, ipfs_hash, 15863654)
         assert_raises_rpc_error(-32602, "must be 64 characters", n0.sendmessage, channel_one, txid[:-1])
 
         # n1 unsubscribes

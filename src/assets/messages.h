@@ -6,11 +6,16 @@
 #ifndef RAVENCOIN_MESSAGES_H
 #define RAVENCOIN_MESSAGES_H
 
-#include <uint256.h>
+#include <primitives/transaction.h>
 #include <serialize.h>
+#include <sync.h>
+#include <uint256.h>
+
+#include <map>
+#include <set>
+#include <string>
 
 class CMessage;
-class COutPoint;
 
 // Message Database caches
 extern std::set<COutPoint> setDirtyMessagesRemove;
@@ -28,6 +33,9 @@ extern std::set<std::string> setAddressAskedForFalse;
 
 // Lock for messaging
 extern CCriticalSection cs_messaging;
+
+/** Check that a string is the hash of a message: an IPFS hash (46 characters, Qm...) or a txid (64 hex characters) */
+bool CheckMessageHash(const std::string& hash, std::string& strError);
 
 size_t GetMessageDirtyCacheSize();
 bool IsChannelSubscribed(const std::string &name); // Is this channel marked as spamA
@@ -90,10 +98,7 @@ public:
         nBlockHeight = 0;
     }
 
-    std::string ToString() const {
-        return strprintf("CMessage(%s, Name=%s, Message=%s, Expires=%u, Time=%u, BlockHeight=%u)", out.ToString(), strName,
-                         EncodeAssetData(ipfsHash), nExpiredTime, time, nBlockHeight);
-    }
+    std::string ToString() const;
 
     CMessage(const COutPoint &out, const std::string &strName, const std::string &ipfsHash, const int64_t &nExpiredTime,
              const int64_t &time);

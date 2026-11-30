@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <assets/assets.h>
+#include <utilstrencodings.h>
 #include <validation.h>
 #include <chainparams.h>
 #include <wallet/wallet.h>
@@ -62,6 +64,25 @@ CMessage::CMessage(const COutPoint& out, const std::string& strName, const std::
     this->nExpiredTime = nExpiredTime;
     this->time = time;
     status = MessageStatus::UNREAD;
+}
+
+std::string CMessage::ToString() const
+{
+    return strprintf("CMessage(%s, Name=%s, Message=%s, Expires=%u, Time=%u, BlockHeight=%u)", out.ToString(), strName,
+                     EncodeAssetData(ipfsHash), nExpiredTime, time, nBlockHeight);
+}
+
+bool CheckMessageHash(const std::string& hash, std::string& strError)
+{
+    // Round trip, so that base58 and hex are checked by the code that will encode the message
+    if (hash.size() == 46 && hash.compare(0, 2, "Qm") == 0 && EncodeAssetData(DecodeAssetData(hash)) == hash)
+        return true;
+
+    if (hash.size() == 64 && IsHex(hash))
+        return true;
+
+    strError = "Invalid IPFS/Txid hash";
+    return false;
 }
 
 bool IsChannelSubscribed(const std::string &name)

@@ -81,6 +81,25 @@ BOOST_FIXTURE_TEST_SUITE(messaging_tests, BasicTestingSetup)
     }
 
 
+    BOOST_AUTO_TEST_CASE(message_hash_check)
+    {
+        const std::string ipfs = "QmVUXZ1UiwGVuKMPuBagveHexGiRRTQLN8JDrBKauECSFQ";
+        const std::string txid = "6d539a227b256e0fce13c57d75a9135aa133533d10a0bde055e9322c6bac9435";
+        std::string error;
+        BOOST_CHECK(CheckMessageHash(ipfs, error));
+        BOOST_CHECK(CheckMessageHash(txid, error));
+        BOOST_CHECK(error.empty());
+
+        BOOST_CHECK(!CheckMessageHash("", error));
+        BOOST_CHECK(!error.empty());
+        BOOST_CHECK(!CheckMessageHash(ipfs.substr(0, 45), error));
+        BOOST_CHECK(!CheckMessageHash(ipfs.substr(0, 45) + "0", error)); // not in base58
+        BOOST_CHECK(!CheckMessageHash(ipfs + " ", error));
+        BOOST_CHECK(!CheckMessageHash(std::string(46, 'a'), error));
+        BOOST_CHECK(!CheckMessageHash(txid.substr(1), error));
+        BOOST_CHECK(!CheckMessageHash(txid.substr(1) + "g", error));
+    }
+
     BOOST_FIXTURE_TEST_CASE(unsubscribe_survives_flush, TestingSetup)
     {
         std::unique_ptr<CMessageChannelDB> db(new CMessageChannelDB(1 << 20, true, true));
