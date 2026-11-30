@@ -736,6 +736,9 @@ private:
     /* the HD chain data model (external chain counters) */
     CHDChain hdChain;
 
+    /* the seed of this wallet was entered by the user during this run, so its keys may be older than the wallet */
+    bool fMnemonicImport = false;
+
     /* HD derive new child key (on internal or external chain) */
     void DeriveNewChildKey(CWalletDB &walletdb, CKeyMetadata& metadata, CKey& secret, bool internal = false);
 

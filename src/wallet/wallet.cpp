@@ -151,7 +151,9 @@ CPubKey CWallet::GenerateNewKey(CWalletDB &walletdb, bool internal)
     CKey secret;
 
     // Create new metadata
-    int64_t nCreationTime = GetTime();
+    // Keys of an imported mnemonic may have been used at any time in the past. Like importprivkey, record
+    // the earliest time, or every later rescan would skip the blocks from before the import.
+    int64_t nCreationTime = fMnemonicImport ? 1 : GetTime();
     CKeyMetadata metadata(nCreationTime);
 
     // use HD key derivation if HD was enabled during wallet creation
@@ -4794,7 +4796,6 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
 
     int64_t nStart = GetTimeMillis();
     bool fFirstRun = true;
-    bool fMnemonicImport = false;
     std::unique_ptr<CWalletDBWrapper> dbw(new CWalletDBWrapper(&bitdb, walletFile));
     CWallet *walletInstance = new CWallet(std::move(dbw));
     DBErrors nLoadWalletRet = walletInstance->LoadWallet(fFirstRun);
@@ -4869,10 +4870,15 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
             if (gArgs.GetArg("-mnemonic", "").empty() && gArgs.GetArg("-mnemonicpassphrase", "").empty()) {
                 my_mnemonic_import = false;
                 uiInterface.ShowMnemonic(CClientUIInterface::MODAL);
-                fMnemonicImport = my_mnemonic_import;
+                walletInstance->fMnemonicImport = my_mnemonic_import;
             } else {
-                fMnemonicImport = !gArgs.GetArg("-mnemonic", "").empty();
+                walletInstance->fMnemonicImport = !gArgs.GetArg("-mnemonic", "").empty();
             }
+        }
+
+        if (walletInstance->fMnemonicImport && fHavePruned) {
+            InitError(_("A mnemonic can't be imported on a pruned node: the blocks that may hold its transactions are gone. You need to -reindex (download the whole blockchain again in case of pruned node)"));
+            return nullptr;
         }
 
         // generate a new seed
@@ -4885,7 +4891,7 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
             return nullptr;
         }
 
-        if (!fMnemonicImport)
+        if (!walletInstance->fMnemonicImport)
             walletInstance->SetBestChain(chainActive.GetLocator());
     }
     else if (gArgs.IsArgSet("-usehd")) {
@@ -4941,7 +4947,7 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
     }
 
     CBlockIndex *pindexRescan = chainActive.Genesis();
-    if (!fMnemonicImport && !gArgs.GetBoolArg("-rescan", false))
+    if (!gArgs.GetBoolArg("-rescan", false))
     {
         CWalletDB walletdb(*walletInstance->dbw);
         CBlockLocator locator;
@@ -4970,7 +4976,7 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
 
         // No need to read and scan block if block was created before
         // our wallet birthday (as adjusted for block time variability)
-        while (!fMnemonicImport && pindexRescan && walletInstance->nTimeFirstKey && (pindexRescan->GetBlockTime() < (walletInstance->nTimeFirstKey - TIMESTAMP_WINDOW))) {
+        while (pindexRescan && walletInstance->nTimeFirstKey && (pindexRescan->GetBlockTime() < (walletInstance->nTimeFirstKey - TIMESTAMP_WINDOW))) {
             pindexRescan = chainActive.Next(pindexRescan);
         }
 

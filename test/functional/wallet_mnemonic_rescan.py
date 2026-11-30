@@ -19,19 +19,38 @@ class WalletMnemonicRescanTest(RavenTestFramework):
         self.num_nodes = 1
         self.extra_args = [["-bip44=1", "-mnemonic=" + MNEMONIC]]
 
+    def restore(self, extra_args=None):
+        """Recreate the wallet from the mnemonic"""
+        self.stop_node(0)
+        os.remove(os.path.join(self.nodes[0].datadir, "regtest", "wallet.dat"))
+        self.start_node(0, extra_args)
+
     def run_test(self):
         node = self.nodes[0]
+
+        # Blocks that are much older than the keys of the restored wallet will be
+        node.setmocktime(node.getblockheader(node.getblockhash(0))["time"] + 1000)
         address = node.getnewaddress()
         node.generatetoaddress(101, address)
+        node.setmocktime(0)
         balance_before_restore = node.getbalance()
         assert balance_before_restore > 0
 
-        self.stop_node(0)
-        wallet_path = os.path.join(node.datadir, "regtest", "wallet.dat")
-        os.remove(wallet_path)
-        self.start_node(0)
-
+        self.log.info("A wallet restored from a mnemonic finds its history")
+        self.restore()
         assert_equal(node.getbalance(), balance_before_restore)
+        assert node.validateaddress(address)["ismine"]
+
+        self.log.info("A later rescan finds it too")
+        self.restart_node(0, ["-zapwallettxes=2"])
+        assert_equal(node.getbalance(), balance_before_restore)
+
+        self.log.info("A wallet with a new mnemonic does not rescan")
+        self.restore(["-bip44=1"])
+        assert_equal(node.getbalance(), 0)
+        with open(os.path.join(node.datadir, "regtest", "debug.log"), encoding="utf8") as log:
+            last_start = log.read().rsplit("Using data directory", 1)[1]
+        assert "Rescanning last" not in last_start
 
 
 if __name__ == "__main__":
