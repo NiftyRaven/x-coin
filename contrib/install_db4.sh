@@ -200,7 +200,7 @@ fi
 # configure tests (C89) compile with GCC 14 and later.
 CFLAGS="${CFLAGS:--O2} -std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=implicit-int" \
 "${SOURCE_PATH}/dist/configure" \
-  --enable-cxx \
+  --enable-cxx --disable-shared --disable-replication --with-pic \
   --prefix="${BDB_PREFIX}" \
   --with-mutex=POSIX/pthreads \
   "${@}"
