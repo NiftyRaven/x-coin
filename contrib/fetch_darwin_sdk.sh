@@ -30,14 +30,25 @@ if [ "$EUID" -eq 0 ]; then
    print_warning "Running as root. This is not recommended."
 fi
 
-SDK_VERSION="11.3.1-11C505"
+case "${1:-x86_64}" in
+    x86_64)
+        SDK_VERSION="11.3.1-11C505"
+        EXPECTED_SHA256="436df6dfc7073365d12f8ef6c1fdb060777c720602cc67c2dcf9a59d94290e38"
+        ;;
+    arm64|aarch64)
+        # The hash is the one published in Bitcoin Core's contrib/macdeploy/README.md
+        SDK_VERSION="12.2-12B45b"
+        EXPECTED_SHA256="df75d30ecafc429e905134333aeae56ac65fac67cb4182622398fd717df77619"
+        ;;
+    *)
+        print_error "Usage: $0 [x86_64|arm64]"
+        exit 1
+        ;;
+esac
 SDK_FILENAME="Xcode-${SDK_VERSION}-extracted-SDK-with-libcxx-headers.tar.gz"
 SDK_URL="https://bitcoincore.org/depends-sources/sdks/${SDK_FILENAME}"
 SDK_DIR="$(cd "$(dirname "$0")/../depends" && pwd)/SDKs"
 SDK_PATH="${SDK_DIR}/Xcode-${SDK_VERSION}-extracted-SDK-with-libcxx-headers"
-
-# Expected SHA256 hash (update this with actual hash)
-EXPECTED_SHA256="436df6dfc7073365d12f8ef6c1fdb060777c720602cc67c2dcf9a59d94290e38"
 
 if [ -d "${SDK_PATH}" ]; then
     print_status "Darwin SDK already present at ${SDK_PATH}"
@@ -73,10 +84,15 @@ cd "${SDK_DIR}" && tar -xzf "${SDK_FILENAME}" || {
 
 print_status "Darwin SDK ready at ${SDK_PATH}"
 echo
-echo "You can now run for a x86_64 (64-bit Intel) build:"
-echo "  make HOST=x86_64-apple-darwin -j$(nproc)"
-echo
-print_warning "  Users can install Rosetta 2 upon initial launch if not already installed on their system, on ARM Apple Silicon architecture (M1/M2/M3)"
+if [ "${SDK_VERSION}" = "11.3.1-11C505" ]; then
+    echo "You can now run for a x86_64 (64-bit Intel) build:"
+    echo "  make HOST=x86_64-apple-darwin -j$(nproc)"
+    echo
+    print_warning "  Users can install Rosetta 2 upon initial launch if not already installed on their system, on ARM Apple Silicon architecture (M1/M2/M3)"
+else
+    echo "You can now run for an arm64 (Apple Silicon) build:"
+    echo "  make HOST=aarch64-apple-darwin -j$(nproc)"
+fi
 echo
 print_warning "  Note: -j$(nproc) uses $(nproc) parallel jobs. Adjust based on your system core/thread count."
 echo

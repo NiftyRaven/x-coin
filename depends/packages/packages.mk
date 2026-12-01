@@ -8,6 +8,9 @@ qt_x86_64_linux_packages:=qt expat dbus libxcb xcb_proto libXau xproto freetype 
 qt_i686_linux_packages:=$(qt_x86_64_linux_packages)
 qt_arm_linux_packages:=$(qt_x86_64_linux_packages)
 qt_aarch64_linux_packages:=$(qt_x86_64_linux_packages)
+qt_powerpc64le_linux_packages:=$(qt_x86_64_linux_packages)
+qt_riscv64_linux_packages:=$(qt_x86_64_linux_packages)
+qt_s390x_linux_packages:=$(qt_x86_64_linux_packages)
 
 qt_darwin_packages=qt
 qt_mingw32_packages=qt
