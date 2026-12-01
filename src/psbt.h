@@ -1,24 +1,39 @@
 // Copyright (c) 2009-2019 The Bitcoin Core developers
+// Copyright (c) 2026 The Raven Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef BITCOIN_PSBT_H
-#define BITCOIN_PSBT_H
+#ifndef RAVEN_PSBT_H
+#define RAVEN_PSBT_H
 
-#include <attributes.h>
-#include <node/transaction.h>
-#include <optional.h>
-#include <policy/feerate.h>
-#include <primitives/transaction.h>
-#include <pubkey.h>
-#include <script/sign.h>
-#include <script/signingprovider.h>
+#include "keystore.h"
+#include "primitives/transaction.h"
+#include "pubkey.h"
+#include "script/interpreter.h"
+#include "script/sign.h"
+#include "serialize.h"
+#include "streams.h"
+#include "version.h"
+
+#include <boost/optional.hpp>
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+/**
+ * Partially signed transactions (BIP174, version 0). docs/proposals/psbt.md describes what is added for assets: the
+ * asset data of an input or output is in its scriptPubKey, so there are only a few proprietary fields.
+ */
 
 // Magic bytes
 static constexpr uint8_t PSBT_MAGIC_BYTES[5] = {'p', 's', 'b', 't', 0xff};
 
 // Global types
 static constexpr uint8_t PSBT_GLOBAL_UNSIGNED_TX = 0x00;
+static constexpr uint8_t PSBT_GLOBAL_XPUB = 0x01;
+static constexpr uint8_t PSBT_GLOBAL_VERSION = 0xFB;
 
 // Input types
 static constexpr uint8_t PSBT_IN_NON_WITNESS_UTXO = 0x00;
@@ -30,15 +45,131 @@ static constexpr uint8_t PSBT_IN_WITNESSSCRIPT = 0x05;
 static constexpr uint8_t PSBT_IN_BIP32_DERIVATION = 0x06;
 static constexpr uint8_t PSBT_IN_SCRIPTSIG = 0x07;
 static constexpr uint8_t PSBT_IN_SCRIPTWITNESS = 0x08;
+static constexpr uint8_t PSBT_IN_HASH160 = 0x0C;
 
 // Output types
 static constexpr uint8_t PSBT_OUT_REDEEMSCRIPT = 0x00;
 static constexpr uint8_t PSBT_OUT_WITNESSSCRIPT = 0x01;
 static constexpr uint8_t PSBT_OUT_BIP32_DERIVATION = 0x02;
 
+// Proprietary types: 0xFC || compact size and identifier || compact size subtype || key data
+static constexpr uint8_t PSBT_PROPRIETARY = 0xFC;
+//! Identifier that Ravencoin and Evrmore share
+static const char* const PSBT_ASSETS_IDENTIFIER = "ASSETS";
+//! Global, no key data. Value: hash of the genesis block (32 bytes, as in a block header) of the chain
+static constexpr uint64_t PSBT_ASSETS_GLOBAL_CHAIN = 0x00;
+
 // The separator is 0x00. Reading this in means that the unserializer can interpret it
 // as a 0 length key which indicates that this is the separator. The separator has no value.
 static constexpr uint8_t PSBT_SEPARATOR = 0x00;
+
+//! Highest version of the format that is understood
+static constexpr uint32_t PSBT_HIGHEST_VERSION = 0;
+
+typedef std::vector<unsigned char> PSBTBytes;
+typedef std::map<PSBTBytes, PSBTBytes> PSBTUnknownMap;
+
+/** Where a key comes from: fingerprint of the master key and the path below it */
+struct KeyOriginInfo
+{
+    unsigned char fingerprint[4] = {0, 0, 0, 0};
+    std::vector<uint32_t> path;
+
+    friend bool operator==(const KeyOriginInfo& a, const KeyOriginInfo& b)
+    {
+        return std::equal(a.fingerprint, a.fingerprint + 4, b.fingerprint) && a.path == b.path;
+    }
+};
+
+//! "m/44'/175'/0'/0/5" (the leading m is optional, ' and h mark hardened steps)
+bool ParseHDKeypath(const std::string& strPath, std::vector<uint32_t>& path);
+std::string WriteHDKeypath(const std::vector<uint32_t>& path);
+
+typedef std::pair<CPubKey, PSBTBytes> SigPair;
+
+// The parts of a map are length prefixed, so each value is read and written as a byte vector of its own
+template <typename T>
+PSBTBytes PSBTToBytes(const T& obj, int nVersion = PROTOCOL_VERSION)
+{
+    CDataStream ss(SER_NETWORK, nVersion);
+    ss << obj;
+    return PSBTBytes(ss.begin(), ss.end());
+}
+
+template <typename T>
+void PSBTFromBytes(const PSBTBytes& data, T& obj, int nVersion = PROTOCOL_VERSION)
+{
+    CDataStream ss(data, SER_NETWORK, nVersion);
+    ss >> obj;
+    if (!ss.empty())
+        throw std::ios_base::failure("Size of value was not the stated size");
+}
+
+inline PSBTBytes PSBTKey(uint8_t type)
+{
+    return PSBTBytes(1, type);
+}
+
+template <typename T>
+PSBTBytes PSBTKey(uint8_t type, const T& data)
+{
+    PSBTBytes key(1, type);
+    key.insert(key.end(), data.begin(), data.end());
+    return key;
+}
+
+//! Key of a proprietary field with PSBT_ASSETS_IDENTIFIER
+PSBTBytes PSBTAssetsKey(uint64_t subtype);
+
+PSBTBytes SerializeKeyOrigin(const KeyOriginInfo& origin);
+KeyOriginInfo DeserializeKeyOrigin(const PSBTBytes& value);
+void DeserializeHDKeypath(const PSBTBytes& key, const PSBTBytes& value, std::map<CPubKey, KeyOriginInfo>& hd_keypaths);
+
+template <typename Stream>
+void SerializeHDKeypaths(Stream& s, const std::map<CPubKey, KeyOriginInfo>& hd_keypaths, uint8_t type)
+{
+    for (const auto& keypath : hd_keypaths) {
+        s << PSBTKey(type, keypath.first);
+        s << SerializeKeyOrigin(keypath.second);
+    }
+}
+
+template <typename Stream>
+void SerializeUnknown(Stream& s, const PSBTUnknownMap& unknown)
+{
+    for (const auto& entry : unknown) {
+        s << entry.first;
+        s << entry.second;
+    }
+}
+
+/**
+ * Reads one map up to and including its separator and hands every record to f(type, key, value). A key may only be
+ * there once.
+ */
+template <typename Stream, typename F>
+void ReadPSBTMap(Stream& s, const std::string& name, F f)
+{
+    std::set<PSBTBytes> seen;
+    while (!s.empty()) {
+        PSBTBytes key, value;
+        s >> key;
+        // the key is empty if that was actually a separator byte
+        if (key.empty())
+            return;
+        s >> value;
+        if (!seen.insert(key).second)
+            throw std::ios_base::failure("Duplicate Key, " + name + " record already provided");
+        f(key[0], key, value);
+    }
+    throw std::ios_base::failure("Separator is missing at the end of the " + name + " map");
+}
+
+inline void CheckPSBTKeySize(const PSBTBytes& key, size_t size, const std::string& what)
+{
+    if (key.size() != size)
+        throw std::ios_base::failure(what + " key has the wrong size");
+}
 
 /** A structure for PSBTs which contain per-input information */
 struct PSBTInput
@@ -51,218 +182,73 @@ struct PSBTInput
     CScriptWitness final_script_witness;
     std::map<CPubKey, KeyOriginInfo> hd_keypaths;
     std::map<CKeyID, SigPair> partial_sigs;
-    std::map<std::vector<unsigned char>, std::vector<unsigned char>> unknown;
-    int sighash_type = 0;
+    std::map<uint160, PSBTBytes> hash160_preimages;
+    PSBTUnknownMap unknown;
+    uint32_t sighash_type = 0; // 0: not set
 
-    bool IsNull() const;
-    void FillSignatureData(SignatureData& sigdata) const;
-    void FromSignatureData(const SignatureData& sigdata);
-    void Merge(const PSBTInput& input);
-    bool IsSane() const;
-    PSBTInput() {}
+    bool IsFinal() const { return !final_script_sig.empty() || !final_script_witness.IsNull(); }
+    //! Takes over what the other one has. False if the two contradict each other
+    bool Merge(const PSBTInput& input, std::string& error);
 
     template <typename Stream>
-    inline void Serialize(Stream& s) const {
-        // Write the utxo
-        // If there is a non-witness utxo, then don't add the witness one.
+    void Serialize(Stream& s) const
+    {
         if (non_witness_utxo) {
-            SerializeToVector(s, PSBT_IN_NON_WITNESS_UTXO);
-            OverrideStream<Stream> os(&s, s.GetType(), s.GetVersion() | SERIALIZE_TRANSACTION_NO_WITNESS);
-            SerializeToVector(os, non_witness_utxo);
-        } else if (!witness_utxo.IsNull()) {
-            SerializeToVector(s, PSBT_IN_WITNESS_UTXO);
-            SerializeToVector(s, witness_utxo);
+            s << PSBTKey(PSBT_IN_NON_WITNESS_UTXO);
+            s << PSBTToBytes(*non_witness_utxo);
+        }
+        if (!witness_utxo.IsNull()) {
+            s << PSBTKey(PSBT_IN_WITNESS_UTXO);
+            s << PSBTToBytes(witness_utxo);
         }
 
-        if (final_script_sig.empty() && final_script_witness.IsNull()) {
-            // Write any partial signatures
-            for (auto sig_pair : partial_sigs) {
-                SerializeToVector(s, PSBT_IN_PARTIAL_SIG, MakeSpan(sig_pair.second.first));
+        if (!IsFinal()) {
+            for (const auto& sig_pair : partial_sigs) {
+                s << PSBTKey(PSBT_IN_PARTIAL_SIG, sig_pair.second.first);
                 s << sig_pair.second.second;
             }
-
-            // Write the sighash type
-            if (sighash_type > 0) {
-                SerializeToVector(s, PSBT_IN_SIGHASH);
-                SerializeToVector(s, sighash_type);
+            if (sighash_type) {
+                s << PSBTKey(PSBT_IN_SIGHASH);
+                s << PSBTToBytes(sighash_type);
             }
-
-            // Write the redeem script
             if (!redeem_script.empty()) {
-                SerializeToVector(s, PSBT_IN_REDEEMSCRIPT);
-                s << redeem_script;
+                s << PSBTKey(PSBT_IN_REDEEMSCRIPT);
+                s << PSBTBytes(redeem_script.begin(), redeem_script.end());
             }
-
-            // Write the witness script
             if (!witness_script.empty()) {
-                SerializeToVector(s, PSBT_IN_WITNESSSCRIPT);
-                s << witness_script;
+                s << PSBTKey(PSBT_IN_WITNESSSCRIPT);
+                s << PSBTBytes(witness_script.begin(), witness_script.end());
             }
-
-            // Write any hd keypaths
             SerializeHDKeypaths(s, hd_keypaths, PSBT_IN_BIP32_DERIVATION);
         }
 
-        // Write script sig
         if (!final_script_sig.empty()) {
-            SerializeToVector(s, PSBT_IN_SCRIPTSIG);
-            s << final_script_sig;
+            s << PSBTKey(PSBT_IN_SCRIPTSIG);
+            s << PSBTBytes(final_script_sig.begin(), final_script_sig.end());
         }
-        // write script witness
         if (!final_script_witness.IsNull()) {
-            SerializeToVector(s, PSBT_IN_SCRIPTWITNESS);
-            SerializeToVector(s, final_script_witness.stack);
+            s << PSBTKey(PSBT_IN_SCRIPTWITNESS);
+            s << PSBTToBytes(final_script_witness.stack);
+        }
+        if (!IsFinal()) {
+            for (const auto& preimage : hash160_preimages) {
+                s << PSBTKey(PSBT_IN_HASH160, preimage.first);
+                s << preimage.second;
+            }
         }
 
-        // Write unknown things
-        for (auto& entry : unknown) {
-            s << entry.first;
-            s << entry.second;
-        }
-
+        SerializeUnknown(s, unknown);
         s << PSBT_SEPARATOR;
     }
 
-
     template <typename Stream>
-    inline void Unserialize(Stream& s) {
-        // Read loop
-        bool found_sep = false;
-        while(!s.empty()) {
-            // Read
-            std::vector<unsigned char> key;
-            s >> key;
-
-            // the key is empty if that was actually a separator byte
-            // This is a special case for key lengths 0 as those are not allowed (except for separator)
-            if (key.empty()) {
-                found_sep = true;
-                break;
-            }
-
-            // First byte of key is the type
-            unsigned char type = key[0];
-
-            // Do stuff based on type
-            switch(type) {
-                case PSBT_IN_NON_WITNESS_UTXO:
-                {
-                    if (non_witness_utxo) {
-                        throw std::ios_base::failure("Duplicate Key, input non-witness utxo already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Non-witness utxo key is more than one byte type");
-                    }
-                    // Set the stream to unserialize with witness since this is always a valid network transaction
-                    OverrideStream<Stream> os(&s, s.GetType(), s.GetVersion() & ~SERIALIZE_TRANSACTION_NO_WITNESS);
-                    UnserializeFromVector(os, non_witness_utxo);
-                    break;
-                }
-                case PSBT_IN_WITNESS_UTXO:
-                    if (!witness_utxo.IsNull()) {
-                        throw std::ios_base::failure("Duplicate Key, input witness utxo already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Witness utxo key is more than one byte type");
-                    }
-                    UnserializeFromVector(s, witness_utxo);
-                    break;
-                case PSBT_IN_PARTIAL_SIG:
-                {
-                    // Make sure that the key is the size of pubkey + 1
-                    if (key.size() != CPubKey::PUBLIC_KEY_SIZE + 1 && key.size() != CPubKey::COMPRESSED_PUBLIC_KEY_SIZE + 1) {
-                        throw std::ios_base::failure("Size of key was not the expected size for the type partial signature pubkey");
-                    }
-                    // Read in the pubkey from key
-                    CPubKey pubkey(key.begin() + 1, key.end());
-                    if (!pubkey.IsFullyValid()) {
-                       throw std::ios_base::failure("Invalid pubkey");
-                    }
-                    if (partial_sigs.count(pubkey.GetID()) > 0) {
-                        throw std::ios_base::failure("Duplicate Key, input partial signature for pubkey already provided");
-                    }
-
-                    // Read in the signature from value
-                    std::vector<unsigned char> sig;
-                    s >> sig;
-
-                    // Add to list
-                    partial_sigs.emplace(pubkey.GetID(), SigPair(pubkey, std::move(sig)));
-                    break;
-                }
-                case PSBT_IN_SIGHASH:
-                    if (sighash_type > 0) {
-                        throw std::ios_base::failure("Duplicate Key, input sighash type already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Sighash type key is more than one byte type");
-                    }
-                    UnserializeFromVector(s, sighash_type);
-                    break;
-                case PSBT_IN_REDEEMSCRIPT:
-                {
-                    if (!redeem_script.empty()) {
-                        throw std::ios_base::failure("Duplicate Key, input redeemScript already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Input redeemScript key is more than one byte type");
-                    }
-                    s >> redeem_script;
-                    break;
-                }
-                case PSBT_IN_WITNESSSCRIPT:
-                {
-                    if (!witness_script.empty()) {
-                        throw std::ios_base::failure("Duplicate Key, input witnessScript already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Input witnessScript key is more than one byte type");
-                    }
-                    s >> witness_script;
-                    break;
-                }
-                case PSBT_IN_BIP32_DERIVATION:
-                {
-                    DeserializeHDKeypaths(s, key, hd_keypaths);
-                    break;
-                }
-                case PSBT_IN_SCRIPTSIG:
-                {
-                    if (!final_script_sig.empty()) {
-                        throw std::ios_base::failure("Duplicate Key, input final scriptSig already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Final scriptSig key is more than one byte type");
-                    }
-                    s >> final_script_sig;
-                    break;
-                }
-                case PSBT_IN_SCRIPTWITNESS:
-                {
-                    if (!final_script_witness.IsNull()) {
-                        throw std::ios_base::failure("Duplicate Key, input final scriptWitness already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Final scriptWitness key is more than one byte type");
-                    }
-                    UnserializeFromVector(s, final_script_witness.stack);
-                    break;
-                }
-                // Unknown stuff
-                default:
-                    if (unknown.count(key) > 0) {
-                        throw std::ios_base::failure("Duplicate Key, key for unknown value already provided");
-                    }
-                    // Read in the value
-                    std::vector<unsigned char> val_bytes;
-                    s >> val_bytes;
-                    unknown.emplace(std::move(key), std::move(val_bytes));
-                    break;
-            }
-        }
-
-        if (!found_sep) {
-            throw std::ios_base::failure("Separator is missing at the end of an input map");
-        }
+    void Unserialize(Stream& s)
+    {
+        ReadPSBTMap(s, "input", [this](uint8_t type, const PSBTBytes& key, const PSBTBytes& value) { Read(type, key, value); });
     }
 
-    template <typename Stream>
-    PSBTInput(deserialize_type, Stream& s) {
-        Unserialize(s);
-    }
+private:
+    void Read(uint8_t type, const PSBTBytes& key, const PSBTBytes& value);
 };
 
 /** A structure for PSBTs which contains per output information */
@@ -271,111 +257,34 @@ struct PSBTOutput
     CScript redeem_script;
     CScript witness_script;
     std::map<CPubKey, KeyOriginInfo> hd_keypaths;
-    std::map<std::vector<unsigned char>, std::vector<unsigned char>> unknown;
+    PSBTUnknownMap unknown;
 
-    bool IsNull() const;
-    void FillSignatureData(SignatureData& sigdata) const;
-    void FromSignatureData(const SignatureData& sigdata);
-    void Merge(const PSBTOutput& output);
-    bool IsSane() const;
-    PSBTOutput() {}
+    bool Merge(const PSBTOutput& output, std::string& error);
 
     template <typename Stream>
-    inline void Serialize(Stream& s) const {
-        // Write the redeem script
+    void Serialize(Stream& s) const
+    {
         if (!redeem_script.empty()) {
-            SerializeToVector(s, PSBT_OUT_REDEEMSCRIPT);
-            s << redeem_script;
+            s << PSBTKey(PSBT_OUT_REDEEMSCRIPT);
+            s << PSBTBytes(redeem_script.begin(), redeem_script.end());
         }
-
-        // Write the witness script
         if (!witness_script.empty()) {
-            SerializeToVector(s, PSBT_OUT_WITNESSSCRIPT);
-            s << witness_script;
+            s << PSBTKey(PSBT_OUT_WITNESSSCRIPT);
+            s << PSBTBytes(witness_script.begin(), witness_script.end());
         }
-
-        // Write any hd keypaths
         SerializeHDKeypaths(s, hd_keypaths, PSBT_OUT_BIP32_DERIVATION);
-
-        // Write unknown things
-        for (auto& entry : unknown) {
-            s << entry.first;
-            s << entry.second;
-        }
-
+        SerializeUnknown(s, unknown);
         s << PSBT_SEPARATOR;
     }
 
-
     template <typename Stream>
-    inline void Unserialize(Stream& s) {
-        // Read loop
-        bool found_sep = false;
-        while(!s.empty()) {
-            // Read
-            std::vector<unsigned char> key;
-            s >> key;
-
-            // the key is empty if that was actually a separator byte
-            // This is a special case for key lengths 0 as those are not allowed (except for separator)
-            if (key.empty()) {
-                found_sep = true;
-                break;
-            }
-
-            // First byte of key is the type
-            unsigned char type = key[0];
-
-            // Do stuff based on type
-            switch(type) {
-                case PSBT_OUT_REDEEMSCRIPT:
-                {
-                    if (!redeem_script.empty()) {
-                        throw std::ios_base::failure("Duplicate Key, output redeemScript already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Output redeemScript key is more than one byte type");
-                    }
-                    s >> redeem_script;
-                    break;
-                }
-                case PSBT_OUT_WITNESSSCRIPT:
-                {
-                    if (!witness_script.empty()) {
-                        throw std::ios_base::failure("Duplicate Key, output witnessScript already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Output witnessScript key is more than one byte type");
-                    }
-                    s >> witness_script;
-                    break;
-                }
-                case PSBT_OUT_BIP32_DERIVATION:
-                {
-                    DeserializeHDKeypaths(s, key, hd_keypaths);
-                    break;
-                }
-                // Unknown stuff
-                default: {
-                    if (unknown.count(key) > 0) {
-                        throw std::ios_base::failure("Duplicate Key, key for unknown value already provided");
-                    }
-                    // Read in the value
-                    std::vector<unsigned char> val_bytes;
-                    s >> val_bytes;
-                    unknown.emplace(std::move(key), std::move(val_bytes));
-                    break;
-                }
-            }
-        }
-
-        if (!found_sep) {
-            throw std::ios_base::failure("Separator is missing at the end of an output map");
-        }
+    void Unserialize(Stream& s)
+    {
+        ReadPSBTMap(s, "output", [this](uint8_t type, const PSBTBytes& key, const PSBTBytes& value) { Read(type, key, value); });
     }
 
-    template <typename Stream>
-    PSBTOutput(deserialize_type, Stream& s) {
-        Unserialize(s);
-    }
+private:
+    void Read(uint8_t type, const PSBTBytes& key, const PSBTBytes& value);
 };
 
 /** A version of CTransaction with the PSBT format*/
@@ -384,171 +293,84 @@ struct PartiallySignedTransaction
     boost::optional<CMutableTransaction> tx;
     std::vector<PSBTInput> inputs;
     std::vector<PSBTOutput> outputs;
-    std::map<std::vector<unsigned char>, std::vector<unsigned char>> unknown;
+    std::map<PSBTBytes, KeyOriginInfo> xpubs; // serialized extended public keys (78 bytes)
+    PSBTUnknownMap unknown;
 
-    bool IsNull() const;
+    PartiallySignedTransaction() {}
+    explicit PartiallySignedTransaction(const CMutableTransaction& tx);
 
     /** Merge psbt into this. The two psbts must have the same underlying CTransaction (i.e. the
-      * same actual Bitcoin transaction.) Returns true if the merge succeeded, false otherwise. */
-    NODISCARD bool Merge(const PartiallySignedTransaction& psbt);
-    bool IsSane() const;
-    bool AddInput(const CTxIn& txin, PSBTInput& psbtin);
-    bool AddOutput(const CTxOut& txout, const PSBTOutput& psbtout);
-    PartiallySignedTransaction() {}
-    PartiallySignedTransaction(const PartiallySignedTransaction& psbt_in) : tx(psbt_in.tx), inputs(psbt_in.inputs), outputs(psbt_in.outputs), unknown(psbt_in.unknown) {}
-    explicit PartiallySignedTransaction(const CMutableTransaction& tx);
+      * same actual transaction.) Returns true if the merge succeeded, false otherwise. */
+    bool Merge(const PartiallySignedTransaction& psbt, std::string& error);
+
     /**
-     * Finds the UTXO for a given input index
+     * Finds the output that an input spends.
      *
-     * @param[out] utxo The UTXO of the input if found
-     * @param[in] input_index Index of the input to retrieve the UTXO of
-     * @return Whether the UTXO for the specified input was found
+     * @param[out] utxo      the output, if found
+     * @param[in]  index     input index
+     * @return whether the PSBT has it. A non-witness UTXO is checked against the outpoint, a witness UTXO is only what
+     *         somebody wrote into the PSBT
      */
-    bool GetInputUTXO(CTxOut& utxo, int input_index) const;
+    bool GetInputUTXO(CTxOut& utxo, unsigned int index) const;
+
+    //! Genesis hash the PSBT names, if it does
+    bool GetChain(uint256& hashGenesis) const;
+    void SetChain(const uint256& hashGenesis);
 
     template <typename Stream>
-    inline void Serialize(Stream& s) const {
+    void Serialize(Stream& s) const
+    {
+        s.write((const char*)PSBT_MAGIC_BYTES, sizeof(PSBT_MAGIC_BYTES));
 
-        // magic bytes
-        s << PSBT_MAGIC_BYTES;
-
-        // unsigned tx flag
-        SerializeToVector(s, PSBT_GLOBAL_UNSIGNED_TX);
-
-        // Write serialized tx to a stream
-        OverrideStream<Stream> os(&s, s.GetType(), s.GetVersion() | SERIALIZE_TRANSACTION_NO_WITNESS);
-        SerializeToVector(os, *tx);
-
-        // Write the unknown things
-        for (auto& entry : unknown) {
-            s << entry.first;
-            s << entry.second;
+        s << PSBTKey(PSBT_GLOBAL_UNSIGNED_TX);
+        s << PSBTToBytes(*tx, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS);
+        for (const auto& xpub : xpubs) {
+            s << PSBTKey(PSBT_GLOBAL_XPUB, xpub.first);
+            s << SerializeKeyOrigin(xpub.second);
         }
-
-        // Separator
+        SerializeUnknown(s, unknown);
         s << PSBT_SEPARATOR;
 
-        // Write inputs
-        for (const PSBTInput& input : inputs) {
+        for (const PSBTInput& input : inputs)
             s << input;
-        }
-        // Write outputs
-        for (const PSBTOutput& output : outputs) {
+        for (const PSBTOutput& output : outputs)
             s << output;
-        }
     }
 
-
     template <typename Stream>
-    inline void Unserialize(Stream& s) {
-        // Read the magic bytes
-        uint8_t magic[5];
-        s >> magic;
-        if (!std::equal(magic, magic + 5, PSBT_MAGIC_BYTES)) {
+    void Unserialize(Stream& s)
+    {
+        unsigned char magic[sizeof(PSBT_MAGIC_BYTES)];
+        s.read((char*)magic, sizeof(magic));
+        if (!std::equal(magic, magic + sizeof(magic), PSBT_MAGIC_BYTES))
             throw std::ios_base::failure("Invalid PSBT magic bytes");
-        }
 
-        // Read global data
-        bool found_sep = false;
-        while(!s.empty()) {
-            // Read
-            std::vector<unsigned char> key;
-            s >> key;
+        *this = PartiallySignedTransaction();
+        ReadPSBTMap(s, "global", [this](uint8_t type, const PSBTBytes& key, const PSBTBytes& value) { Read(type, key, value); });
+        if (!tx)
+            throw std::ios_base::failure("No unsigned transaction was provided");
 
-            // the key is empty if that was actually a separator byte
-            // This is a special case for key lengths 0 as those are not allowed (except for separator)
-            if (key.empty()) {
-                found_sep = true;
-                break;
-            }
-
-            // First byte of key is the type
-            unsigned char type = key[0];
-
-            // Do stuff based on type
-            switch(type) {
-                case PSBT_GLOBAL_UNSIGNED_TX:
-                {
-                    if (tx) {
-                        throw std::ios_base::failure("Duplicate Key, unsigned tx already provided");
-                    } else if (key.size() != 1) {
-                        throw std::ios_base::failure("Global unsigned tx key is more than one byte type");
-                    }
-                    CMutableTransaction mtx;
-                    // Set the stream to serialize with non-witness since this should always be non-witness
-                    OverrideStream<Stream> os(&s, s.GetType(), s.GetVersion() | SERIALIZE_TRANSACTION_NO_WITNESS);
-                    UnserializeFromVector(os, mtx);
-                    tx = std::move(mtx);
-                    // Make sure that all scriptSigs and scriptWitnesses are empty
-                    for (const CTxIn& txin : tx->vin) {
-                        if (!txin.scriptSig.empty() || !txin.scriptWitness.IsNull()) {
-                            throw std::ios_base::failure("Unsigned tx does not have empty scriptSigs and scriptWitnesses.");
-                        }
-                    }
-                    break;
-                }
-                // Unknown stuff
-                default: {
-                    if (unknown.count(key) > 0) {
-                        throw std::ios_base::failure("Duplicate Key, key for unknown value already provided");
-                    }
-                    // Read in the value
-                    std::vector<unsigned char> val_bytes;
-                    s >> val_bytes;
-                    unknown.emplace(std::move(key), std::move(val_bytes));
-                }
-            }
-        }
-
-        if (!found_sep) {
-            throw std::ios_base::failure("Separator is missing at the end of the global map");
-        }
-
-        // Make sure that we got an unsigned tx
-        if (!tx) {
-            throw std::ios_base::failure("No unsigned transcation was provided");
-        }
-
-        // Read input data
-        unsigned int i = 0;
-        while (!s.empty() && i < tx->vin.size()) {
+        for (unsigned int i = 0; i < tx->vin.size() && !s.empty(); ++i) {
             PSBTInput input;
             s >> input;
+            CheckUTXO(i, input);
             inputs.push_back(input);
-
-            // Make sure the non-witness utxo matches the outpoint
-            if (input.non_witness_utxo && input.non_witness_utxo->GetHash() != tx->vin[i].prevout.hash) {
-                throw std::ios_base::failure("Non-witness UTXO does not match outpoint hash");
-            }
-            ++i;
         }
-        // Make sure that the number of inputs matches the number of inputs in the transaction
-        if (inputs.size() != tx->vin.size()) {
+        if (inputs.size() != tx->vin.size())
             throw std::ios_base::failure("Inputs provided does not match the number of inputs in transaction.");
-        }
 
-        // Read output data
-        i = 0;
-        while (!s.empty() && i < tx->vout.size()) {
+        for (unsigned int i = 0; i < tx->vout.size() && !s.empty(); ++i) {
             PSBTOutput output;
             s >> output;
             outputs.push_back(output);
-            ++i;
         }
-        // Make sure that the number of outputs matches the number of outputs in the transaction
-        if (outputs.size() != tx->vout.size()) {
+        if (outputs.size() != tx->vout.size())
             throw std::ios_base::failure("Outputs provided does not match the number of outputs in transaction.");
-        }
-        // Sanity check
-        if (!IsSane()) {
-            throw std::ios_base::failure("PSBT is not sane.");
-        }
     }
 
-    template <typename Stream>
-    PartiallySignedTransaction(deserialize_type, Stream& s) {
-        Unserialize(s);
-    }
+private:
+    void Read(uint8_t type, const PSBTBytes& key, const PSBTBytes& value);
+    void CheckUTXO(unsigned int index, const PSBTInput& input) const;
 };
 
 enum class PSBTRole {
@@ -561,47 +383,120 @@ enum class PSBTRole {
 
 std::string PSBTRoleName(PSBTRole role);
 
-/** Checks whether a PSBTInput is already signed. */
-bool PSBTInputSigned(const PSBTInput& input);
+//! Text of a signature hash type, or its number in hex if it is none of the six usual ones
+std::string SighashToString(int sighash);
+bool SighashFromString(const std::string& str, int& sighash);
 
-/** Signs a PSBTInput, verifying that all provided data matches what is being signed. */
-bool SignPSBTInput(const SigningProvider& provider, PartiallySignedTransaction& psbt, int index, int sighash = SIGHASH_ALL, SignatureData* out_sigdata = nullptr, bool use_dummy = false);
+/** What was found while signing or checking an input */
+struct PSBTInputStatus
+{
+    bool has_utxo = false;
+    bool complete = false;             //!< final, or all that a final script needs is there
+    bool need_non_witness_utxo = false;//!< only the claimed output is there, and it isn't enough for this kind of input
+    bool sighash_mismatch = false;     //!< a key is there, but the PSBT asks for another hash type than the caller
+    bool bad_single = false;           //!< SINGLE without an output at the index
+    std::set<CKeyID> missing_pubkeys;
+    std::set<CKeyID> missing_sigs;
+    std::set<CKeyID> invalid_sigs;     //!< partial signatures that do not fit this transaction
+    std::set<CKeyID> signed_keys;      //!< signed just now
+    uint160 missing_redeem_script;
+    uint160 missing_witness_script;
+};
 
-/** Updates a PSBTOutput with information from provider.
- *
- * This fills in the redeem_script, witness_script, and hd_keypaths where possible.
+/**
+ * The scripts and public keys of a PSBT input or output, with a key store behind them that may have keys, scripts and
+ * public keys too (or nullptr).
  */
-void UpdatePSBTOutput(const SigningProvider& provider, PartiallySignedTransaction& psbt, int index);
+class PSBTKeyStore : public CKeyStore
+{
+private:
+    const CKeyStore* base;
+    std::map<CKeyID, CPubKey> mapPubKeys;
+    std::map<CScriptID, CScript> mapScripts;
+    void AddScript(const CScript& script);
+
+public:
+    explicit PSBTKeyStore(const CKeyStore* baseIn) : base(baseIn) {}
+    PSBTKeyStore(const CKeyStore* baseIn, const PSBTInput& input);
+    PSBTKeyStore(const CKeyStore* baseIn, const PSBTOutput& output);
+    void AddPubKeysOfScript(const CScript& script);
+
+    bool AddKeyPubKey(const CKey& key, const CPubKey& pubkey) override { return false; }
+    bool HaveKey(const CKeyID& address) const override;
+    bool GetKey(const CKeyID& address, CKey& keyOut) const override;
+    std::set<CKeyID> GetKeys() const override;
+    bool GetPubKey(const CKeyID& address, CPubKey& vchPubKeyOut) const override;
+    bool AddCScript(const CScript& redeemScript) override { return false; }
+    bool HaveCScript(const CScriptID& hash) const override;
+    bool GetCScript(const CScriptID& hash, CScript& redeemScriptOut) const override;
+    bool AddWatchOnly(const CScript& dest) override { return false; }
+    bool RemoveWatchOnly(const CScript& dest) override { return false; }
+    bool HaveWatchOnly(const CScript& dest) const override { return false; }
+    bool HaveWatchOnly() const override { return false; }
+};
+
+//! The public keys and key hashes that a script of a usual form asks for
+void GetScriptKeys(const CScript& script, std::set<CKeyID>& ids, std::map<CKeyID, CPubKey>& pubkeys);
+
+//! How an output is spent, as far as the scripts that are known allow to tell
+struct PSBTSpendInfo
+{
+    bool script_hash = false;  //!< P2SH, an asset on P2SH included
+    CScriptID script_id;
+    CScript redeem_script;
+    bool witness = false;      //!< spent with a witness (known only once the redeem script is)
+    bool witness_script_hash = false;
+    CScriptID witness_script_id;
+    CScript witness_script;
+    //! The script that names the keys (empty if it isn't known)
+    CScript script;
+};
+
+PSBTSpendInfo GetPSBTSpendInfo(const CScript& scriptPubKey, const CKeyStore& keystore);
+
+/**
+ * Signs an input with the keys of a key store, as far as possible, and builds the final scripts if all signatures are
+ * there.
+ *
+ * @param[in] sighash   hash type to sign with. An input that asks for another type in its PSBT_IN_SIGHASH isn't signed
+ * @param[in] sign      false: only look at what is there
+ * @param[in] finalize  write the final scripts
+ * @return whether the input is complete
+ */
+bool SignPSBTInput(const CKeyStore* keystore, PartiallySignedTransaction& psbt, unsigned int index, int sighash, bool sign, bool finalize, PSBTInputStatus& status);
+
+//! Whether the final scripts of an input spend its output
+bool VerifyFinalPSBTInput(const PartiallySignedTransaction& psbt, unsigned int index);
+
+//! Adds redeem and witness scripts that the key store knows. The keys of the input or output are returned
+void UpdatePSBTInput(const CKeyStore& keystore, PartiallySignedTransaction& psbt, unsigned int index, std::map<CKeyID, CPubKey>& pubkeys);
+void UpdatePSBTOutput(const CKeyStore& keystore, PartiallySignedTransaction& psbt, unsigned int index, std::map<CKeyID, CPubKey>& pubkeys);
+
+/** Looks at the inputs as they are: signatures that aren't valid, final scripts that don't spend their output */
+bool CheckPSBTInputSignatures(const PartiallySignedTransaction& psbt, unsigned int index, std::string& error);
+bool CheckPSBTSignatures(const PartiallySignedTransaction& psbt, std::string& error);
 
 /**
  * Finalizes a PSBT if possible, combining partial signatures.
  *
- * @param[in,out] &psbtx reference to PartiallySignedTransaction to finalize
  * return True if the PSBT is now complete, false otherwise
  */
 bool FinalizePSBT(PartiallySignedTransaction& psbtx);
 
 /**
  * Finalizes a PSBT if possible, and extracts it to a CMutableTransaction if it could be finalized.
- *
- * @param[in]  &psbtx reference to PartiallySignedTransaction
- * @param[out] result CMutableTransaction representing the complete transaction, if successful
- * @return True if we successfully extracted the transaction, false otherwise
  */
 bool FinalizeAndExtractPSBT(PartiallySignedTransaction& psbtx, CMutableTransaction& result);
 
 /**
  * Combines PSBTs with the same underlying transaction, resulting in a single PSBT with all partial signatures from each input.
- *
- * @param[out] &out   the combined PSBT, if successful
- * @param[in]  psbtxs the PSBTs to combine
- * @return error (OK if we successfully combined the transactions, other error if they were not compatible)
  */
-NODISCARD TransactionError CombinePSBTs(PartiallySignedTransaction& out, const std::vector<PartiallySignedTransaction>& psbtxs);
+bool CombinePSBTs(PartiallySignedTransaction& out, const std::vector<PartiallySignedTransaction>& psbtxs, std::string& error);
 
 //! Decode a base64ed PSBT into a PartiallySignedTransaction
-NODISCARD bool DecodeBase64PSBT(PartiallySignedTransaction& decoded_psbt, const std::string& base64_psbt, std::string& error);
+bool DecodeBase64PSBT(PartiallySignedTransaction& decoded_psbt, const std::string& base64_psbt, std::string& error);
 //! Decode a raw (binary blob) PSBT into a PartiallySignedTransaction
-NODISCARD bool DecodeRawPSBT(PartiallySignedTransaction& decoded_psbt, const std::string& raw_psbt, std::string& error);
+bool DecodeRawPSBT(PartiallySignedTransaction& decoded_psbt, const PSBTBytes& raw_psbt, std::string& error);
+std::string EncodeBase64PSBT(const PartiallySignedTransaction& psbt);
 
-#endif // BITCOIN_PSBT_H
+#endif // RAVEN_PSBT_H
