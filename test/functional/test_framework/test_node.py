@@ -113,7 +113,9 @@ class TestNode:
                 if e.errno != errno.ECONNREFUSED:  # Port not yet open?
                     raise  # unknown IO error
             except JSONRPCException as e:  # Initialization phase
-                if e.error['code'] != -28:  # RPC in warmup?
+                # -28 RPC in warmup
+                # -342 Service unavailable, the RPC server runs but the node is shutting down because of an error
+                if e.error['code'] not in (-28, -342):
                     raise  # unknown JSON RPC exception
             except ValueError as e:  # cookie file not found and no rpcuser or rpcassword. xcoind still starting
                 if "No RPC credentials" not in str(e):
