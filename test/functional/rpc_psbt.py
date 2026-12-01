@@ -115,7 +115,8 @@ class PSBTTest(RavenTestFramework):
         n0 = self.nodes[0]
         n0.generate(1)
         self.sync_all()
-        n0.generate(431)
+        for _ in range(18):  # in pieces, for slow machines
+            n0.generate(25)
         self.sync_all()
         for node in self.nodes[1:3]:
             for _ in range(5):
