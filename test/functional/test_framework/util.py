@@ -17,6 +17,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 from subprocess import CalledProcessError
 import time
 import socket
@@ -268,6 +269,8 @@ def x16_hash_block(hex_str, algorithm="2"):
     :param algorithm:   Which algorithm ~~ "1" = x16r  "2" = x16rv2
     :return:            Converted hash
     """
+    if not os.path.isfile(x16r_hash_cmd):
+        raise AssertionError("%s is missing: build test_raven_hash, or pass --srcdir with the directory of the binaries" % x16r_hash_cmd)
     cmd = [x16r_hash_cmd, hex_str, algorithm]
     blk_hash = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout.decode('ascii')
     return blk_hash
@@ -329,24 +332,40 @@ class PortSeed:
     n = None
 
 
+# Sockets that reserve the ports of this process, see find_free_port
+port_reservations = []
+
+
 def find_free_port():
     """
-    Ask the system for a free port.
-    In case of error return error message.
-    :return: {Tuple}
-    """
-    port = None
-    error = {}
-    with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
-        try:
-            s.bind(('', 0))
-            sock_name = s.getsockname()
-            if type(sock_name) is tuple and len(sock_name) == 2:
-                port = sock_name[1]
-        except socket.error as e:
-            error = {'errno': e.errno, 'msg': str(e)}
+    Find a port that nothing uses and reserve it for this process.
 
-        return port, error
+    The ports lie below the range the system takes the ports of outgoing connections from (32768 and up on Linux): one of
+    those can be gone before the node binds it, and while a node is restarted. Other tests that run at the same time can't
+    take the port either: as long as this process runs, it holds an abstract socket with the number in its name.
+    """
+    start = random.randrange(PORT_RANGE)
+    for i in range(PORT_RANGE):
+        port = PORT_MIN + (start + i) % PORT_RANGE
+        reservation = None
+        if sys.platform.startswith('linux'):
+            reservation = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                reservation.bind('\0functional-test-port-%d' % port)
+            except OSError:
+                reservation.close()
+                continue
+        with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(('', port))
+            except OSError:
+                if reservation is not None:
+                    reservation.close()
+                continue
+        port_reservations.append(reservation)
+        return port
+    raise AssertionError("no free port")
 
 
 def get_rpc_proxy(url, node_number, timeout=None, coverage_dir=None):
@@ -375,7 +394,7 @@ def get_rpc_proxy(url, node_number, timeout=None, coverage_dir=None):
 def p2p_port(n):
     if p2p_ports[n] == -1:
         # Port isn't in the list, find one that is available
-        p2p_ports[n] = find_free_port()[0]
+        p2p_ports[n] = find_free_port()
         return p2p_ports[n]
     else:
         return p2p_ports[n]
@@ -384,7 +403,7 @@ def p2p_port(n):
 def rpc_port(n):
     if rpc_ports[n] == -1:
         # Port isn't in the list, find one that is available
-        rpc_ports[n] = find_free_port()[0]
+        rpc_ports[n] = find_free_port()
         return rpc_ports[n]
     else:
         return rpc_ports[n]
