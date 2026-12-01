@@ -211,8 +211,8 @@ struct CAssetOutputEntry
     CTxDestination destination;
     CAmount nAmount = 0;
     std::string message;
-    int64_t expireTime;
-    int vout;
+    int64_t expireTime = 0;
+    int vout = 0;
 };
 /** XCOIN END */
 
