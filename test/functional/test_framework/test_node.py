@@ -16,7 +16,7 @@ import re
 import subprocess
 import time
 
-from .util import assert_equal, get_rpc_proxy, rpc_url, wait_until
+from .util import assert_equal, delete_cookie_file, get_rpc_proxy, rpc_url, wait_until
 from .authproxy import JSONRPCException, AuthServiceProxy
 
 RAVEND_PROC_WAIT_TIMEOUT = 60
@@ -88,6 +88,8 @@ class TestNode:
             extra_args = self.extra_args
         if stderr is None:
             stderr = self.stderr
+        # A cookie left by a crash would be used until the node has written its own, and be refused (401)
+        delete_cookie_file(self.datadir)
         self.process = subprocess.Popen(self.args + extra_args, stderr=stderr)
         self.running = True
         AuthServiceProxy.running = True

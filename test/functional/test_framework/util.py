@@ -447,6 +447,13 @@ def get_auth_cookie(datadir):
     return user, password
 
 
+def delete_cookie_file(datadir):
+    """Delete the cookie file that a node which didn't shut down cleanly left behind."""
+    cookie = os.path.join(datadir, "regtest", ".cookie")
+    if os.path.isfile(cookie):
+        os.remove(cookie)
+
+
 def log_filename(dirname, n_node, log_name):
     return os.path.join(dirname, "node" + str(n_node), "regtest", log_name)
 
@@ -463,7 +470,12 @@ def set_node_times(nodes, t):
 
 def disconnect_nodes(from_connection, node_num):
     for peer_id in [peer['id'] for peer in from_connection.getpeerinfo() if "testnode%d" % node_num in peer['subver']]:
-        from_connection.disconnectnode(nodeid=peer_id)
+        try:
+            from_connection.disconnectnode(nodeid=peer_id)
+        except JSONRPCException as e:
+            # The peer may be gone since getpeerinfo, when the other node disconnected first. That's what we want.
+            if e.error['code'] != -29:  # RPC_CLIENT_NODE_NOT_CONNECTED
+                raise
 
     for _ in range(50):
         if not [peer['id'] for peer in from_connection.getpeerinfo() if "testnode%d" % node_num in peer['subver']]:
