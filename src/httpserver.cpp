@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 #include <deque>
 
 #include <sys/types.h>
@@ -178,6 +179,17 @@ static WorkQueue<HTTPClosure>* workQueue = nullptr;
 std::vector<HTTPPathHandler> pathHandlers;
 //! Bound listening sockets
 std::vector<evhttp_bound_socket *> boundSockets;
+//! Keeps the event loop running between the interrupt, when the sockets that listen are closed, and the end of the
+//! workers: without it the loop could end while a worker still has a response to send
+static struct event* keepAliveEvent = nullptr;
+static std::atomic<bool> fKeepAlive(false);
+
+static void keepalive_event_cb(evutil_socket_t, short, void*)
+{
+    if (!fKeepAlive) {
+        event_del(keepAliveEvent);
+    }
+}
 
 /** Check if a network address is allowed to access the HTTP server */
 static bool ClientAllowed(const CNetAddr& netaddr)
@@ -447,6 +459,13 @@ bool StartHTTPServer()
     LogPrint(BCLog::HTTP, "Starting HTTP server\n");
     int rpcThreads = std::max((long)gArgs.GetArg("-rpcthreads", DEFAULT_HTTP_THREADS), 1L);
     LogPrintf("HTTP: starting %d worker threads\n", rpcThreads);
+    fKeepAlive = true;
+    keepAliveEvent = event_new(eventBase, -1, EV_PERSIST, keepalive_event_cb, nullptr);
+    struct timeval tv = {3600, 0}; // any time, the event only has to be pending
+    if (!keepAliveEvent || event_add(keepAliveEvent, &tv) != 0) {
+        LogPrintf("HTTP: could not add the keep-alive event\n");
+        return false;
+    }
     std::packaged_task<bool(event_base*, evhttp*)> task(ThreadHTTP);
     threadResult = task.get_future();
     threadHTTP = std::thread(std::move(task), eventBase, eventHTTP);
@@ -462,6 +481,11 @@ void InterruptHTTPServer()
 {
     LogPrint(BCLog::HTTP, "Interrupting HTTP server\n");
     if (eventHTTP) {
+        // Unlisten sockets
+        for (evhttp_bound_socket *socket : boundSockets) {
+            evhttp_del_accept_socket(eventHTTP, socket);
+        }
+        boundSockets.clear();
         // Reject requests on current connections
         evhttp_set_gencb(eventHTTP, http_reject_request_cb, nullptr);
     }
@@ -476,12 +500,11 @@ void StopHTTPServer()
         LogPrint(BCLog::HTTP, "Waiting for HTTP worker threads to exit\n");
         workQueue->WaitExit();
     }
-    // Unlisten sockets, these are what keeps the event loop running: it ends when they and all connections are closed. Not
-    // before the workers have ended, or the loop could end while a worker still has a response to send
-    for (evhttp_bound_socket *socket : boundSockets) {
-        evhttp_del_accept_socket(eventHTTP, socket);
+    // No worker has a response to send any more: the event loop may end once the connections are closed
+    if (keepAliveEvent) {
+        fKeepAlive = false;
+        event_active(keepAliveEvent, EV_TIMEOUT, 0);
     }
-    boundSockets.clear();
     if (eventBase) {
         LogPrint(BCLog::HTTP, "Waiting for HTTP event thread to exit\n");
         // Give the event loop a few seconds to exit (to send back last RPC responses, and for clients to close their
@@ -493,6 +516,10 @@ void StopHTTPServer()
             event_base_loopbreak(eventBase);
         }
         threadHTTP.join();
+    }
+    if (keepAliveEvent) {
+        event_free(keepAliveEvent);
+        keepAliveEvent = nullptr;
     }
     if (eventHTTP) {
         evhttp_free(eventHTTP);
