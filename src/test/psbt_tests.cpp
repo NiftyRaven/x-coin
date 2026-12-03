@@ -4,6 +4,8 @@
 
 #include "psbt.h"
 
+#include "data/psbt_vectors.json.h"
+
 #include "assets/assets.h"
 #include "base58.h"
 #include "chainparams.h"
@@ -396,6 +398,70 @@ BOOST_AUTO_TEST_CASE(key_expressions)
             thrown = true;
         }
         BOOST_CHECK_MESSAGE(thrown, bad);
+    }
+}
+
+/** BIP174 vectors. Signatures are deterministic (RFC 6979); Bitcoin Core then searches for a small R, this wallet does not */
+BOOST_AUTO_TEST_CASE(bip174_vectors)
+{
+    UniValue vectors(UniValue::VOBJ);
+    BOOST_CHECK(vectors.read(std::string(json_tests::psbt_vectors, json_tests::psbt_vectors + sizeof(json_tests::psbt_vectors))));
+    std::string error;
+
+    const UniValue& invalid = find_value(vectors, "invalid");
+    for (unsigned int i = 0; i < invalid.size(); ++i) {
+        PartiallySignedTransaction psbt;
+        BOOST_CHECK_MESSAGE(!DecodeBase64PSBT(psbt, invalid[i].get_str(), error), i);
+    }
+    const UniValue& valid = find_value(vectors, "valid");
+    for (unsigned int i = 0; i < valid.size(); ++i) {
+        PartiallySignedTransaction psbt;
+        BOOST_CHECK_MESSAGE(DecodeBase64PSBT(psbt, valid[i].get_str(), error), error);
+        BOOST_CHECK_EQUAL(EncodeBase64PSBT(psbt), valid[i].get_str());
+    }
+
+    const UniValue& signer = find_value(vectors, "signer");
+    BOOST_CHECK(signer.size() > 0);
+    for (unsigned int n = 0; n < signer.size(); ++n) {
+        CBasicKeyStore keystore;
+        const UniValue& privkeys = find_value(signer[n], "privkeys");
+        for (unsigned int i = 0; i < privkeys.size(); ++i) {
+            // Keys of a test network: version byte, key, 01, checksum
+            std::vector<unsigned char> data;
+            BOOST_CHECK(DecodeBase58(privkeys[i].get_str().c_str(), data) && data.size() == 38);
+            CKey key;
+            key.Set(data.begin() + 1, data.begin() + 33, true);
+            BOOST_CHECK(keystore.AddKey(key));
+        }
+        PartiallySignedTransaction psbt;
+        BOOST_CHECK(DecodeBase64PSBT(psbt, find_value(signer[n], "psbt").get_str(), error));
+        for (unsigned int i = 0; i < psbt.inputs.size(); ++i) {
+            PSBTInputStatus status;
+            SignPSBTInput(&keystore, psbt, i, SIGHASH_ALL, true, false, status);
+        }
+        const std::string strResult = find_value(signer[n], "result").get_str();
+        if (strResult == find_value(signer[n], "psbt").get_str()) {
+            // Scripts that don't fit their hash: nothing is signed
+            BOOST_CHECK_EQUAL(EncodeBase64PSBT(psbt), strResult);
+            continue;
+        }
+        PartiallySignedTransaction want;
+        BOOST_CHECK(DecodeBase64PSBT(want, strResult, error));
+        BOOST_CHECK(CheckPSBTSignatures(psbt, error));
+        BOOST_CHECK(CheckPSBTSignatures(want, error));
+        // Byte for byte, except where Bitcoin Core searched for a small R (its signature is 71 bytes, ours 72) and this
+        // signer does not
+        for (unsigned int i = 0; i < psbt.inputs.size(); ++i) {
+            BOOST_CHECK_EQUAL(psbt.inputs[i].partial_sigs.size(), want.inputs[i].partial_sigs.size());
+            for (const auto& sig : want.inputs[i].partial_sigs) {
+                const PSBTBytes& ours = psbt.inputs[i].partial_sigs.at(sig.first).second;
+                const PSBTBytes& theirs = sig.second.second;
+                BOOST_CHECK(ours == theirs || (theirs[3] == 0x20 && ours[3] == 0x21));
+                if (ours != theirs)
+                    psbt.inputs[i].partial_sigs[sig.first] = sig.second;
+            }
+        }
+        BOOST_CHECK_EQUAL(EncodeBase64PSBT(psbt), strResult);
     }
 }
 
