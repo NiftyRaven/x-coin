@@ -324,8 +324,14 @@ UniValue PSBTSummaryToUniv(const PartiallySignedTransaction& psbt, const CWallet
                 fRange &= AddAmount(movement.in, amount);
                 movement.from.push_back(address);
             }
+            bool fMine = false;
 #ifdef ENABLE_WALLET
-            if (pwallet && pwallet->IsMine(utxo) != ISMINE_NO) {
+            fMine = pwallet && pwallet->IsMine(utxo) != ISMINE_NO;
+#endif
+            if (fAsset && IsAssetNameAnOwner(name))
+                warnings.push_back(strprintf("Input %u: a signature spends the owner token %s%s", i, name, fMine ? " of this wallet" : ""));
+#ifdef ENABLE_WALLET
+            if (fMine) {
                 walletInputs.push_back((int)i);
                 nWalletCoins -= MoneyRange(utxo.nValue) ? utxo.nValue : 0;
                 if (fAsset && MoneyRange(amount))
@@ -674,7 +680,7 @@ static UniValue decodepsbt(const JSONRPCRequest& request)
             "    \"outputs\" : [ { \"vout\", \"type\", \"asset\", \"asset_amount\", \"amount\", \"address\", \"burn\", \"change\", ... } ],\n"
             "    \"change\" : [ n, ... ],         (array) Outputs that look like change; outputs[].change says why\n"
             "    \"wallet\" : { \"inputs\", \"outputs\", \"coins\", \"assets\" },  (json object) What the wallet gains or loses, if there is one\n"
-            "    \"warnings\" : [ \"text\", ... ]   (array) What to look at before signing\n"
+            "    \"warnings\" : [ \"text\", ... ]   (array) What to look at before signing. Every owner token that a signature spends is there\n"
             "  }\n"
             "}\n"
             "\nExamples:\n"

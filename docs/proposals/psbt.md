@@ -125,7 +125,7 @@ Same names and arguments as Bitcoin Core where the function is the same.
   `claimed by the derivation path` (only whoever made the PSBT says so);
 - `wallet`: what this wallet gains or loses;
 - `warnings`: inputs that are spent, unknown or only claimed; another chain or none; hash types other than ALL with what they
-  leave open; assets that don't balance; owner tokens and unique assets that move to another address; a verifier that is set;
+  leave open; every owner token that a signature spends, and whether it is this wallet's; assets that don't balance; owner tokens and unique assets that move to another address; a verifier that is set;
   a freeze of everything; a fee below zero or above `-maxtxfee`.
 
 The fee and the amounts are only as good as the UTXOs: `analyzepsbt` and the warnings say when one is missing.
@@ -227,9 +227,10 @@ In the commit on top of feat/p2ah (branch feat/psbt-p2ah):
 
 GUI, hardware wallet drivers, output descriptors, PSBT version 2, file import and export, the offer envelope and its relay, tolls.
 
-## Open questions
+## Decided
 
-1. Is `ASSETS` the identifier both projects want? It can't change later.
-2. Should `walletprocesspsbt` refuse a PSBT without a chain field? It warns now.
-3. Should the wallet track assets of watch-only addresses? It would change balances that are shown today.
-4. Should signing for an owner token need a consent of its own, as a vault does?
+- The identifier stays `ASSETS`.
+- A PSBT without a chain field gives a warning and is not refused.
+- Signing for an owner token needs no consent of its own when no vault is spent. Each such signature is a warning line in
+  `decodepsbt` and in the result of `walletprocesspsbt`.
+- Wallets track assets of watch-only addresses: branch feat/watchonly-assets.

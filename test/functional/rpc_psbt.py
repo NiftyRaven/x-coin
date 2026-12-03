@@ -430,7 +430,11 @@ class PSBTTest(RavenTestFramework):
         assert_equal(n0.analyzepsbt(funded["psbt"])["rules"]["valid"], True)
         one = n1.walletprocesspsbt(funded["psbt"])
         assert_equal(one["complete"], False)
+        # Who signs is told that an owner token is spent
+        assert "Input 0: a signature spends the owner token ACME!" in one["warnings"]
         two = n0.walletprocesspsbt(one["psbt"])
+        assert "Input 0: a signature spends the owner token ACME! of this wallet" in two["warnings"]
+        assert "Input 0: a signature spends the owner token ACME! of this wallet" in n0.decodepsbt(one["psbt"])["summary"]["warnings"]
         assert_equal((two["complete"], two["signed"]), (True, [0]))
         self.complete_and_send(two["psbt"])
         assert_equal(n0.listmyassets("ACME")["ACME"], 150)
