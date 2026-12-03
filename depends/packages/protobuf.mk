@@ -12,7 +12,8 @@ define $(package)_set_vars
 endef
 
 define $(package)_preprocess_cmds
-  cp -f $(BASEDIR)/config.guess $(BASEDIR)/config.sub .
+  cp -f $(BASEDIR)/config.guess $(BASEDIR)/config.sub . && \
+  cp -f $(BASEDIR)/config.guess $(BASEDIR)/config.sub gtest/build-aux
 endef
 
 define $(package)_config_cmds

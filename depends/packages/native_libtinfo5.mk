@@ -1,10 +1,10 @@
 # The pinned clang 11 binary was built on Ubuntu 16.04 and needs libtinfo.so.5, which
-# Ubuntu 24.04 and later no longer have. Last Ubuntu 22.04 package, from Launchpad's permanent archive.
+# Ubuntu 24.04 and later no longer have. Debian 12's package (xz, unlike Ubuntu's zstd), hash from its Packages index.
 package=native_libtinfo5
-$(package)_version=6.3-2ubuntu0.1
-$(package)_download_path=https://launchpad.net/ubuntu/+archive/primary/+files
+$(package)_version=6.4-4
+$(package)_download_path=https://deb.debian.org/debian/pool/main/n/ncurses
 $(package)_file_name=libtinfo5_$($(package)_version)_amd64.deb
-$(package)_sha256_hash=ab89265d8dd18bda6a29d7c796367d6d9f22a39a8fa83589577321e7caf3857b
+$(package)_sha256_hash=dd347f794e651039e7b4c391f86c674fed7f415b3dca6b0937beb0d470f09c1a
 
 define $(package)_extract_cmds
   cd $($(package)_source_dir) && \
