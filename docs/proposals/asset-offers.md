@@ -253,12 +253,15 @@ OP_ENDIF OP_CHECKSIG
 - decodehtlc accepts exactly these byte sequences (a script that runs the same but is encoded differently is "unknown").
 - The secret: createhtlc makes it with the strong random generator when no hash is given, stores it in the wallet with the
   contract (wallet.dat, in the clear like the rest of the metadata; an encrypted wallet does not encrypt it) and returns it
-  once. It must be kept until the claim confirms. The Qt wizard makes the user save it (file or copy) before funding.
-  claimhtlc reads it from the wallet or from its argument; decodehtlc finds a revealed secret in a claim transaction that this
+  once. It must be kept until the claim confirms. The Qt wizard shows it after funding and can't be closed before the user
+  confirms the backup. claimhtlc reads it from its argument, else from the wallet: the contract's own record, or the record
+  of this wallet's contract with the same hash (the counter-HTLC of a swap); decodehtlc finds a revealed secret in a claim transaction that this
   node knows (wallet or mempool, or a txid with -txindex).
 - Timeouts for a two-chain swap: the side that knows the secret (initiator) locks with the longer timeout (default
   2,880 blocks, about two days on both chains), the participant with half of it. Refunds can only be sent after the
-  timeout; the wizard counts down the blocks.
+  timeout; the wizard counts down the blocks. A refund transaction has nLockTime = the locktime (CHECKLOCKTIMEVERIFY needs at
+  least that), so it can be mined only in the block after the locktime height (or once the median time has passed it);
+  `refund_opens_in` and the refund errors count to that block.
 
 ### 2.4 Flows
 
