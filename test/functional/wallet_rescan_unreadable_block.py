@@ -32,6 +32,8 @@ class RescanUnreadableBlockTest(RavenTestFramework):
         header = hex_str_to_bytes(node.getblockheader(bad_hash, False))
         self.stop_node(0)
 
+        # the node warns on stderr on purpose; the test runner would count that as a failure
+        self.warnings = open(os.path.join(self.options.tmpdir, "node0-stderr.txt"), "w", encoding="utf8")
         self.log.info("Make block %d unreadable: its transaction count becomes a size that is too large" % bad_height)
         blk = os.path.join(node.datadir, "regtest", "blocks", "blk00000.dat")
         with open(blk, "r+b") as f:
@@ -43,17 +45,20 @@ class RescanUnreadableBlockTest(RavenTestFramework):
 
         self.log.info("The start-up rescan warns and keeps the best block before it")
         with node.assert_debug_log(["The wallet rescan could not read block %d" % bad_height]):
-            self.start_node(0, ["-rescan"])
+            self.start_node(0, ["-rescan"], stderr=self.warnings)
         self.stop_node(0)
 
         self.log.info("The next start scans from there again")
         with node.assert_debug_log(["(from block %d)" % (bad_height - 1), "The wallet rescan could not read block %d" % bad_height]):
-            self.start_node(0)
+            self.start_node(0, stderr=self.warnings)
         assert_equal(node.getblockcount(), 200)
 
         self.log.info("rescanblockchain names the block")
         assert_raises_rpc_error(-1, "Rescan failed at block %d" % bad_height, node.rescanblockchain)
         assert_equal(node.rescanblockchain(bad_height + 1), {"start_height": bad_height + 1, "stop_height": 200})
+        self.warnings.close()
+        with open(self.warnings.name, encoding="utf8") as f:
+            assert "The wallet rescan could not read block %d" % bad_height in f.read()
 
 
 if __name__ == '__main__':
