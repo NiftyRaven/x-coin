@@ -223,6 +223,22 @@ In the commit on top of feat/p2ah (branch feat/psbt-p2ah):
   tokens; restricted assets; swaps; key paths; assets on P2SH where the chain has them; replayed and altered PSBTs; 450 mutated PSBTs
   through seven RPCs; a locked wallet.
 
+## Checked with another implementation
+
+`~/notes/rvn/tools/psbt_embit_check.py` (embit 0.8.0 from PyPI, sha256 pinned) against regtest nodes of both chains:
+
+- It reads our PSBTs and writes them to the same bytes, keeps the chain field as an unknown field, reads the paths, fee, UTXOs and
+  redeem scripts. Its combine and ours give the same PSBT.
+- It signs coin inputs on a key hash and in 2-of-2 P2SH, with a key and with a seed and paths (as a hardware wallet would), and the
+  node finalizes and broadcasts.
+- **Assets on a key hash**: it sees a 45 byte script it doesn't know with value 0, can't show an address for an asset output, and
+  still signs, because its legacy hash uses the whole scriptPubKey as script code. The node accepts that signature. A signature over
+  only the first 25 bytes is refused as altered.
+- **Assets on P2SH** (Evrmore): it signs with the redeem script; accepted.
+- An offer: it does not use SINGLE|ANYONECANPAY because the PSBT asks for it, only when told; the node takes such an offer.
+
+No hardware wallet was tried.
+
 ## Not here
 
 GUI, hardware wallet drivers, output descriptors, PSBT version 2, file import and export, the offer envelope and its relay, tolls.
