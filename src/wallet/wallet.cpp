@@ -14,6 +14,7 @@
 #include "consensus/validation.h"
 #include "fs.h"
 #include "init.h"
+#include <init.h> // ShutdownRequested: "init.h" here is wallet/init.h
 #include "key.h"
 #include "keystore.h"
 #include "validation.h"
@@ -1780,7 +1781,7 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, CBlock
         ShowProgress(_("Rescanning..."), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
         double dProgressStart = GuessVerificationProgress(chainParams.TxData(), pindex);
         double dProgressTip = GuessVerificationProgress(chainParams.TxData(), chainActive.Tip());
-        while (pindex && !fAbortRescan)
+        while (pindex && !fAbortRescan && !ShutdownRequested())
         {
             if (pindex->nHeight % 100 == 0 && dProgressTip - dProgressStart > 0.0)
                 ShowProgress(_("Rescanning..."), std::max(1, std::min(99, (int)((GuessVerificationProgress(chainParams.TxData(), pindex) - dProgressStart) / (dProgressTip - dProgressStart) * 100))));
@@ -1804,6 +1805,10 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, CBlock
         }
         if (pindex && fAbortRescan) {
             LogPrintf("Rescan aborted at block %d. Progress=%f\n", pindex->nHeight, GuessVerificationProgress(chainParams.TxData(), pindex));
+            ret = pindex; // not scanned: a caller that keeps a best block must not move it past here
+        } else if (pindex && ShutdownRequested()) {
+            LogPrintf("Rescan interrupted by a shutdown at block %d. Progress=%f\n", pindex->nHeight, GuessVerificationProgress(chainParams.TxData(), pindex));
+            ret = pindex;
         }
         ShowProgress(_("Rescanning..."), 100); // hide progress dialog in GUI
 
@@ -4968,9 +4973,20 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
         }
 
         nStart = GetTimeMillis();
-        walletInstance->ScanForWalletTransactions(pindexRescan, nullptr, true);
+        const CBlockIndex* pindexStopped = walletInstance->ScanForWalletTransactions(pindexRescan, nullptr, true);
         LogPrintf(" rescan      %15dms\n", GetTimeMillis() - nStart);
-        walletInstance->SetBestChain(chainActive.GetLocator());
+        if (pindexStopped) {
+            // The scan did not get through (a block it could not read, or a shutdown): the best block stays before
+            // that block, so the next start scans from there again instead of taking the wallet as up to date (#1082)
+            walletInstance->SetBestChain(pindexStopped->pprev ? chainActive.GetLocator(pindexStopped->pprev) : CBlockLocator());
+            if (!ShutdownRequested()) {
+                InitWarning(strprintf(_("The wallet rescan could not read block %d. Balances and transactions after it may be "
+                                        "missing; the next start scans from there again. Restarting with -reindex repairs the "
+                                        "block files."), pindexStopped->nHeight));
+            }
+        } else {
+            walletInstance->SetBestChain(chainActive.GetLocator());
+        }
         walletInstance->dbw->IncrementUpdateCounter();
 
         // Restore wallet transaction metadata after -zapwallettxes=1
