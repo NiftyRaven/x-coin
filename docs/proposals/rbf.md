@@ -3,8 +3,8 @@
 Status: approved by the owner (2026-12-04): BIP 125 opt-in signalling on both chains, wallet default off
 (`-walletrbf=0`), `bumpfee`, a Qt check box on Send and "Increase fee" in the transaction list. Rule A-1 below
 (assets: a one-per-mempool asset operation is replaced only by the same operation) was approved as final the same day.
-The default of `-mempoolreplacement` stays 0 here; switching it to 1 (needed for replacements to travel across
-the network) is proposed in a commit of its own, for the owner to take or leave (decision R-2).
+The default of `-mempoolreplacement` is 1 (decision R-2, in a commit of its own, for the owner to confirm): without
+it replacements would not travel across the network.
 
 Policy only: no consensus change, no deployment, nothing a block must follow. A node with replacement and a node
 without it (a released 4.8.0 / 1.1.0, or `-mempoolreplacement=0`) accept the same blocks; they may hold different
@@ -23,8 +23,8 @@ off", PR 286; "Hide RBF", 7c0440501). This branch switches it back on and adds w
 - The replacement pays a higher absolute fee than everything it evicts together and a higher fee rate than each
   transaction it conflicts with, plus its own relay (`-incrementalrelayfee` times its size) on top. It spends no new
   unconfirmed input. At most 100 transactions are evicted (the conflicts and their descendants).
-- `-mempoolreplacement` (default **0**, as in 4.8.0) turns replacement on. A node without it keeps the first
-  transaction it saw, so a replacement travels only between nodes that have it on.
+- `-mempoolreplacement` (default **1** now; Ravencoin had 0) turns it off: such a node keeps the first transaction it
+  saw.
 
 ## 2 Assets (rules of the mempool)
 
