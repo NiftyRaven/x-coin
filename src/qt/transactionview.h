@@ -8,6 +8,10 @@
 
 #include "guiutil.h"
 
+#include "amount.h"
+
+#include <map>
+
 #include <QWidget>
 #include <QKeyEvent>
 
@@ -16,7 +20,10 @@ class TransactionFilterProxy;
 class WalletModel;
 
 QT_BEGIN_NAMESPACE
+class QAbstractItemModel;
 class QComboBox;
+class QLabel;
+class QTimer;
 class QDateTimeEdit;
 class QFrame;
 class QLineEdit;
@@ -34,6 +41,17 @@ class TransactionView : public QWidget
     Q_OBJECT
 
 public:
+    /** What the rows a model shows add up to: coins, and each asset with its decimals (upstream #1100) */
+    struct Totals
+    {
+        int nRows = 0;
+        CAmount nCoins = 0;
+        std::map<QString, std::pair<CAmount, int> > assets; //!< name -> (amount in base units, decimals)
+    };
+    static Totals computeTotals(const QAbstractItemModel* model);
+    /** "3 transactions shown, total: 1.50 RVN, 20 GOLD"; at most nMaxAssets assets are named */
+    static QString formatTotals(const Totals& totals, int nCoinUnit, int nMaxAssets = 3);
+
     explicit TransactionView(const PlatformStyle *platformStyle, QWidget *parent = 0);
 
     void setModel(WalletModel *model);
@@ -83,6 +101,8 @@ private:
     QDateTimeEdit *dateTo;
     QAction *abandonAction;
     QAction *bumpFeeAction;
+    QLabel *totalLabel = nullptr;
+    QTimer *totalTimer = nullptr;
 
     QWidget *createDateRangeWidget();
 
@@ -104,6 +124,7 @@ private Q_SLOTS:
     void updateWatchOnlyColumn(bool fHaveWatchOnly);
     void abandonTx();
     void bumpFee();
+    void updateTotal();
 
 Q_SIGNALS:
     void doubleClicked(const QModelIndex&);
