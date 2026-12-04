@@ -298,6 +298,32 @@ BOOST_FIXTURE_TEST_SUITE(univalue_tests, BasicTestingSetup)
     static const char *json1 =
             "[1.10000000,{\"key1\":\"str\\u0000\",\"key2\":800,\"key3\":{\"name\":\"martian http://test.com\"}}]";
 
+    BOOST_AUTO_TEST_CASE(univalue_bool_push_test)
+    {
+        // A bool goes in as a bool, not as the int 0 or 1
+        UniValue obj(UniValue::VOBJ);
+        obj.pushKV("yes", true);
+        obj.pushKV("no", false);
+        obj.pushKV("expr", 2 > 1);
+        BOOST_CHECK(obj["yes"].isBool() && obj["yes"].get_bool());
+        BOOST_CHECK(obj["no"].isBool() && !obj["no"].get_bool());
+        BOOST_CHECK(obj["expr"].isBool() && obj["expr"].get_bool());
+        BOOST_CHECK_EQUAL(obj.write(), "{\"yes\":true,\"no\":false,\"expr\":true}");
+
+        UniValue arr(UniValue::VARR);
+        arr.push_back(true);
+        arr.push_back(false);
+        BOOST_CHECK(arr[0].isBool() && arr[0].get_bool());
+        BOOST_CHECK(arr[1].isBool() && !arr[1].get_bool());
+        BOOST_CHECK_EQUAL(arr.write(), "[true,false]");
+
+        // The other overloads are unchanged
+        obj.pushKV("i", 1);
+        obj.pushKV("d", 1.5);
+        arr.push_back(1);
+        BOOST_CHECK(obj["i"].isNum() && obj["d"].isNum() && arr[2].isNum());
+    }
+
     BOOST_AUTO_TEST_CASE(univalue_readwrite_test)
     {
         BOOST_TEST_MESSAGE("Running UniValue ReadWrite Test");
