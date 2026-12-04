@@ -75,7 +75,8 @@ first transaction they saw (older releases, or `-mempoolreplacement=0`) accept t
   `transferfromaddress`, `transferfromaddresses` and `createrawtransaction`, and the option `replaceable` of
   `fundrawtransaction`, mark one transaction. Every other wallet call (issue, reissue, tags, freezes, messages and so
   on) follows `-walletrbf`.
-- Mempools with `-mempoolreplacement=1` (default `0`) accept replacements of transactions that signal. A replacement
+- Mempools accept replacements of transactions that signal (`-mempoolreplacement`, default now `1`; `0` keeps the
+  first transaction seen, as before). A replacement
   pays a higher absolute fee than everything it evicts, a higher fee rate, and its own relay on top.
 - A transaction that doesn't signal itself is replaceable when an unconfirmed ancestor of it signals (BIP 125's
   inheritance). Earlier releases with `-mempoolreplacement=1` checked only the transaction itself, as Bitcoin Core
