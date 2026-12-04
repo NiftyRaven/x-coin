@@ -92,6 +92,7 @@ BASE_SCRIPTS= [
     'feature_assets.py',
     'feature_messaging.py',
     'feature_messaging_init.py',
+    'feature_init_stop_qt.py',
     'feature_assets_reorg.py',
     'feature_assets_mempool.py',
     'feature_restricted_assets.py',
