@@ -224,10 +224,11 @@ static bool CheckReceiveForRestricted(const std::string& name, const CTxDestinat
 }
 
 //! For a restricted asset: an address of the wallet that passes its verifier, for change and setup outputs. The preferred
-//! one if it passes, else one that holds the asset now. Needs cs_main and cs_wallet.
+//! one if it passes, else one that holds the asset now. Needs cs_main and cs_wallet. When the wallet holds the asset
+//! only at addresses that can't receive it (frozen, tag removed), the error is the reason for the first of them.
 static bool QualifiedAddressFor(CWallet* pwallet, const std::string& name, const CTxDestination& preferred, CTxDestination& found, std::string& strError)
 {
-    std::string strIgnored;
+    std::string strIgnored, strHeld;
     if (IsValidDestination(preferred) && CheckReceiveForRestricted(name, preferred, "The", strIgnored)) {
         found = preferred;
         return true;
@@ -240,13 +241,16 @@ static bool QualifiedAddressFor(CWallet* pwallet, const std::string& name, const
             if (!TradeLegFromTxOut(wtx.tx->vout[i], leg) || !leg.fAsset || leg.asset != name || pwallet->IsSpent(entry.first, i) ||
                 pwallet->IsMine(wtx.tx->vout[i]) != ISMINE_SPENDABLE || !ExtractDestination(wtx.tx->vout[i].scriptPubKey, dest))
                 continue;
-            if (CheckReceiveForRestricted(name, dest, "The", strIgnored)) {
+            std::string strReason;
+            if (CheckReceiveForRestricted(name, dest, "The", strReason)) {
                 found = dest;
                 return true;
             }
+            if (strHeld.empty())
+                strHeld = strReason;
         }
     }
-    strError = strprintf("No address of this wallet passes the verifier of %s; give one (address)", name);
+    strError = !strHeld.empty() ? strHeld : strprintf("No address of this wallet passes the verifier of %s; give one (address)", name);
     return false;
 }
 
