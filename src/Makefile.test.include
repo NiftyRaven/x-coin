@@ -18,7 +18,8 @@ JSON_TEST_FILES = \
   test/data/tx_invalid.json \
   test/data/tx_valid.json \
   test/data/sighash.json \
-  test/data/psbt_vectors.json
+  test/data/psbt_vectors.json \
+  test/data/htlc_vectors.json
 
 RAW_TEST_FILES =
 

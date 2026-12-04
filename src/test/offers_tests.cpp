@@ -4,6 +4,10 @@
 
 #include "offers.h"
 
+#include "data/htlc_vectors.json.h"
+
+#include "assets/assets.h"
+#include "base58.h"
 #include "chainparams.h"
 #include "core_io.h"
 #include "hash.h"
@@ -17,9 +21,15 @@
 #include "validation.h"
 #include "utilstrencodings.h"
 
+#include <set>
+
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(offers_tests, TestingSetup)
+
+//! This chain's keys in htlc_vectors.json
+static const char* const HTLC_VECTORS_MAIN = "rvn-main";
+static const char* const HTLC_VECTORS_MARKER = "rvn";
 
 static CKey KeyFromByte(unsigned char b)
 {
@@ -457,6 +467,119 @@ BOOST_AUTO_TEST_CASE(trade_legs)
     BOOST_CHECK_EQUAL(OfferAssetKind("$GOLD"), "restricted");
     BOOST_CHECK_EQUAL(OfferAssetKind("#KYC"), "qualifier");
     BOOST_CHECK_EQUAL(OfferAssetKind("GOLD/SUB"), "sub");
+}
+
+static std::vector<unsigned char> VecHex(const UniValue& o, const std::string& key)
+{
+    BOOST_REQUIRE(o[key].isStr());
+    return ParseHex(o[key].get_str());
+}
+
+/** The HTLC vectors in data/htlc_vectors.json, made without this code (contrib/testgen/htlc_vectors_gen.py): scripts,
+ *  P2SH scripts, addresses and asset locks are built again here, and each signed claim and refund is run through the
+ *  interpreter and signed again with this code, which must give the same scriptSig byte for byte. */
+BOOST_AUTO_TEST_CASE(htlc_vectors)
+{
+    UniValue file;
+    BOOST_REQUIRE(file.read(std::string(json_tests::htlc_vectors, json_tests::htlc_vectors + sizeof(json_tests::htlc_vectors))));
+    const std::vector<unsigned char> secret = VecHex(file, "secret");
+    BOOST_CHECK_EQUAL(HTLCHashSecret(secret).GetHex(), uint256(VecHex(file, "hash")).GetHex());
+    CKey recipient, refund;
+    const std::vector<unsigned char> r = VecHex(file["private_keys"], "recipient"), f = VecHex(file["private_keys"], "refund");
+    recipient.Set(r.begin(), r.end(), true);
+    refund.Set(f.begin(), f.end(), true);
+    BOOST_CHECK_EQUAL(HexStr(recipient.GetPubKey()), file["recipient_pubkey"].get_str());
+    BOOST_CHECK_EQUAL(HexStr(refund.GetPubKey()), file["refund_pubkey"].get_str());
+
+    const UniValue& vectors = file["vectors"].get_array();
+    BOOST_REQUIRE(vectors.size() >= 6);
+    std::set<std::string> seen;
+    int nWallet = 0;
+    for (size_t i = 0; i < vectors.size(); i++) {
+        const UniValue& v = vectors[i];
+        BOOST_TEST_MESSAGE("vector " << i);
+        HTLCContract c;
+        BOOST_REQUIRE(HTLCTemplateFromName(v["template"].get_str(), c.tmpl));
+        seen.insert(v["template"].get_str() + "/" + v["lock_kind"].get_str());
+        c.hash = HTLCHashSecret(secret);
+        c.recipient = recipient.GetPubKey();
+        c.refund = refund.GetPubKey();
+        c.locktime = v["locktime"].get_int64();
+        std::string error;
+        BOOST_CHECK_MESSAGE(c.Check(error), error);
+        BOOST_CHECK_EQUAL(c.IsTimeLock(), v["lock_kind"].get_str() == "time");
+        const CScript script = c.Script();
+        BOOST_CHECK_EQUAL(HexStr(script), v["script"].get_str());
+        HTLCContract parsed;
+        BOOST_CHECK_MESSAGE(parsed.Parse(script, error), error);
+        BOOST_CHECK(parsed.tmpl == c.tmpl && parsed.hash == c.hash && parsed.locktime == c.locktime && parsed.recipient == c.recipient && parsed.refund == c.refund);
+        const CScript p2sh = c.P2SHScript();
+        BOOST_CHECK_EQUAL(HexStr(p2sh), v["p2sh_script"].get_str());
+        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"][HTLC_VECTORS_MAIN].get_str());
+        SelectParams(CBaseChainParams::TESTNET);
+        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["regtest"].get_str());
+        SelectParams(CBaseChainParams::REGTEST);
+        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["regtest"].get_str());
+        SelectParams(CBaseChainParams::MAIN);
+        CScript lock = p2sh;
+        CAssetTransfer("GOLD", 500000000).ConstructTransaction(lock);
+        BOOST_CHECK_EQUAL(HexStr(lock), v["asset_locks"][HTLC_VECTORS_MARKER].get_str());
+
+        for (const char* kind : {"claim", "refund"}) {
+            const UniValue& s = v[kind];
+            const bool fRefund = std::string(kind) == "refund";
+            CMutableTransaction tx;
+            BOOST_REQUIRE(DecodeHexTx(tx, s["tx"].get_str()));
+            BOOST_REQUIRE(tx.vin.size() == 1 && tx.vout.size() == 1);
+            BOOST_CHECK_EQUAL(EncodeHexTx(CTransaction(tx)), s["tx"].get_str());
+            const CAmount amount = s["amount"].get_int64();
+            BOOST_CHECK_EQUAL(tx.vin[0].prevout.hash.GetHex() + ":" + std::to_string(tx.vin[0].prevout.n), s["outpoint"].get_str());
+            BOOST_CHECK_EQUAL(HexStr(tx.vout[0].scriptPubKey), s["payout_script"].get_str());
+            BOOST_CHECK_EQUAL(tx.vout[0].nValue, s["payout"].get_int64());
+            BOOST_CHECK_EQUAL((int64_t)tx.nLockTime, s["locktime"].get_int64());
+            BOOST_CHECK_EQUAL((int64_t)tx.vin[0].nSequence, s["sequence"].get_int64());
+            BOOST_CHECK_EQUAL(HexStr(tx.vin[0].scriptSig), s["script_sig"].get_str());
+            ScriptError err;
+            BOOST_CHECK_MESSAGE(VerifyScript(tx.vin[0].scriptSig, p2sh, nullptr, STANDARD_SCRIPT_VERIFY_FLAGS, MutableTransactionSignatureChecker(&tx, 0, amount), &err), ScriptErrorString(err));
+            std::vector<unsigned char> found;
+            BOOST_CHECK_EQUAL(ExtractHTLCSecret(c, tx.vin[0].scriptSig, found), !fRefund);
+            BOOST_CHECK(fRefund || found == secret);
+            BOOST_CHECK_EQUAL(IsHTLCRefund(c, tx.vin[0].scriptSig), fRefund);
+            // The same signature hash, signature (RFC 6979, low S) and scriptSig from this code
+            const uint256 hash = SignatureHash(script, tx, 0, SIGHASH_ALL, amount, SIGVERSION_BASE);
+            BOOST_CHECK_EQUAL(hash.GetHex(), s["sighash"].get_str());
+            std::vector<unsigned char> sig;
+            BOOST_REQUIRE((fRefund ? refund : recipient).Sign(hash, sig));
+            sig.push_back(SIGHASH_ALL);
+            const CScript mine = fRefund ? HTLCRefundScriptSig(c, sig) : HTLCClaimScriptSig(c, sig, secret);
+            BOOST_CHECK_EQUAL(HexStr(mine), s["script_sig"].get_str());
+            if (fRefund) {
+                // Not with an earlier nLockTime
+                CMutableTransaction early = tx;
+                early.nLockTime = c.locktime - 1;
+                BOOST_CHECK(!VerifyScript(tx.vin[0].scriptSig, p2sh, nullptr, STANDARD_SCRIPT_VERIFY_FLAGS, MutableTransactionSignatureChecker(&early, 0, amount), &err));
+            }
+        }
+        // Spends another implementation signed (its own fee, sequence and payout): valid, and the same bytes from here
+        if (v.exists("wallet_spends")) {
+            nWallet++;
+            for (const char* kind : {"claim", "refund"}) {
+                const bool fRefund = std::string(kind) == "refund";
+                CMutableTransaction tx;
+                BOOST_REQUIRE(DecodeHexTx(tx, v["wallet_spends"][kind].get_str()));
+                BOOST_REQUIRE(tx.vin.size() == 1);
+                ScriptError err;
+                BOOST_CHECK_MESSAGE(VerifyScript(tx.vin[0].scriptSig, p2sh, nullptr, STANDARD_SCRIPT_VERIFY_FLAGS, MutableTransactionSignatureChecker(&tx, 0, 0), &err), ScriptErrorString(err));
+                BOOST_CHECK_EQUAL(IsHTLCRefund(c, tx.vin[0].scriptSig), fRefund);
+                std::vector<unsigned char> sig;
+                BOOST_REQUIRE((fRefund ? refund : recipient).Sign(SignatureHash(script, tx, 0, SIGHASH_ALL, 0, SIGVERSION_BASE), sig));
+                sig.push_back(SIGHASH_ALL);
+                BOOST_CHECK_EQUAL(HexStr(fRefund ? HTLCRefundScriptSig(c, sig) : HTLCClaimScriptSig(c, sig, secret)), HexStr(tx.vin[0].scriptSig));
+            }
+        }
+    }
+    BOOST_CHECK_EQUAL(seen.size(), 4U); // both templates, height and time locks
+    BOOST_CHECK(nWallet >= 3);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
