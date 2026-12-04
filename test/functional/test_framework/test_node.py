@@ -6,6 +6,7 @@
 
 """Class for xcoind node under test"""
 
+import contextlib
 import decimal
 import errno
 import http.client
@@ -159,6 +160,7 @@ class TestNode:
     def wait_until_stopped(self, timeout=RAVEND_PROC_WAIT_TIMEOUT):
         wait_until(self.is_node_stopped, err_msg="Wait until Stopped", timeout=timeout)
 
+    @contextlib.contextmanager
     def assert_debug_log(self, expected_msgs, timeout=2):
         time_end = time.time() + timeout
         debug_log = os.path.join(self.datadir, self.chain, 'debug.log')
