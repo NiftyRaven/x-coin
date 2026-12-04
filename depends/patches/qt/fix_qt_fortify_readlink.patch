@@ -1,6 +1,6 @@
 --- a/qtbase/src/corelib/kernel/qcore_unix.cpp
 +++ b/qtbase/src/corelib/kernel/qcore_unix.cpp
-@@ -56,6 +56,15 @@
+@@ -56,6 +56,18 @@
  
  QT_BEGIN_NAMESPACE
  
@@ -8,6 +8,9 @@
 +// false overflow of the QByteArray buffer. Use the system call there; some Linux architectures only
 +// have readlinkat.
 +#if defined(_FORTIFY_SOURCE) && defined(Q_OS_LINUX)
++#  include <fcntl.h>
++#  include <sys/syscall.h>
++#  include <unistd.h>
 +#  define qt_safe_readlink(path, buf, size) ::syscall(SYS_readlinkat, AT_FDCWD, path, buf, size)
 +#else
 +#  define qt_safe_readlink ::readlink
@@ -16,7 +19,7 @@
  QByteArray qt_readlink(const char *path)
  {
  #ifndef PATH_MAX
-@@ -65,7 +74,7 @@
+@@ -65,7 +77,7 @@
  
      QByteArray buf(256, Qt::Uninitialized);
  
@@ -25,7 +28,7 @@
      while (len == buf.size()) {
          // readlink(2) will fill our buffer and not necessarily terminate with NUL;
          if (buf.size() >= PATH_MAX) {
-@@ -75,7 +84,7 @@
+@@ -75,7 +87,7 @@
  
          // double the size and try again
          buf.resize(buf.size() * 2);
