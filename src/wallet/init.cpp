@@ -5,6 +5,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "wallet/init.h"
+#include "wallet/payjoinwallet.h"
 
 #include "net.h"
 #include "util.h"
@@ -36,6 +37,9 @@ std::string GetWalletHelpString(bool showDebug)
     strUsage += HelpMessageOpt("-spendzeroconfchange", strprintf(_("Spend unconfirmed change when sending transactions (default: %u)"), DEFAULT_SPEND_ZEROCONF_CHANGE));
     strUsage += HelpMessageOpt("-txconfirmtarget=<n>", strprintf(_("If paytxfee is not set, include enough fee so transactions begin confirmation on average within n blocks (default: %u)"), DEFAULT_TX_CONFIRM_TARGET));
     strUsage += HelpMessageOpt("-upgradewallet", _("Upgrade wallet to latest format on startup"));
+    strUsage += HelpMessageOpt("-payjoinport=<port>", _("Answer PayJoin (BIP 78) senders on <port> of 127.0.0.1 and ::1 only (default: off; implies -server)"));
+    strUsage += HelpMessageOpt("-payjoinurl=<url>", _("Public base URL of a proxy you run in front of the PayJoin port, used in payjoinreceive URIs (default: http://127.0.0.1:<payjoinport>)"));
+    strUsage += HelpMessageOpt("-payjoinfallback=<n>", strprintf(_("Seconds after answering a PayJoin sender until the original is broadcast if nothing appeared (default: %u)"), DEFAULT_PAYJOIN_FALLBACK));
     strUsage += HelpMessageOpt("-walletrbf", strprintf(_("Send transactions with full-RBF opt-in enabled (default: %u)"), DEFAULT_WALLET_RBF));
     strUsage += HelpMessageOpt("-wallet=<file>", _("Specify wallet file (within data directory)") + " " + strprintf(_("(default: %s)"), DEFAULT_WALLET_DAT));
     strUsage += HelpMessageOpt("-walletbroadcast", _("Make the wallet broadcast transactions") + " " + strprintf(_("(default: %u)"), DEFAULT_WALLETBROADCAST));

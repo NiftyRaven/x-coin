@@ -18,7 +18,8 @@ JSON_TEST_FILES = \
   test/data/tx_invalid.json \
   test/data/tx_valid.json \
   test/data/sighash.json \
-  test/data/psbt_vectors.json
+  test/data/psbt_vectors.json \
+  test/data/payjoin_vectors.json
 
 RAW_TEST_FILES =
 
@@ -116,7 +117,8 @@ RAVEN_TESTS += \
   wallet/test/wallet_test_fixture.h \
   wallet/test/accounting_tests.cpp \
   wallet/test/wallet_tests.cpp \
-  wallet/test/crypto_tests.cpp
+  wallet/test/crypto_tests.cpp \
+  test/payjoin_tests.cpp
 endif
 
 test_test_raven_SOURCES = $(RAVEN_TESTS) $(JSON_TEST_FILES) $(RAW_TEST_FILES)

@@ -190,6 +190,7 @@ RAVEN_CORE_H = \
   pow.h \
   protocol.h \
   psbt.h \
+  payjoin.h \
   random.h \
   reverse_iterator.h \
   reverselock.h \
@@ -235,6 +236,7 @@ RAVEN_CORE_H = \
   wallet/fees.h \
   wallet/init.h \
   wallet/psbtwallet.h \
+  wallet/payjoinwallet.h \
   wallet/rpcwallet.h \
   wallet/wallet.h \
   wallet/walletdb.h \
@@ -341,6 +343,8 @@ libraven_wallet_a_SOURCES = \
   wallet/fees.cpp \
   wallet/init.cpp \
   wallet/psbtwallet.cpp \
+  payjoin.cpp \
+  wallet/payjoinwallet.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/sweep.cpp \

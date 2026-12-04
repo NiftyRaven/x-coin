@@ -47,6 +47,10 @@ void RegisterHTTPHandler(const std::string &prefix, bool exactMatch, const HTTPR
 /** Unregister handler for prefix */
 void UnregisterHTTPHandler(const std::string &prefix, bool exactMatch);
 
+/** The handler of the PayJoin endpoint (-payjoinport): called with the path after "/pj/" */
+void RegisterPayjoinHTTPHandler(const HTTPRequestHandler& handler);
+void UnregisterPayjoinHTTPHandler();
+
 /** Return evhttp event base. This can be used by submodules to
  * queue timers or custom events.
  */
