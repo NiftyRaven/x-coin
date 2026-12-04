@@ -23,6 +23,8 @@
 
 #include <set>
 
+#include <univalue.h>
+
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(offers_tests, TestingSetup)
