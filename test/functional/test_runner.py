@@ -113,6 +113,7 @@ BASE_SCRIPTS= [
     'interface_rest.py',
     'wallet_keypool_topup.py',
     'wallet_import_rescan.py',
+    'wallet_rescan_unreadable_block.py',
     'wallet_abandonconflict.py',
     'wallet_groups.py',
     'rpc_blockchain.py',
