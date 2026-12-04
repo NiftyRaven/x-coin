@@ -9,6 +9,7 @@
 
 #include "amount.h"
 #include "policy/feerate.h"
+#include "primitives/block.h"
 #include "streams.h"
 #include "tinyformat.h"
 #include "ui_interface.h"
