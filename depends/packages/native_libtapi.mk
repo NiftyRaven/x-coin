@@ -15,7 +15,7 @@ $(package)_dependencies=native_clang
 endif
 
 define $(package)_build_cmds
-  CC=$(clang_prog) CXX=$(clangxx_prog) INSTALLPREFIX=$($(package)_staging_prefix_dir) ./build.sh
+  CMAKE_POLICY_VERSION_MINIMUM=3.5 CC=$(clang_prog) CXX=$(clangxx_prog) INSTALLPREFIX=$($(package)_staging_prefix_dir) ./build.sh
 endef
 
 define $(package)_stage_cmds
