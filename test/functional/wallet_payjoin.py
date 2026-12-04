@@ -9,8 +9,10 @@ Coins only: originals with asset outputs are refused. Also: sender fallback to t
 broadcast, the BIP 78 error answers, the helper RPCs for external transports, and the sender checks.
 """
 
+import http.server
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -64,6 +66,7 @@ class PayjoinTest(RavenTestFramework):
         self.test_basic()
         self.test_rbf_sequence()
         self.test_session_used()
+        self.test_oversized_answer()
         self.test_endpoint_rules()
         self.test_helpers_and_sender_checks()
         self.test_receiver_refusals()
@@ -119,6 +122,35 @@ class PayjoinTest(RavenTestFramework):
         res = sender.payjoinsend(uri, {"fallback": False})
         assert_equal(res["payjoin"], False)
         assert "txid" not in res
+        self.mine()
+
+    def test_oversized_answer(self):
+        self.log.info("An answer larger than a proposal can be is not read: the sender falls back to the original")
+        sender, receiver = self.nodes
+        addr = receiver.getnewaddress()
+
+        class Big(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                body = b"A" * 300000
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Big)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            uri = "%s:%s?amount=1&pj=http://127.0.0.1:%d/pj/big" % (SCHEME, addr, srv.server_address[1])
+            res = sender.payjoinsend(uri)
+            assert_equal(res["payjoin"], False)
+            assert_equal(res["error"], "transport")
+            assert_equal(res["txid"], res["original_txid"])
+        finally:
+            srv.shutdown()
         self.mine()
 
     def test_endpoint_rules(self):

@@ -332,8 +332,12 @@ struct PayjoinHTTPReply
 {
     int status = 0;
     int error = -1;
+    bool fTooLarge = false;
     std::string body;
 };
+
+//! The most the sender reads of the receiver's answer: no more than a proposal can be (as the receiver reads the original)
+static const size_t PAYJOIN_MAX_ANSWER_SIZE = PAYJOIN_MAX_PSBT_SIZE * 2;
 
 static void payjoin_http_done(struct evhttp_request* req, void* ctx)
 {
@@ -342,10 +346,14 @@ static void payjoin_http_done(struct evhttp_request* req, void* ctx)
     reply->status = evhttp_request_get_response_code(req);
     struct evbuffer* buf = evhttp_request_get_input_buffer(req);
     if (buf) {
-        size_t size = std::min<size_t>(evbuffer_get_length(buf), 1000000);
-        const char* data = (const char*)evbuffer_pullup(buf, size);
-        if (data) reply->body = std::string(data, size);
-        evbuffer_drain(buf, evbuffer_get_length(buf));
+        const size_t size = evbuffer_get_length(buf);
+        if (size > PAYJOIN_MAX_ANSWER_SIZE) {
+            reply->fTooLarge = true;
+        } else {
+            const char* data = (const char*)evbuffer_pullup(buf, size);
+            if (data) reply->body = std::string(data, size);
+        }
+        evbuffer_drain(buf, size);
     }
 }
 
@@ -363,6 +371,8 @@ static bool PostPayjoin(const PayjoinEndpoint& ep, const std::string& query, con
     raii_event_base base = obtain_event_base();
     raii_evhttp_connection evcon = obtain_evhttp_connection_base(base.get(), ep.host, ep.port);
     evhttp_connection_set_timeout(evcon.get(), nTimeout);
+    // libevent stops reading an answer past this (the request then fails); the callback checks it again
+    evhttp_connection_set_max_body_size(evcon.get(), PAYJOIN_MAX_ANSWER_SIZE);
     raii_evhttp_request req = obtain_evhttp_request(payjoin_http_done, (void*)&reply);
     if (!req) {
         error = "can't create the request";
@@ -384,8 +394,12 @@ static bool PostPayjoin(const PayjoinEndpoint& ep, const std::string& query, con
         return false;
     }
     event_base_dispatch(base.get());
+    if (reply.fTooLarge) {
+        error = "the endpoint answered with more than a proposal can be";
+        return false;
+    }
     if (reply.status == 0) {
-        error = "no answer from the endpoint";
+        error = "no answer from the endpoint (or an answer larger than a proposal can be)";
         return false;
     }
     return true;
