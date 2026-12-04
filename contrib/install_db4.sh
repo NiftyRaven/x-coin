@@ -89,9 +89,9 @@ http_get() {
   if [ -f "${2}" ]; then
     print_status "File ${2} already exists; not downloading again"
   elif check_exists curl; then
-    curl --insecure --retry 5 "${1}" -o "${2}"
+    curl --retry 5 "${1}" -o "${2}"
   else
-    wget --no-check-certificate "${1}" -O "${2}"
+    wget "${1}" -O "${2}"
   fi
 
   sha256_check "${3}" "${2}"
