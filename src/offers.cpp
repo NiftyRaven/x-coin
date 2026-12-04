@@ -4,6 +4,8 @@
 
 #include "offers.h"
 
+#include "policy/feerate.h"
+
 #include "arith_uint256.h"
 #include "assets/assets.h"
 #include "base58.h"
@@ -179,6 +181,35 @@ CTxOut TradeLegToTxOut(const TradeLeg& leg, const CScript& script)
     CAssetTransfer transfer(leg.asset, leg.amount);
     transfer.ConstructTransaction(s);
     return CTxOut(leg.coins, s);
+}
+
+bool IsOfferVoteToken(const std::string& name)
+{
+    return name.find('^') != std::string::npos;
+}
+
+bool IsOfferNameOwnerToken(const std::string& asset, std::string& strName)
+{
+    // Names (feat/names) are LABEL.<unit>, sub-names LABEL.<unit>/PART; their owner tokens end in "!"
+    if (asset.size() < 2 || asset.back() != '!')
+        return false;
+    std::string root = asset.substr(0, asset.size() - 1);
+    root = root.substr(0, root.find('/'));
+    const std::string suffix = "." + CURRENCY_UNIT;
+    if (root.size() <= suffix.size() || root.compare(root.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return false;
+    strName = asset.substr(0, asset.size() - 1);
+    return true;
+}
+
+std::string OfferNameGiveWarning(const std::string& asset, const std::string& strName)
+{
+    return strprintf("%s is the owner token of the name %s: after the sale the name points to the buyer, and its record (if any) stops counting.", asset, strName);
+}
+
+std::string OfferNameWantWarning(const std::string& asset, const std::string& strName)
+{
+    return strprintf("%s is the owner token of the name %s: it points to you once the trade confirms; set a new record afterwards if you want one.", asset, strName);
 }
 
 std::string OfferAssetKind(const std::string& name)
@@ -480,6 +511,15 @@ void CheckOffer(OfferInfo& info)
                                           info.give.asset, info.give.asset.substr(0, info.give.asset.size() - 1)));
     if (info.want.fAsset && IsAssetNameAnOwner(info.want.asset))
         info.warnings.push_back(strprintf("the offer asks for the owner token %s", info.want.asset));
+    std::string strNameOf;
+    if (info.give.fAsset && IsOfferNameOwnerToken(info.give.asset, strNameOf))
+        info.warnings.push_back(OfferNameGiveWarning(info.give.asset, strNameOf));
+    if (info.want.fAsset && IsOfferNameOwnerToken(info.want.asset, strNameOf))
+        info.warnings.push_back(OfferNameWantWarning(info.want.asset, strNameOf));
+    for (const TradeLeg* leg : {&info.give, &info.want}) {
+        if (leg->fAsset && IsOfferVoteToken(leg->asset))
+            info.errors.push_back(strprintf("%s is a vote token: every signature of a transaction that moves one must be SIGHASH_ALL, so the maker's SINGLE|ANYONECANPAY signature can never be accepted", leg->asset));
+    }
     for (const TradeLeg* leg : {&info.give, &info.want}) {
         if (leg->fAsset && OfferAssetKind(leg->asset) == "unique")
             info.warnings.push_back(strprintf("%s is a unique asset", leg->asset));

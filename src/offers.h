@@ -76,6 +76,13 @@ bool TradeLegFromTxOut(const CTxOut& out, TradeLeg& leg);
 CTxOut TradeLegToTxOut(const TradeLeg& leg, const CScript& script);
 //! Kind of an asset name in words ("root", "owner token", ...)
 std::string OfferAssetKind(const std::string& name);
+//! A vote token (BASE^PART): VC-8 makes every signature of a transaction with one SIGHASH_ALL, so it can't be offered
+bool IsOfferVoteToken(const std::string& name);
+//! The owner token of a name (LABEL.RVN!, LABEL.RVN/PART!): sets the name it controls
+bool IsOfferNameOwnerToken(const std::string& asset, std::string& strName);
+//! The warnings for a name's owner token on the side that gives it away and on the side that receives it
+std::string OfferNameGiveWarning(const std::string& asset, const std::string& strName);
+std::string OfferNameWantWarning(const std::string& asset, const std::string& strName);
 
 //! Whether an asset output may have a script hash base (an HTLC holds assets that way) on this chain now; may take cs_main
 bool OfferAssetsOnScriptHash();

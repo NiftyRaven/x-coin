@@ -261,6 +261,12 @@ bool CreateOffer(CWallet* pwallet, const CreateOfferRequest& req, CreateOfferRes
         strError = "The same asset on both sides";
         return false;
     }
+    for (const TradeLeg* leg : {&req.give, &req.want}) {
+        if (leg->fAsset && IsOfferVoteToken(leg->asset)) {
+            strError = strprintf("%s is a vote token and can't be offered: every signature of a transaction that moves one must be SIGHASH_ALL, and an offer is signed SINGLE|ANYONECANPAY", leg->asset);
+            return false;
+        }
+    }
     if (req.nParts < 1 || req.nParts > OFFER_MAX_RUNGS) {
         strError = strprintf("parts must be 1 to %d", OFFER_MAX_RUNGS);
         return false;
@@ -302,6 +308,11 @@ bool CreateOffer(CWallet* pwallet, const CreateOfferRequest& req, CreateOfferRes
         result.warnings.push_back(strprintf("The offer asks for the owner token %s", want.asset));
     if (give.fAsset && IsAssetNameAnOwner(give.asset))
         result.warnings.push_back(strprintf("The offer gives away the owner token %s", give.asset));
+    std::string strNameOf;
+    if (give.fAsset && IsOfferNameOwnerToken(give.asset, strNameOf))
+        result.warnings.push_back(OfferNameGiveWarning(give.asset, strNameOf));
+    if (want.fAsset && IsOfferNameOwnerToken(want.asset, strNameOf))
+        result.warnings.push_back(OfferNameWantWarning(want.asset, strNameOf));
 
     LOCK2(cs_main, pwallet->cs_wallet);
     if (!fDryRun && pwallet->IsLocked()) {

@@ -341,6 +341,31 @@ class OffersTest(RavenTestFramework):
         self.mine()
         assert_equal(self.balance(n0, "TOKEN!"), 1)
 
+    def test_vote_tokens_and_names(self):
+        self.log.info("Vote tokens can't be offered (VC-8); a name's owner token warns that the record ends")
+        n0, n1, n2 = self.nodes
+        assert_raises_rpc_error(-4, "vote token", n0.createoffer, {"coins": 10}, {"asset": "POLL^YES", "quantity": 1})
+        assert_raises_rpc_error(-4, "vote token", n0.createoffer, {"asset": "POLL^YES", "quantity": 1}, {"coins": 10})
+        n1.issue("LABEL.RVN", 1, "", "", 0, False)
+        self.mine()
+        made = n1.createoffer({"asset": "LABEL.RVN!", "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
+        give_text = "LABEL.RVN! is the owner token of the name LABEL.RVN: after the sale the name points to the buyer, and its record (if any) stops counting."
+        want_text = "LABEL.RVN! is the owner token of the name LABEL.RVN: it points to you once the trade confirms; set a new record afterwards if you want one."
+        assert give_text in made["warnings"]
+        self.mine()
+        assert give_text in n0.decodeoffer(made["offer"])["warnings"]
+        n1.canceloffer(made["offer"])
+        self.mine()
+        ask = n0.createoffer({"coins": 50}, {"asset": "LABEL.RVN!", "quantity": 1})
+        assert want_text in ask["warnings"]
+        assert want_text in n1.decodeoffer(ask["offer"])["warnings"]
+        # An owner token that isn't a name's gets neither text
+        plain = n1.createoffer({"asset": "SILVER", "quantity": 1}, {"coins": 1})
+        assert not any("owner token of the name" in w for w in plain["warnings"] + n0.decodeoffer(plain["offer"])["warnings"])
+        n1.canceloffer(plain["offer"])
+        n0.canceloffer(ask["offer"])
+        self.mine()
+
     def test_restricted(self):
         self.log.info("Restricted assets: the receiving address must pass the verifier")
         n0, n1, n2 = self.nodes
@@ -363,6 +388,28 @@ class OffersTest(RavenTestFramework):
         n0.takeoffer(made["offer"])
         self.mine()
         assert_equal(self.balance(n1, "$CORP"), 70)
+        self.log.info("Restricted assets: frozen holders and a frozen asset")
+        standing = n0.createoffer({"asset": "$CORP", "quantity": 5}, {"coins": 1}, {"address": self.tagged0})
+        n0.freezeaddress("$CORP", self.tagged1)
+        self.mine()
+        # n1 holds its $CORP at the frozen address: it can't offer it, can't ask for more there, can't take there
+        assert_raises_rpc_error(-4, "frozen", n1.createoffer, {"asset": "$CORP", "quantity": 5}, {"coins": 1})
+        assert_raises_rpc_error(-4, "frozen", n1.createoffer, {"coins": 1}, {"asset": "$CORP", "quantity": 5}, {"address": self.tagged1})
+        assert_raises_rpc_error(-4, "frozen", n1.takeoffer, standing["offer"], {"address": self.tagged1})
+        n0.unfreezeaddress("$CORP", self.tagged1)
+        self.mine()
+        # The whole asset frozen: the standing offer stops checking and nobody can take or make one
+        n0.freezerestrictedasset("$CORP")
+        self.mine()
+        d = n1.decodeoffer(standing["offer"])
+        assert not d["valid"] and any("frozen for everybody" in e for e in d["errors"])
+        assert_raises_rpc_error(-4, "frozen", n1.takeoffer, standing["offer"], {"address": self.tagged1})
+        assert_raises_rpc_error(-4, "frozen", n0.createoffer, {"asset": "$CORP", "quantity": 5}, {"coins": 1}, {"address": self.tagged0})
+        n0.unfreezerestrictedasset("$CORP")
+        self.mine()
+        n1.takeoffer(standing["offer"], {"address": self.tagged1})
+        self.mine()
+        assert_equal(self.balance(n1, "$CORP"), 75)
 
     def test_altered(self):
         self.log.info("Malformed and altered offers are refused")
@@ -624,6 +671,7 @@ class OffersTest(RavenTestFramework):
         self.test_cancel_and_expiry()
         self.test_ladder()
         self.test_owner_tokens()
+        self.test_vote_tokens_and_names()
         self.test_restricted()
         self.test_altered()
         self.test_legacy()
