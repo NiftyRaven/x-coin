@@ -7,6 +7,8 @@ $(package)_dependencies=xcb_proto libXau xproto
 
 define $(package)_set_vars
 $(package)_config_opts=--disable-static
+# musl hosts link the GUI fully static, so they need the archive instead of the shared library
+$(package)_config_opts_linux+=$(if $(findstring musl,$(host)),--enable-static --disable-shared)
 endef
 
 define $(package)_preprocess_cmds
