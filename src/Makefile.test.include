@@ -80,6 +80,7 @@ RAVEN_TESTS =\
   test/pow_tests.cpp \
   test/prevector_tests.cpp \
   test/psbt_tests.cpp \
+  test/offers_tests.cpp \
   test/kawpow_tests.cpp \
   test/raii_event_tests.cpp \
   test/random_tests.cpp \
