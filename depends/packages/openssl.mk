@@ -53,7 +53,9 @@ $(package)_config_opts_x86_64_darwin=darwin64-x86_64-cc
 $(package)_config_opts_aarch64_darwin=darwin64-arm64-cc
 
 $(package)_config_opts_x86_64_mingw32=mingw64
-$(package)_config_opts_i686_mingw32=mingw32
+$(package)_config_opts_i686_mingw32=mingw
+# Windows on Arm (llvm-mingw): OpenSSL 1.1.1 has no target, so use mingw64 without its x86 asm and -m64
+$(package)_config_opts_aarch64_mingw32=mingw64 no-asm
 
 ifneq (,$(findstring clang,$($(package)_cxx)))
 $(package)_toolset_$(host_os)=clang
@@ -63,6 +65,7 @@ endif
 endef
 
 define $(package)_preprocess_cmds
+  if [ "$(host_arch)_$(host_os)" = aarch64_mingw32 ]; then sed -i '/"mingw64" => {/,/^    },/s/cflags           => "-m64",/cflags           => "",/' Configurations/10-main.conf; fi
 endef
 
 # AR/RANLIB must be passed explicitly. Without them OpenSSL falls back to the
