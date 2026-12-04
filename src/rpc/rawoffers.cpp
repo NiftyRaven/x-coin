@@ -69,10 +69,10 @@ static UniValue StringsToUniv(const std::vector<std::string>& v)
 UniValue OfferInfoToUniv(const OfferInfo& info, CWallet* pwallet)
 {
     UniValue o(UniValue::VOBJ);
-    o.pushKV("valid", info.IsValid());
+    o.pushKV("valid", UniValue(info.IsValid()));
     o.pushKV("state", info.State());
     o.pushKV("kind", info.kind);
-    o.pushKV("legacy", info.legacy);
+    o.pushKV("legacy", UniValue(info.legacy));
     o.pushKV("outpoint", info.outpoint.hash.GetHex() + ":" + std::to_string(info.outpoint.n));
     o.pushKV("give", TradeLegToUniv(info.give));
     o.pushKV("want", TradeLegToUniv(info.want));
@@ -87,7 +87,7 @@ UniValue OfferInfoToUniv(const OfferInfo& info, CWallet* pwallet)
         o.pushKV("maker_receive_address", EncodeDestination(info.makerReceiveDest));
     if (info.fChain) {
         o.pushKV("chain", info.hashChain.GetHex());
-        o.pushKV("this_chain", info.hashChain == GetParams().GenesisBlock().GetHash());
+        o.pushKV("this_chain", UniValue(info.hashChain == GetParams().GenesisBlock().GetHash()));
     }
     if (info.fEnvelope) {
         o.pushKV("envelope_version", info.envelope.version);
@@ -113,7 +113,7 @@ UniValue OfferInfoToUniv(const OfferInfo& info, CWallet* pwallet)
         fMine = pwallet->IsMine(info.prevout) != ISMINE_NO;
     }
 #endif
-    o.pushKV("mine", fMine);
+    o.pushKV("mine", UniValue(fMine));
     o.pushKV("errors", StringsToUniv(info.errors));
     o.pushKV("warnings", StringsToUniv(info.warnings));
     return o;
@@ -318,8 +318,8 @@ static UniValue decodehtlc(const JSONRPCRequest& request)
     std::string state = "unfunded";
 #ifdef ENABLE_WALLET
     UniValue mine(UniValue::VOBJ);
-    mine.pushKV("recipient", pwallet ? pwallet->HaveKey(c.recipient.GetID()) : false);
-    mine.pushKV("refund", pwallet ? pwallet->HaveKey(c.refund.GetID()) : false);
+    mine.pushKV("recipient", UniValue(pwallet ? pwallet->HaveKey(c.recipient.GetID()) : false));
+    mine.pushKV("refund", UniValue(pwallet ? pwallet->HaveKey(c.refund.GetID()) : false));
     o.pushKV("mine", mine);
     if (pwallet) {
         LOCK(pwallet->cs_wallet);

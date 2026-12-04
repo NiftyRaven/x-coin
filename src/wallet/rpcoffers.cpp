@@ -175,7 +175,7 @@ static UniValue createoffer(const JSONRPCRequest& request)
     if (!res.offers.empty())
         result.pushKV("offer", res.offers[0]);
     result.pushKV("outpoints", outpoints);
-    result.pushKV("needs_setup", res.fNeedsSetup);
+    result.pushKV("needs_setup", UniValue(res.fNeedsSetup));
     if (!res.setupTxid.IsNull())
         result.pushKV("setup_txid", res.setupTxid.GetHex());
     if (res.fNeedsSetup)

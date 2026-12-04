@@ -136,6 +136,7 @@ class OffersTest(RavenTestFramework):
         n0, n1, n2 = self.nodes
         dry = n0.createoffer({"asset": "GOLD", "quantity": 10}, {"coins": 25}, {"dry_run": True})
         assert_equal(dry["needs_setup"], True)
+        assert type(dry["needs_setup"]) is bool
         assert dry["setup_fee"] > 0
         assert_equal(dry["offers"], [])
 
@@ -159,6 +160,8 @@ class OffersTest(RavenTestFramework):
         assert_equal(d["this_chain"], True)
         assert_equal(d["mine"], False)
         assert_equal(n0.decodeoffer(offer)["mine"], True)
+        # JSON true/false, not 1/0 (assert_equal(1, True) would pass)
+        assert all(type(d[k]) is bool for k in ("valid", "legacy", "this_chain", "mine"))
         assert_equal(d["expiry_height"], n0.getblockcount() + 1440)
 
         # Unconfirmed input: refused unless minconf 0
@@ -507,6 +510,7 @@ class OffersTest(RavenTestFramework):
             d = n1.decodehtlc(made["script"], made["txid"])
             assert_equal(d["state"], "funded")
             assert_equal(d["mine"], {"recipient": True, "refund": False})
+            assert all(type(v) is bool for v in d["mine"].values())
             assert_equal(d["outputs"][0]["coins"], 12)
             assert "secret" not in d
             assert_equal(n0.decodehtlc(made["address"])["secret"], made["secret"])
