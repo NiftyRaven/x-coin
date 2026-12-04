@@ -160,7 +160,10 @@ class TestNode:
         self.log.debug("Node stopped")
         return True
 
-    def wait_until_stopped(self, timeout=RAVEND_PROC_WAIT_TIMEOUT):
+    def wait_until_stopped(self, timeout=None):
+        # A test that gives the node more time to answer (timewait) gives it as much time to stop
+        if timeout is None:
+            timeout = max(RAVEND_PROC_WAIT_TIMEOUT, self.rpc_timeout)
         wait_until(self.is_node_stopped, err_msg="Wait until Stopped", timeout=timeout)
 
     def assert_debug_log(self, expected_msgs, timeout=2):
