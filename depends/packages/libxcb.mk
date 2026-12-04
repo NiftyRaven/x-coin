@@ -33,5 +33,6 @@ define $(package)_stage_cmds
 endef
 
 define $(package)_postprocess_cmds
-  rm -rf share/man share/doc
+  rm -rf share/man share/doc && \
+  if echo "$(host)" | grep -q musl; then sed -i "s/^Requires.private:/Requires:/" lib/pkgconfig/xcb.pc; fi
 endef

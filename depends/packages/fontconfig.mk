@@ -28,3 +28,7 @@ endef
 define $(package)_stage_cmds
   $(MAKE) DESTDIR=$($(package)_staging_dir) install
 endef
+
+define $(package)_postprocess_cmds
+  if echo "$(host)" | grep -q musl; then sed -i "s/^Libs: \(.*\)/Libs: \1 -lexpat/" lib/pkgconfig/fontconfig.pc; fi
+endef
