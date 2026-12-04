@@ -5457,8 +5457,18 @@ bool LoadGenesisBlock(const CChainParams& chainparams)
     // mapBlockIndex. Note that we can't use chainActive here, since it is
     // set based on the coins db, not the block index db, which is the only
     // thing loaded at this point.
-    if (mapBlockIndex.count(chainparams.GenesisBlock().GetHash()))
-        return true;
+    // An entry that never had block data does not count (nTx stays set when a block is pruned):
+    // -reindex leaves one behind when the copy of the genesis block in the block files could not
+    // be accepted, and nothing would ever connect then.
+    BlockMap::iterator mi = mapBlockIndex.find(chainparams.GenesisBlock().GetHash());
+    if (mi != mapBlockIndex.end()) {
+        if ((mi->second->nStatus & BLOCK_HAVE_DATA) || mi->second->nTx != 0)
+            return true;
+        if (mi->second->nStatus & BLOCK_FAILED_MASK) {
+            mi->second->nStatus &= ~BLOCK_FAILED_MASK;
+            setDirtyBlockIndex.insert(mi->second);
+        }
+    }
 
     try {
         CBlock &block = const_cast<CBlock&>(chainparams.GenesisBlock());
