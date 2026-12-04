@@ -4,6 +4,13 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "receivecoinsdialog.h"
+#include "rpc/server.h"
+#include "util.h"
+#include "utilmoneystr.h"
+#include "wallet/wallet.h"
+
+#include <univalue.h>
+#include <QCheckBox>
 #include "ui_receivecoinsdialog.h"
 
 #include "addressbookpage.h"
@@ -32,6 +39,7 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
     platformStyle(_platformStyle)
 {
     ui->setupUi(this);
+    setupPayjoinOffer();
 
     if (!_platformStyle->getImagesOnButtons()) {
         ui->clearButton->setIcon(QIcon());
@@ -186,6 +194,20 @@ void ReceiveCoinsDialog::updateDisplayUnit()
     }
 }
 
+void ReceiveCoinsDialog::setupPayjoinOffer()
+{
+    payjoinOffer = new QCheckBox(tr("Offer PayJoin"), this);
+    payjoinOffer->setObjectName("payjoinOffer");
+    payjoinOffer->setAccessibleName(tr("Offer PayJoin"));
+    const bool fEndpoint = gArgs.GetArg("-payjoinport", 0) > 0;
+    payjoinOffer->setEnabled(fEndpoint);
+    payjoinOffer->setToolTip(fEndpoint ?
+        tr("A new address whose URI carries this node's PayJoin endpoint: the payer's wallet can add your coin to the payment, and this wallet adds one of its coins and signs it while answering (keep it unlocked). Coins only.") :
+        tr("Start with -payjoinport=<port> (and -payjoinurl for a proxy you run) to offer PayJoin."));
+    ui->gridLayout->addWidget(payjoinOffer, ui->gridLayout->rowCount(), 2);
+    connect(payjoinOffer, SIGNAL(toggled(bool)), ui->reuseAddress, SLOT(setDisabled(bool)));
+}
+
 void ReceiveCoinsDialog::on_receiveButton_clicked()
 {
     if(!model || !model->getOptionsModel() || !model->getAddressTableModel() || !model->getRecentRequestsTableModel())
@@ -193,6 +215,36 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
 
     QString address;
     QString label = ui->reqLabel->text();
+    if (payjoinOffer->isChecked()) {
+        /* A new address with a PayJoin session on this node's endpoint */
+        JSONRPCRequest req;
+        req.strMethod = "payjoinreceive";
+        req.params = UniValue(UniValue::VARR);
+        req.params.push_back(ui->reqAmount->value() > 0 ? UniValue(UniValue::VNUM, FormatMoney(ui->reqAmount->value())) : UniValue());
+        req.params.push_back(label.toStdString());
+        if (!vpwallets.empty()) {
+            QByteArray encodedName = QUrl::toPercentEncoding(QString::fromStdString(vpwallets[0]->GetName()));
+            req.URI = "/wallet/" + std::string(encodedName.constData(), encodedName.length());
+        }
+        try {
+            UniValue r = tableRPC.execute(req);
+            SendCoinsRecipient info(QString::fromStdString(find_value(r, "address").get_str()), label,
+                ui->reqAmount->value(), ui->reqMessage->text());
+            info.payjoinEndpoint = QString::fromStdString(find_value(r, "endpoint").get_str());
+            info.fPayjoinOutputSubstitution = false;
+            ReceiveRequestDialog *dialog = new ReceiveRequestDialog(this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setModel(model->getOptionsModel());
+            dialog->setInfo(info);
+            dialog->show();
+            clear();
+            model->getRecentRequestsTableModel()->addNewRequest(info);
+        } catch (const UniValue& objError) {
+            const UniValue& msg = find_value(objError, "message");
+            QMessageBox::critical(this, tr("PayJoin"), QString::fromStdString(msg.isStr() ? msg.get_str() : objError.write()));
+        }
+        return;
+    }
     if(ui->reuseAddress->isChecked())
     {
         /* Choose existing receiving address */
