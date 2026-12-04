@@ -248,7 +248,9 @@ class RbfAssetsTest(RavenTestFramework):
     def test_restricted(self):
         n0, n1 = self.nodes
         self.log.info("Qualifiers, restricted assets, tags and freezes: bumped as the same operation")
-        assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['messaging_restricted']['status'])
+        forks = n0.getblockchaininfo().get('bip9_softforks', {})
+        if 'messaging_restricted' in forks:  # Evrmore has restricted assets from genesis, no deployment
+            assert_equal("active", forks['messaging_restricted']['status'])
         self.bump(first(n0.issuequalifierasset("#KYC", 3)))
         self.mine()
         holder = n1.getnewaddress()
