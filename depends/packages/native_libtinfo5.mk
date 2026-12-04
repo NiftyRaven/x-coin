@@ -7,14 +7,11 @@ $(package)_file_name=libtinfo5_$($(package)_version)_amd64.deb
 $(package)_sha256_hash=dd347f794e651039e7b4c391f86c674fed7f415b3dca6b0937beb0d470f09c1a
 
 define $(package)_extract_cmds
-  cd $($(package)_source_dir) && \
-  ar x $($(package)_file_name) && \
-  mkdir -p $($(package)_extract_dir) && \
-  if [ -f data.tar.zst ]; then \
-    tar -xf data.tar.zst -C $($(package)_extract_dir); \
-  else \
-    tar -xf data.tar.xz -C $($(package)_extract_dir); \
-  fi
+  mkdir -p $($(package)_extract_dir) && cd $($(package)_extract_dir) && \
+  echo "$($(package)_sha256_hash)  $($(package)_source)" > .$($(package)_file_name).hash && \
+  $(build_SHA256SUM) -c .$($(package)_file_name).hash && \
+  ar x $($(package)_source) && \
+  tar -xf data.tar.xz
 endef
 
 define $(package)_stage_cmds
