@@ -197,6 +197,10 @@ bool AppInit(int argc, char* argv[])
         PrintExceptionContinue(nullptr, "AppInit()");
     }
 
+    // Initialisation that ends because the node was asked to stop (stop call or signal) is not a failure
+    const bool fStopped = !fRet && ShutdownRequested();
+    if (fStopped)
+        LogPrintf("Stopped during initialisation\n");
     if (!fRet)
     {
         Interrupt(threadGroup);
@@ -206,7 +210,7 @@ bool AppInit(int argc, char* argv[])
     }
     Shutdown();
 
-    return fRet;
+    return fRet || fStopped;
 }
 
 int main(int argc, char* argv[])

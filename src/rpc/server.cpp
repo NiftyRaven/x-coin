@@ -559,10 +559,10 @@ static inline JSONRPCRequest transformNamedArguments(const JSONRPCRequest& in, c
 
 UniValue CRPCTable::execute(const JSONRPCRequest &request) const
 {
-    // Return immediately if in warmup
+    // Return immediately if in warmup, except for stop: a node that takes long to start can still be stopped
     {
         LOCK(cs_rpcWarmup);
-        if (fRPCInWarmup)
+        if (fRPCInWarmup && request.strMethod != "stop")
             throw JSONRPCError(RPC_IN_WARMUP, rpcWarmupStatus);
     }
 
