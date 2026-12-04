@@ -3,6 +3,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <regex>
+#include <mutex>
+#include <unordered_map>
 #include <script/script.h>
 #include <version.h>
 #include <streams.h>
@@ -203,12 +205,59 @@ bool IsAssetNameASubQualifier(const std::string& name)
 }
 
 
+static bool IsAssetNameValidUncached(const std::string& name, AssetType& assetType, std::string& error);
+
+namespace {
+// IsAssetNameValid() is a pure function of the name (regular expressions only), and block
+// validation asks it about the same names over and over. Results are kept per name: the return
+// value, the asset type written, and the error text if one was written.
+struct AssetNameCheck {
+    bool fValid;
+    AssetType type;
+    bool fErrorSet;
+    std::string error;
+};
+std::mutex g_asset_name_mutex;
+std::unordered_map<std::string, AssetNameCheck> g_asset_name_checks;
+const size_t MAX_ASSET_NAME_CHECKS = 50000;
+} // namespace
+
 bool IsAssetNameValid(const std::string& name, AssetType& assetType, std::string& error)
 {
     // Do a max length check first to stop the possibility of a stack exhaustion.
     if (name.length() > 48)
         return false;
 
+    {
+        std::lock_guard<std::mutex> lock(g_asset_name_mutex);
+        auto it = g_asset_name_checks.find(name);
+        if (it != g_asset_name_checks.end()) {
+            assetType = it->second.type;
+            if (it->second.fErrorSet) error = it->second.error;
+            return it->second.fValid;
+        }
+    }
+
+    // The checks only ever assign the error, never read it: a marker shows whether they did.
+    static const std::string UNSET("\x01unset");
+    AssetNameCheck check;
+    std::string checkError = UNSET;
+    check.fValid = IsAssetNameValidUncached(name, check.type, checkError);
+    check.fErrorSet = checkError != UNSET;
+    if (check.fErrorSet) check.error = checkError;
+
+    assetType = check.type;
+    if (check.fErrorSet) error = check.error;
+
+    const bool fValid = check.fValid;
+    std::lock_guard<std::mutex> lock(g_asset_name_mutex);
+    if (g_asset_name_checks.size() >= MAX_ASSET_NAME_CHECKS) g_asset_name_checks.clear();
+    g_asset_name_checks.emplace(name, std::move(check));
+    return fValid;
+}
+
+static bool IsAssetNameValidUncached(const std::string& name, AssetType& assetType, std::string& error)
+{
     assetType = AssetType::INVALID;
     if (std::regex_match(name, UNIQUE_INDICATOR))
     {

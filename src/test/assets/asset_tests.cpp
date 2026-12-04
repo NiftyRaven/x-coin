@@ -224,6 +224,30 @@ BOOST_FIXTURE_TEST_SUITE(asset_tests, BasicTestingSetup)
         BOOST_CHECK(!IsAssetNameValid("$ABC#NO"));
     }
 
+    BOOST_AUTO_TEST_CASE(name_validation_repeat_tests)
+    {
+        // IsAssetNameValid keeps its answers per name: a repeated question must get exactly the
+        // first answer (result, type, error), and an error must be left alone when none is written.
+        const std::vector<std::string> names = {
+            "MIN", "NO", "nolower", "_ABC", "ABC_", "A..B", "RVN", "RAVENCOIN", "MAX_ASSET_IS_30_CHARACTERS_LNG",
+            "MAX_ASSET_IS_31_CHARACTERS_LONG", "ABC/SUB", "ABC/SUB/SUB2", "ABC/", "ABC!", "ABC/SUB!", "ABC#tag", "ABC#TAG_@$%&*()[]{}.?:-",
+            "ABC#bad tag", "ABC~CHANNEL", "ABC~lower", "ABC^VOTE", "#QUAL", "#QUAL/#SUB", "#Q", "$REST", "$RE", "$_REST",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCD", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDE", ""};
+        for (int round = 0; round < 3; ++round) {
+            for (const std::string& name : names) {
+                AssetType t1 = AssetType::REISSUE, t2 = AssetType::REISSUE;
+                std::string e1 = "before", e2 = "before";
+                const bool r1 = IsAssetNameValid(name, t1, e1);
+                const bool r2 = IsAssetNameValid(name, t2, e2);
+                BOOST_CHECK_EQUAL(r1, r2);
+                BOOST_CHECK(t1 == t2);
+                BOOST_CHECK_EQUAL(e1, e2);
+                if (r1) BOOST_CHECK_EQUAL(e1, "before");
+                if (name.size() > 40) BOOST_CHECK(t1 == AssetType::REISSUE); // nothing written, as before
+            }
+        }
+    }
+
     BOOST_AUTO_TEST_CASE(transfer_asset_coin_test)
     {
         BOOST_TEST_MESSAGE("Running Transfer Asset Coin Test");
