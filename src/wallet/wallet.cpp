@@ -504,8 +504,11 @@ bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase,
 
 void CWallet::SetBestChain(const CBlockLocator& loc)
 {
+    LOCK(cs_wallet);
     CWalletDB walletdb(*dbw);
-    walletdb.WriteBestBlock(loc);
+    // After a rescan that stopped, the flushes of the chain state must not move the best block past the block the
+    // wallet has not scanned, or the next start would take the wallet as up to date (#1082)
+    walletdb.WriteBestBlock(nRescanStoppedHeight >= 0 ? locatorRescanStopped : loc);
 }
 
 bool CWallet::SetMinVersion(enum WalletFeature nVersion, CWalletDB* pwalletdbIn, bool fExplicit)
@@ -1811,6 +1814,10 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, CBlock
             ret = pindex;
         }
         ShowProgress(_("Rescanning..."), 100); // hide progress dialog in GUI
+        if (!ret && nRescanStoppedHeight >= 0 && pindexStart->nHeight <= nRescanStoppedHeight &&
+            (!pindexStop || pindexStop->nHeight >= nRescanStoppedHeight)) {
+            nRescanStoppedHeight = -1; // this scan got through the block the earlier one stopped at
+        }
 
         fScanningWallet = false;
     }
@@ -4978,7 +4985,12 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
         if (pindexStopped) {
             // The scan did not get through (a block it could not read, or a shutdown): the best block stays before
             // that block, so the next start scans from there again instead of taking the wallet as up to date (#1082)
-            walletInstance->SetBestChain(pindexStopped->pprev ? chainActive.GetLocator(pindexStopped->pprev) : CBlockLocator());
+            {
+                LOCK(walletInstance->cs_wallet);
+                walletInstance->nRescanStoppedHeight = pindexStopped->nHeight;
+                walletInstance->locatorRescanStopped = pindexStopped->pprev ? chainActive.GetLocator(pindexStopped->pprev) : CBlockLocator();
+            }
+            walletInstance->SetBestChain(walletInstance->locatorRescanStopped);
             if (!ShutdownRequested()) {
                 InitWarning(strprintf(_("The wallet rescan could not read block %d. Balances and transactions after it may be "
                                         "missing; the next start scans from there again. Restarting with -reindex repairs the "

@@ -692,6 +692,11 @@ private:
     std::atomic<bool> fAbortRescan;
     std::atomic<bool> fScanningWallet;
 
+    /** A start-up rescan stopped at nRescanStoppedHeight (a block it could not read): the stored best block stays at
+     *  locatorRescanStopped, before that block, until a scan gets through it (#1082). -1 when no rescan stopped. */
+    int nRescanStoppedHeight = -1;
+    CBlockLocator locatorRescanStopped;
+
     /**
      * Select a set of coins such that nValueRet >= nTargetValue and at least
      * all coins from coinControl are selected; Never select unconfirmed coins
