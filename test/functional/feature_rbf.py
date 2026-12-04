@@ -109,6 +109,9 @@ class ReplaceByFeeTest(RavenTestFramework):
         self.log.info("Running test opt-in...")
         self.test_opt_in()
 
+        self.log.info("Running test inherited signalling...")
+        self.test_inherited_signalling()
+
         self.log.info("Running test RPC...")
         self.test_rpc()
 
@@ -420,6 +423,46 @@ class ReplaceByFeeTest(RavenTestFramework):
         double_tx.vout = [CTxOut(double_spend_value, CScript([b'a']))]
         double_tx_hex = tx_to_hex(double_tx)
         self.nodes[0].sendrawtransaction(double_tx_hex, True)
+
+    def test_inherited_signalling(self):
+        """A child that doesn't signal is replaceable when its unconfirmed parent signals (BIP 125, CVE-2021-31876)"""
+        tx0_outpoint = make_utxo(self.nodes[0], int(1.1 * COIN))
+
+        parent = CTransaction()
+        parent.vin = [CTxIn(tx0_outpoint, n_sequence=0)]
+        parent.vout = [CTxOut(1 * COIN, CScript([1]))]
+        parent_txid = self.nodes[0].sendrawtransaction(tx_to_hex(parent), True)
+
+        child = CTransaction()
+        child.vin = [CTxIn(COutPoint(int(parent_txid, 16), 0), n_sequence=0xffffffff)]
+        child.vout = [CTxOut(int(0.9 * COIN), CScript([b'a']))]
+        child_txid = self.nodes[0].sendrawtransaction(tx_to_hex(child), True)
+
+        # the child doesn't signal, its parent does: the child is replaceable directly
+        replacement = CTransaction()
+        replacement.vin = [CTxIn(COutPoint(int(parent_txid, 16), 0), n_sequence=0xffffffff)]
+        replacement.vout = [CTxOut(int(0.8 * COIN), CScript([b'b']))]
+        replacement_txid = self.nodes[0].sendrawtransaction(tx_to_hex(replacement), True)
+
+        mempool = self.nodes[0].getrawmempool()
+        assert child_txid not in mempool
+        assert replacement_txid in mempool
+        assert parent_txid in mempool
+
+        # a child of a parent that doesn't signal is not replaceable
+        tx1_outpoint = make_utxo(self.nodes[0], int(1.1 * COIN))
+        parent = CTransaction()
+        parent.vin = [CTxIn(tx1_outpoint, n_sequence=0xffffffff)]
+        parent.vout = [CTxOut(1 * COIN, CScript([1]))]
+        parent_txid = self.nodes[0].sendrawtransaction(tx_to_hex(parent), True)
+        child = CTransaction()
+        child.vin = [CTxIn(COutPoint(int(parent_txid, 16), 0), n_sequence=0xffffffff)]
+        child.vout = [CTxOut(int(0.9 * COIN), CScript([b'a']))]
+        self.nodes[0].sendrawtransaction(tx_to_hex(child), True)
+        replacement = CTransaction()
+        replacement.vin = [CTxIn(COutPoint(int(parent_txid, 16), 0), n_sequence=0)]
+        replacement.vout = [CTxOut(int(0.8 * COIN), CScript([b'b']))]
+        assert_raises_rpc_error(-26, "txn-mempool-conflict", self.nodes[0].sendrawtransaction, tx_to_hex(replacement), True)
 
     def test_opt_in(self):
         """Replacing should only work if orig tx opted in"""

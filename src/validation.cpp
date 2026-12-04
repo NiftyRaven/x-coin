@@ -618,10 +618,12 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
                 // is for the sake of multi-party protocols, where we don't
                 // want a single party to be able to disable replacement.
                 //
-                // The opt-out ignores descendants as anyone relying on
-                // first-seen mempool behavior should be checking all
-                // unconfirmed ancestors anyway; doing otherwise is hopelessly
-                // insecure.
+                // BIP 125 inheritance (CVE-2021-31876): a transaction that
+                // doesn't signal itself is still replaceable when one of its
+                // unconfirmed ancestors in the mempool signals, as the BIP
+                // says and as `bip125-replaceable` already reports. Bitcoin
+                // Core checked only the transaction itself, so a child of a
+                // signalling parent could not be replaced directly.
                 bool fReplacementOptOut = true;
                 if (fEnableReplacement)
                 {
@@ -633,6 +635,8 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
                             break;
                         }
                     }
+                    if (fReplacementOptOut && IsRBFOptIn(*ptxConflicting, pool) == RBF_TRANSACTIONSTATE_REPLACEABLE_BIP125)
+                        fReplacementOptOut = false;
                 }
                 if (fReplacementOptOut) {
                     return state.Invalid(false, REJECT_DUPLICATE, "txn-mempool-conflict");
