@@ -14,6 +14,7 @@
 #include "consensus.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
+#include "txmempool.h"
 #include "validation.h"
 #include <cmath>
 #include <wallet/wallet.h>
@@ -795,7 +796,7 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (!ReissueAssetFromScript(txout.scriptPubKey, reissue, address))
                 return state.DoS(100, false, REJECT_INVALID, "bad-tx-asset-reissue-bad-deserialize", false, "", tx.GetHash());
 
-            if (mapReissuedAssets.count(reissue.strName)) {
+            if (mapReissuedAssets.count(reissue.strName) && !(fCheckMempool && mempool.IsBeingReplaced(mapReissuedAssets.at(reissue.strName)))) {
                 if (mapReissuedAssets.at(reissue.strName) != tx.GetHash())
                     return state.DoS(100, false, REJECT_INVALID, "bad-tx-reissue-chaining-not-allowed", false, "", tx.GetHash());
             } else {
