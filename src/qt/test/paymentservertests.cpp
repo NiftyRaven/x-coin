@@ -206,6 +206,28 @@ void PaymentServerTests::paymentServerTests()
     delete server;
 }
 
+void PaymentServerTests::secondServerTests()
+{
+    // A PaymentServer made after another one is gone reads payment requests as the first did
+    SelectParams(CBaseChainParams::MAIN);
+    OptionsModel optionsModel;
+    delete new PaymentServer(nullptr, false);
+    PaymentServer* server = new PaymentServer(nullptr, false);
+    X509_STORE* caStore = X509_STORE_new();
+    X509_STORE_add_cert(caStore, parse_b64der_cert(caCert1_BASE64));
+    PaymentServer::LoadRootCAs(caStore);
+    server->setOptionsModel(&optionsModel);
+    server->uiReady();
+
+    std::vector<unsigned char> data = DecodeBase64(paymentrequest1_cert1_BASE64);
+    SendCoinsRecipient r = handleRequest(server, data);
+    QString merchant;
+    r.paymentRequest.getMerchant(caStore, merchant);
+    QCOMPARE(merchant, QString("testmerchant.org"));
+
+    delete server;
+}
+
 void RecipientCatcher::getRecipient(const SendCoinsRecipient& r)
 {
     recipient = r;

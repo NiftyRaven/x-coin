@@ -17,6 +17,7 @@ class PaymentServerTests : public QObject
 
 private Q_SLOTS:
     void paymentServerTests();
+    void secondServerTests();
 };
 
 // Dummy class to receive paymentserver signals.
