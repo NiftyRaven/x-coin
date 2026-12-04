@@ -61,6 +61,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "listmyassets", 2, "count" },
     { "listmyassets", 3, "start"},
     { "listmyassets", 4, "confs"},
+    { "listmyassets", 5, "include_watchonly"},
     { "listassets", 1, "verbose" },
     { "listassets", 2, "count" },
     { "listassets", 3, "start" },
