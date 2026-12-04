@@ -32,6 +32,8 @@ void RegisterRewardsRPCCommands(CRPCTable &tableRPC);
 void RegisterLotteryRPCCommands(CRPCTable &tableRPC);
 /** Register asset marketplace RPC commands */
 void RegisterMarketRPCCommands(CRPCTable &tableRPC);
+/** Register trade offer and HTLC RPC commands that need no wallet */
+void RegisterOfferRPCCommands(CRPCTable &tableRPC);
 
 static inline void RegisterAllCoreRPCCommands(CRPCTable &t)
 {
@@ -46,6 +48,7 @@ static inline void RegisterAllCoreRPCCommands(CRPCTable &t)
     RegisterRewardsRPCCommands(t);
     RegisterLotteryRPCCommands(t);
     RegisterMarketRPCCommands(t);
+    RegisterOfferRPCCommands(t);
 }
 
 #endif

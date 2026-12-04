@@ -952,6 +952,16 @@ public:
     bool AddCScript(const CScript& redeemScript) override;
     bool LoadCScript(const CScript& redeemScript);
 
+    /** RVN START - asset offers and HTLCs (wallet/offerwallet.h): records kept as serialized bytes, guarded by cs_wallet */
+    std::map<COutPoint, std::string> mapOfferRecords;
+    std::map<uint160, std::string> mapHTLCRecords;
+    bool SetOfferRecord(const COutPoint& outpoint, const std::string& record);
+    bool EraseOfferRecord(const COutPoint& outpoint);
+    void LoadOfferRecord(const COutPoint& outpoint, const std::string& record);
+    bool SetHTLCRecord(const uint160& id, const std::string& record);
+    void LoadHTLCRecord(const uint160& id, const std::string& record);
+    /** RVN END */
+
     //! Adds a destination data tuple to the store, and saves it to disk
     bool AddDestData(const CTxDestination &dest, const std::string &key, const std::string &value);
     //! Erases a destination data tuple in the store and on disk

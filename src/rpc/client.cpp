@@ -29,6 +29,15 @@ public:
  */
 static const CRPCConvertParam vRPCConvertParams[] =
 {
+    { "createoffer", 0, "give" },
+    { "createoffer", 1, "want" },
+    { "createoffer", 2, "options" },
+    { "takeoffer", 1, "options" },
+    { "listoffers", 0, "include_closed" },
+    { "canceloffer", 1, "options" },
+    { "createhtlc", 0, "options" },
+    { "claimhtlc", 3, "options" },
+    { "refundhtlc", 2, "options" },
     { "issue", 1, "qty" },
     { "issue", 4, "units" },
     { "issue", 5, "reissuable" },

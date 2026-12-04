@@ -190,6 +190,7 @@ RAVEN_CORE_H = \
   pow.h \
   protocol.h \
   psbt.h \
+  offers.h \
   random.h \
   reverse_iterator.h \
   reverselock.h \
@@ -198,6 +199,7 @@ RAVEN_CORE_H = \
   rpc/mining.h \
   rpc/protocol.h \
   rpc/rpcpsbt.h \
+  rpc/rawoffers.h \
   rpc/rawtransaction.h \
   rpc/safemode.h \
   rpc/server.h \
@@ -235,6 +237,7 @@ RAVEN_CORE_H = \
   wallet/fees.h \
   wallet/init.h \
   wallet/psbtwallet.h \
+  wallet/offerwallet.h \
   wallet/rpcwallet.h \
   wallet/wallet.h \
   wallet/walletdb.h \
@@ -304,6 +307,8 @@ libraven_server_a_SOURCES = \
   rpc/misc.cpp \
   rpc/net.cpp \
   rpc/rpcpsbt.cpp \
+  rpc/rawoffers.cpp \
+  offers.cpp \
   rpc/rawtransaction.cpp \
   rpc/rewards.cpp \
   rpc/safemode.cpp \
@@ -341,6 +346,8 @@ libraven_wallet_a_SOURCES = \
   wallet/fees.cpp \
   wallet/init.cpp \
   wallet/psbtwallet.cpp \
+  wallet/offerwallet.cpp \
+  wallet/rpcoffers.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/sweep.cpp \
