@@ -13,6 +13,8 @@ define $(package)_set_vars
   $(package)_config_opts_linux=--with-pic
   $(package)_config_opts_android=--with-pic
   $(package)_cxxflags=-std=c++17
+  # libc++ (llvm-mingw) does not pull in <new> through other headers; polling_util.hpp needs std::nothrow
+  $(package)_cxxflags_mingw32+=-include new
 endef
 
 define $(package)_preprocess_cmds
