@@ -95,6 +95,8 @@ private:
     QAction *issueUnique;
     QAction *reissue;
     QAction *openURL;
+    QAction *hideAction;
+    QAction *showHiddenAction;
     QAction *copyHashAction;
     QLabel *lotteryTitle;
     QLabel *lotteryStatus;

@@ -5,7 +5,9 @@
 #ifndef RAVENCOIN_ASSETFILTERPROXY_H
 #define RAVENCOIN_ASSETFILTERPROXY_H
 
+#include <QSet>
 #include <QSortFilterProxyModel>
+#include <QStringList>
 
 class AssetFilterProxy : public QSortFilterProxyModel
 {
@@ -16,6 +18,18 @@ public:
 
     void setAssetNamePrefix(const QString &assetNamePrefix);
     void setAssetNameContains(const QString &assetNameContains);
+    /** Names the user hid (upstream #432): left out unless showHidden */
+    void setHiddenNames(const QStringList &names);
+    void setShowHidden(bool fShow);
+
+public:
+    bool isShowingHidden() const { return fShowHidden; }
+
+    /** The list of hidden assets, kept in the settings ("hiddenAssets") */
+    static QStringList loadHiddenNames();
+    static void saveHiddenNames(const QStringList &names);
+    /** Hides or shows one name again; returns the new list */
+    static QStringList setNameHidden(const QString &name, bool fHide);
 
 protected:
     bool filterAcceptsRow(int source_row, const QModelIndex & source_parent) const;
@@ -23,6 +37,8 @@ protected:
 private:
     QString assetNamePrefix;
     QString assetNameContains;
+    QSet<QString> hiddenNames;
+    bool fShowHidden = false;
 };
 
 
