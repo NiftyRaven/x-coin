@@ -15,6 +15,7 @@
 import gzip
 import os
 import shutil
+import tempfile
 
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_greater_than_or_equal, wait_until
@@ -88,7 +89,11 @@ class WalletInterruptedFirstStartTest(RavenTestFramework):
         with gzip.open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'data', 'wallet_no_bip39.dat.gz')) as f, \
                 open(os.path.join(self.wallet_dir(node), 'wallet.dat'), 'wb') as out:
             shutil.copyfileobj(f, out)
-        self.start_node(0)
+        # The node warns on stderr; the test runner takes anything there for a failure.
+        with tempfile.TemporaryFile() as warning:
+            self.start_node(0, stderr=warning)
+            warning.seek(0)
+            assert "The wallet's recovery words were never saved" in warning.read().decode('utf-8')
         assert 'the BIP39 words and seed were missing; made new ones' in self.debug_log(node)
         new_words = node.getmywords()['word_list']
         assert_equal(len(new_words.split(' ')), 12)
