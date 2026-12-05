@@ -147,6 +147,42 @@ void BumpFee(TransactionView& view, const uint256& txid, bool expectDisabled, st
 //     src/qt/test/test_xcoin-qt -platform xcb      # Linux
 //     src/qt/test/test_xcoin-qt -platform windows  # Windows
 //     src/qt/test/test_xcoin-qt -platform cocoa    # macOS
+
+//! PayJoin (BIP 78) in a send entry: the box shows for a URI with an endpoint, and is off for an endpoint this node can't
+//! reach (its sender reaches loopback endpoints only)
+void TestPayjoinEntry()
+{
+    std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    SendCoinsEntry entry(platformStyle.get());
+    QCheckBox* check = entry.findChild<QCheckBox*>("payjoinCheck");
+    QVERIFY(check);
+    QVERIFY(check->isHidden());
+
+    SendCoinsRecipient rcp;
+    rcp.address = "mpayjoinreceiveraddress";
+    rcp.amount = COIN;
+    rcp.payjoinEndpoint = "http://127.0.0.1:19045/pj/abc";
+    entry.setValue(rcp);
+    QVERIFY(!check->isHidden());
+    QVERIFY(check->isEnabled());
+    QVERIFY(check->isChecked());
+    QVERIFY(entry.getValue().fUsePayjoin);
+
+    for (const char* endpoint : {"https://pay.example.com/pj/abc", "http://192.0.2.1:19045/pj/abc"}) {
+        rcp.payjoinEndpoint = endpoint;
+        entry.setValue(rcp);
+        QVERIFY(!check->isHidden());
+        QVERIFY(!check->isEnabled());
+        QVERIFY(!check->isChecked());
+        QVERIFY(!entry.getValue().fUsePayjoin);
+        QVERIFY(check->toolTip().contains("loopback"));
+    }
+
+    // a plain address: no box
+    entry.clear();
+    QVERIFY(check->isHidden());
+}
+
 void TestGUI()
 {
     // Set up wallet and chain with 105 blocks (5 mature blocks for spending).
@@ -261,5 +297,6 @@ void TestGUI()
 
 void WalletTests::walletTests()
 {
+    TestPayjoinEntry();
     TestGUI();
 }
