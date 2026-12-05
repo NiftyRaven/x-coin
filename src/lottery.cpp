@@ -1764,6 +1764,7 @@ static void ProducerThread(const CChainParams& chainparams)
     GetRegistry().SetLocalScript(LoadOrCreateLocalScript());
     int64_t lastProducedSlot = -1;
     int64_t lastProducedWallMinute = -1;
+    int64_t lastProducedMillis = 0;
     bool fLoggedIneligible = false;
 
     try {
@@ -1835,8 +1836,16 @@ static void ProducerThread(const CChainParams& chainparams)
             }
 
             if (chainparams.NetworkIDString() == CBaseChainParams::MAIN) {
-                // Catch-up may target old lottery slots; still ≤1 emit per wall minute.
-                if (GetTime() / 60 == lastProducedWallMinute) {
+                if (slot < currentSlot) {
+                    // Catch-up: the next height's slot is already over. Emit at a
+                    // paced rate (not one per wall minute) so the chain can return
+                    // to real time after an outage; the slot lock is unchanged.
+                    if (GetTimeMillis() - lastProducedMillis < CATCHUP_SPACING_MS) {
+                        MilliSleep(250);
+                        continue;
+                    }
+                } else if (GetTime() / 60 == lastProducedWallMinute) {
+                    // Real time: still at most one emit per wall minute.
                     MilliSleep(1000);
                     continue;
                 }
@@ -1897,6 +1906,7 @@ static void ProducerThread(const CChainParams& chainparams)
                 if (ProduceOneBlock(chainparams)) {
                     lastProducedSlot = slot;
                     lastProducedWallMinute = GetTime() / 60;
+                    lastProducedMillis = GetTimeMillis();
                 }
             }
             MilliSleep(1000);

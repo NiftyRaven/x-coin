@@ -190,6 +190,16 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
+    if (!chainparams.MineBlocksOnDemand()) {
+        // Lottery slot lock: height N may only carry a time inside its own
+        // 60-second slot. After an outage the wall clock is past the next
+        // height's slot, so clamp before TestBlockValidity (consensus is
+        // unchanged; this only stops the template from failing its own check).
+        pblock->nTime = lottery::ClampTimeToSlot(nHeight,
+                                                 chainparams.GenesisBlock().nTime,
+                                                 pblock->GetBlockTime(),
+                                                 nMedianTimePast);
+    }
     pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
     pblock->nNonce         = 0;
     pblock->nNonce64         = 0;
