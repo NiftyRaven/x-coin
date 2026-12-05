@@ -137,12 +137,20 @@ namespace {
     struct CBlockIndexWorkComparator
     {
         bool operator()(const CBlockIndex *pa, const CBlockIndex *pb) const {
-            // Same law as AcceptBlock / CMPCTBLOCK: PreferLotteryFork.
-            if (PreferLotteryFork(pb, pa)) return true;
-            if (PreferLotteryFork(pa, pb)) return false;
-            // Equal work and equal hash: pointer for set uniqueness only.
+            // First sort by most total work, ...
+            if (pa->nChainWork > pb->nChainWork) return false;
+            if (pa->nChainWork < pb->nChainWork) return true;
+
+            // ... then by earliest time received, ...
+            if (pa->nSequenceId < pb->nSequenceId) return false;
+            if (pa->nSequenceId > pb->nSequenceId) return true;
+
+            // Use pointer address as tie breaker (only for entries that share a
+            // sequence id, such as blocks loaded from disk).
             if (pa < pb) return false;
             if (pa > pb) return true;
+
+            // Identical blocks.
             return false;
         }
     };
@@ -174,8 +182,9 @@ namespace {
      * know which one to give priority in case of a fork.
      */
     CCriticalSection cs_nBlockSequenceId;
-    /** Blocks loaded from disk are assigned id 0, so start the counter at 1. */
-    int32_t nBlockSequenceId = 1;
+    /** The active tip loaded from disk is assigned id 0 and other blocks
+     *  loaded from disk id 1, so start the counter at 2. */
+    int32_t nBlockSequenceId = 2;
     /** Decreasing counter (used by subsequent preciousblock calls). */
     int32_t nBlockReverseSequenceId = -1;
     /** chainwork for the last block that preciousblock has been applied to. */
@@ -3851,7 +3860,7 @@ static CBlockIndex* AddToBlockIndex(const CBlockHeader& block)
     pindexNew->nTimeMax = (pindexNew->pprev ? std::max(pindexNew->pprev->nTimeMax, pindexNew->nTime) : pindexNew->nTime);
     pindexNew->nChainWork = (pindexNew->pprev ? pindexNew->pprev->nChainWork : 0) + GetBlockProof(*pindexNew);
     pindexNew->RaiseValidity(BLOCK_VALID_TREE);
-    if (pindexBestHeader == nullptr || PreferLotteryFork(pindexNew, pindexBestHeader))
+    if (pindexBestHeader == nullptr || pindexBestHeader->nChainWork < pindexNew->nChainWork)
         pindexBestHeader = pindexNew;
 
     setDirtyBlockIndex.insert(pindexNew);
@@ -4448,9 +4457,7 @@ static bool AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValidation
     // process an unrequested block if it's new and has enough work to
     // advance our tip, and isn't too many blocks ahead.
     bool fAlreadyHave = pindex->nStatus & BLOCK_HAVE_DATA;
-    // Unrequested: process if this block wins lottery fork choice (more work,
-    // or equal work and a strictly smaller block hash). First-seen must not win.
-    bool fHasMoreWork = PreferLotteryFork(pindex, chainActive.Tip());
+    bool fHasMoreWork = (chainActive.Tip() ? pindex->nChainWork > chainActive.Tip()->nChainWork : true);
     // Blocks that are too out-of-order needlessly limit the effectiveness of
     // pruning, because pruning will not delete block files that contain any
     // blocks which are too close in height to the tip.  Apply this test
@@ -4875,6 +4882,10 @@ bool static LoadBlockIndexDB(const CChainParams& chainparams)
             pindex->nStatus |= BLOCK_FAILED_CHILD;
             setDirtyBlockIndex.insert(pindex);
         }
+        // Blocks loaded from disk rank behind the active tip, which LoadChainTip
+        // moves to id 0, and ahead of anything received after startup.
+        if (pindex->nChainTx)
+            pindex->nSequenceId = 1;
         if (pindex->IsValid(BLOCK_VALID_TRANSACTIONS) && (pindex->nChainTx || pindex->pprev == nullptr))
             setBlockIndexCandidates.insert(pindex);
         if (pindex->nStatus & BLOCK_FAILED_MASK && (!pindexBestInvalid || pindex->nChainWork > pindexBestInvalid->nChainWork))
@@ -4969,7 +4980,14 @@ bool LoadChainTip(const CChainParams& chainparams)
     BlockMap::iterator it = mapBlockIndex.find(pcoinsTip->GetBestBlock());
     if (it == mapBlockIndex.end())
         return false;
-    chainActive.SetTip(it->second);
+    CBlockIndex* pindexTip = it->second;
+
+    // Keep the tip we stopped on ahead of other equal-work blocks read from disk.
+    const bool fTipCandidate = setBlockIndexCandidates.erase(pindexTip) > 0;
+    pindexTip->nSequenceId = 0;
+    if (fTipCandidate)
+        setBlockIndexCandidates.insert(pindexTip);
+    chainActive.SetTip(pindexTip);
 
     PruneBlockIndexCandidates();
 
@@ -5286,7 +5304,7 @@ void UnloadBlockIndex()
     mapBlocksUnlinked.clear();
     vinfoBlockFile.clear();
     nLastBlockFile = 0;
-    nBlockSequenceId = 1;
+    nBlockSequenceId = 2;
     setDirtyBlockIndex.clear();
     g_failed_blocks.clear();
     setDirtyFileInfo.clear();

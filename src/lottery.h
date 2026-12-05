@@ -310,6 +310,9 @@ bool VerifyAttestationPub(const CPubKey& pub, const uint160& id,
 void SetAttestorKeyForTest(const CKey& key);
 /** Test helper: treat this process as the baked seed (produce without Sign-in). */
 void SetBakedSeedForTest(bool on);
+/** Test helper: use this pubkey as the consensus attestor and require
+ *  attestation on any network. Pass an invalid key to restore defaults. */
+void SetAttestorPubForTest(const CPubKey& pub);
 void ResetAttestations();
 void StoreAttestation(const uint160& id, const std::string& handle,
                       const std::vector<unsigned char>& sig);

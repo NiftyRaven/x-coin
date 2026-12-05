@@ -56,6 +56,7 @@ static CCriticalSection cs_producer;
 static CKey g_localPayoutKey;
 static CKey g_attestorKey;
 static bool g_forceBakedSeedForTest = false;
+static CPubKey g_attestorPubForTest;
 static CCriticalSection cs_attest;
 struct AttestRow {
     std::string handle;
@@ -465,6 +466,8 @@ uint160 IdFromScript(const CScript& script)
 
 bool RequireXAttestation()
 {
+    if (g_attestorPubForTest.IsValid())
+        return true;
     try {
         const CChainParams& p = GetParams();
         if (p.MineBlocksOnDemand())
@@ -477,6 +480,8 @@ bool RequireXAttestation()
 
 CPubKey AttestorPub()
 {
+    if (g_attestorPubForTest.IsValid())
+        return g_attestorPubForTest;
     CPubKey pub;
     try {
         const std::vector<unsigned char>& v = GetParams().XAttestorPub();
@@ -604,6 +609,11 @@ void SetAttestorKeyForTest(const CKey& key)
 void SetBakedSeedForTest(bool on)
 {
     g_forceBakedSeedForTest = on;
+}
+
+void SetAttestorPubForTest(const CPubKey& pub)
+{
+    g_attestorPubForTest = pub;
 }
 
 void ResetAttestations()
