@@ -15,6 +15,8 @@
 #include "guiconstants.h"
 #include "darkstyle.h"
 
+#include "payjoin.h"
+
 #include <QGraphicsDropShadowEffect>
 #include <QApplication>
 #include <QCheckBox>
@@ -124,9 +126,20 @@ void SendCoinsEntry::updatePayjoin()
 {
     const bool fShow = !recipient.payjoinEndpoint.isEmpty() && !recipient.paymentRequest.IsInitialized();
     payjoinCheck->setVisible(fShow);
-    if (fShow)
-        payjoinCheck->setToolTip(tr("The receiver adds a coin of its own to this payment, so the transaction no longer shows that all its inputs are yours. If the receiver does not answer or its answer fails a check, the payment is sent normally.") +
-                                 "\n" + tr("Endpoint: %1").arg(recipient.payjoinEndpoint));
+    if (!fShow)
+        return;
+    // This node's sender reaches loopback endpoints only (http://127.0.0.1, ::1 or localhost; decision P-T1): an https://
+    // or remote endpoint is for a wallet with HTTPS, so the box stays off and the payment goes out normally
+    PayjoinEndpoint endpoint;
+    std::string error;
+    const bool fReachable = ParsePayjoinEndpoint(recipient.payjoinEndpoint.toStdString(), endpoint, error) && endpoint.fLoopback;
+    payjoinCheck->setEnabled(fReachable);
+    if (!fReachable)
+        payjoinCheck->setChecked(false);
+    payjoinCheck->setToolTip((fReachable ?
+        tr("The receiver adds a coin of its own to this payment, so the transaction no longer shows that all its inputs are yours. If the receiver does not answer within 60 seconds or its answer fails a check, the payment is sent normally.") :
+        tr("This wallet can make a PayJoin only with an endpoint on this computer (a loopback address). This one is not, so the payment is sent normally; a wallet with HTTPS (Electrum, Sisyphus) can pay it as a PayJoin.")) +
+        "\n" + tr("Endpoint: %1").arg(recipient.payjoinEndpoint));
 }
 
 void SendCoinsEntry::setModel(WalletModel *_model)

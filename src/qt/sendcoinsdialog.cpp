@@ -32,6 +32,7 @@
 
 #include <univalue.h>
 
+#include <QApplication>
 #include <QGraphicsDropShadowEffect>
 #include <QFontMetrics>
 #include <QMessageBox>
@@ -507,7 +508,7 @@ bool SendCoinsDialog::sendPayjoin(const SendCoinsRecipient& rcp)
     const QString amount = RavenUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), rcp.amount);
     QMessageBox::StandardButton retval = QMessageBox::question(this, tr("Confirm PayJoin"),
         tr("Pay %1 to %2 as a PayJoin?").arg(amount, GUIUtil::HtmlEscape(rcp.address)) + "<br><br>" +
-        tr("The receiver adds a coin of its own and signs it; your wallet checks its answer before signing. If that fails, the payment is sent normally.") +
+        tr("The receiver adds a coin of its own and signs it; your wallet checks its answer before signing. If that fails, or the receiver does not answer within 60 seconds, the payment is sent normally.") +
         "<br><br>" + tr("Endpoint: %1").arg(GUIUtil::HtmlEscape(rcp.payjoinEndpoint)),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
     if (retval != QMessageBox::Yes)
@@ -528,6 +529,11 @@ bool SendCoinsDialog::sendPayjoin(const SendCoinsRecipient& rcp)
         req.URI = "/wallet/" + std::string(encodedName.constData(), encodedName.length());
     }
     UniValue result;
+    // the call waits for the receiver, up to 60 seconds (payjoinsend's timeout); then the payment goes out normally
+    struct WaitCursor {
+        WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
+        ~WaitCursor() { QApplication::restoreOverrideCursor(); }
+    } waitCursor;
     try {
         result = tableRPC.execute(req);
     } catch (const UniValue& objError) {
