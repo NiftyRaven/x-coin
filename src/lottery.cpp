@@ -1732,13 +1732,8 @@ static bool ProduceOneBlock(const CChainParams& chainparams)
             return false;
         unsigned int extra = 0;
         IncrementExtraNonce(pblock, pindexPrev, extra);
-        if (!chainparams.MineBlocksOnDemand()) {
-            const int nHeight = pindexPrev->nHeight + 1;
-            pblock->nTime = ClampTimeToSlot(nHeight,
-                                            chainparams.GenesisBlock().nTime,
-                                            GetTime(),
-                                            pindexPrev->GetMedianTimePast());
-        }
+        // CreateNewBlock already clamped nTime; IncrementExtraNonce does not
+        // change it.
     }
 
     std::shared_ptr<const CBlock> shared = std::make_shared<const CBlock>(*pblock);
@@ -1764,6 +1759,7 @@ static void ProducerThread(const CChainParams& chainparams)
     GetRegistry().SetLocalScript(LoadOrCreateLocalScript());
     int64_t lastProducedSlot = -1;
     int64_t lastProducedWallMinute = -1;
+    int64_t lastProducedMillis = 0;
     bool fLoggedIneligible = false;
 
     try {
@@ -1835,8 +1831,16 @@ static void ProducerThread(const CChainParams& chainparams)
             }
 
             if (chainparams.NetworkIDString() == CBaseChainParams::MAIN) {
-                // Catch-up may target old lottery slots; still ≤1 emit per wall minute.
-                if (GetTime() / 60 == lastProducedWallMinute) {
+                if (slot < currentSlot) {
+                    // Catch-up: the next height's slot is already over. Emit at a
+                    // paced rate (not one per wall minute) so the chain can return
+                    // to real time after an outage; the slot lock is unchanged.
+                    if (GetTimeMillis() - lastProducedMillis < CATCHUP_SPACING_MS) {
+                        MilliSleep(250);
+                        continue;
+                    }
+                } else if (GetTime() / 60 == lastProducedWallMinute) {
+                    // Real time: still at most one emit per wall minute.
                     MilliSleep(1000);
                     continue;
                 }
@@ -1896,7 +1900,12 @@ static void ProducerThread(const CChainParams& chainparams)
             if (IsBakedSeed() || GetRegistry().LocalId() == draw.winners[0]) {
                 if (ProduceOneBlock(chainparams)) {
                     lastProducedSlot = slot;
-                    lastProducedWallMinute = GetTime() / 60;
+                    // Catch-up blocks must not arm the real-time latch.
+                    // If they do, the current slot's block waits a minute,
+                    // misses its slot, and the chain stays one slot behind.
+                    if (slot >= currentSlot)
+                        lastProducedWallMinute = GetTime() / 60;
+                    lastProducedMillis = GetTimeMillis();
                 }
             }
             MilliSleep(1000);

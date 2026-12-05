@@ -60,6 +60,8 @@ static const int64_t SLOT_SECONDS = 60;
 static const int64_t MAX_FUTURE_SLOTS = 1;
 static const int64_t HEARTBEAT_TTL_SECONDS = 180;
 static const int64_t SETTLE_SECONDS = 5; // wait this long into the slot before producing
+/** MAIN only: minimum milliseconds between produced blocks while catching up past slots. */
+static const int64_t CATCHUP_SPACING_MS = 2000;
 static const size_t MAX_ACTIVE_NODES = 4096;
 static const size_t MAX_HEARTBEAT_SCRIPT = 520;
 static const size_t MAX_HEARTBEAT_SIG = 65;
