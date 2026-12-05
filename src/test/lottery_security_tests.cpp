@@ -198,6 +198,9 @@ struct LotteryForkTestingSetup : public TestingSetup {
     }
     ~LotteryForkTestingSetup()
     {
+        lottery::ResetAttestations();
+        lottery::SetAttestorPubForTest(CPubKey());
+        lottery::SetAttestorKeyForTest(CKey());
         delete passetsdb;
         passetsdb = nullptr;
     }
@@ -205,17 +208,8 @@ struct LotteryForkTestingSetup : public TestingSetup {
 
 BOOST_FIXTURE_TEST_SUITE(lottery_fork_tests, LotteryForkTestingSetup)
 
-// A then B, same parent, equal work, hash(B) < hash(A) → tip becomes B.
-// B is unrequested (AcceptBlock fHasMoreWork). CMPCTBLOCK uses PreferLotteryFork.
-BOOST_AUTO_TEST_CASE(acceptblock_equal_work_smaller_hash_wins)
+static CBlock AssembleNextBlock(const CChainParams& chainparams, const CScript& script)
 {
-    const CChainParams& chainparams = GetParams();
-    CKey key;
-    key.MakeNewKey(true);
-    const CScript script = P2PKHFromKey(key);
-    lottery::GetRegistry().Reset();
-    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
-
     std::unique_ptr<CBlockTemplate> tmpl;
     {
         LOCK(cs_main);
@@ -228,13 +222,32 @@ BOOST_AUTO_TEST_CASE(acceptblock_equal_work_smaller_hash_wins)
         LOCK(cs_main);
         IncrementExtraNonce(&assembled, chainActive.Tip(), extraNonce);
     }
+    return assembled;
+}
 
-    CBlock blockA = assembled;
-    CBlock blockB = assembled;
-    blockB.nNonce = blockA.nNonce + 1;
-    if (!(blockB.GetHash() < blockA.GetHash())) {
-        std::swap(blockA, blockB);
-    }
+// Returns a copy of `original` that differs only in nNonce and has a smaller hash.
+static CBlock SmallerHashCopy(const CBlock& original)
+{
+    CBlock copy = original;
+    do {
+        copy.nNonce++;
+    } while (!(copy.GetHash() < original.GetHash()));
+    return copy;
+}
+
+// A then B, same parent, equal work, hash(B) < hash(A): the first-seen tip A stays.
+// B is unrequested, so it is not stored or processed.
+BOOST_AUTO_TEST_CASE(acceptblock_equal_work_keeps_first_seen_tip)
+{
+    const CChainParams& chainparams = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = P2PKHFromKey(key);
+    lottery::GetRegistry().Reset();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+
+    const CBlock blockA = AssembleNextBlock(chainparams, script);
+    const CBlock blockB = SmallerHashCopy(blockA);
     BOOST_REQUIRE(blockB.GetHash() < blockA.GetHash());
     BOOST_REQUIRE(blockA.hashPrevBlock == blockB.hashPrevBlock);
     BOOST_REQUIRE(blockA.hashPrevBlock == chainActive.Tip()->GetBlockHash());
@@ -250,16 +263,144 @@ BOOST_AUTO_TEST_CASE(acceptblock_equal_work_smaller_hash_wins)
         BOOST_CHECK(GetBlockProof(*chainActive.Tip()) == arith_uint256(1));
     }
 
-    // Unrequested: AcceptBlock used to drop equal-work (nChainWork > tip).
     fNew = false;
     BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockB), false, &fNew));
-    BOOST_CHECK(fNew);
+    BOOST_CHECK(!fNew);
     {
         LOCK(cs_main);
-        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == hashB);
-        BOOST_CHECK(PreferLotteryFork(chainActive.Tip(), mapBlockIndex[hashA]));
-        BOOST_CHECK(chainActive.Tip()->nChainWork == mapBlockIndex[hashA]->nChainWork);
-        BOOST_CHECK(GetBlockProof(*chainActive.Tip()) == arith_uint256(1));
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == hashA);
+        BOOST_REQUIRE(mapBlockIndex.count(hashB));
+        BOOST_CHECK(!(mapBlockIndex[hashB]->nStatus & BLOCK_HAVE_DATA));
+        BOOST_CHECK(mapBlockIndex[hashB]->nChainWork == mapBlockIndex[hashA]->nChainWork);
+    }
+
+    // Even when the copy is processed (e.g. it was requested), the tip stays.
+    fNew = false;
+    BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockB), true, &fNew));
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == hashA);
+    }
+}
+
+// Block producer with attestation required: an equal-work copy of its own block
+// that carries the same valid signed commitments does not replace the tip.
+BOOST_AUTO_TEST_CASE(attested_producer_keeps_tip_against_equal_work_copy)
+{
+    const CChainParams& chainparams = GetParams();
+    CKey attestor;
+    attestor.MakeNewKey(true);
+    lottery::ResetAttestations();
+    lottery::SetAttestorKeyForTest(attestor);
+    lottery::SetAttestorPubForTest(attestor.GetPubKey());
+    BOOST_REQUIRE(lottery::RequireXAttestation());
+    BOOST_REQUIRE(lottery::IsBakedSeed());
+
+    CKey userKey;
+    userKey.MakeNewKey(true);
+    const CScript userScript = P2PKHFromKey(userKey);
+    const uint160 userId = lottery::IdFromScript(userScript);
+    std::vector<unsigned char> stamp;
+    BOOST_REQUIRE(lottery::SignAttestation(userId, "alice", stamp));
+    lottery::StoreAttestation(userId, "alice", stamp);
+    BOOST_REQUIRE(lottery::HasAttestation(userId));
+    lottery::GetRegistry().Reset();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+
+    const CScript producerScript = P2PKHFromKey(attestor);
+    const CBlock blockA = AssembleNextBlock(chainparams, producerScript);
+    const CBlock blockB = SmallerHashCopy(blockA);
+    const uint256 hashA = blockA.GetHash();
+    const uint256 hashB = blockB.GetHash();
+
+    int nextHeight = 0;
+    uint256 prevHash;
+    {
+        LOCK(cs_main);
+        nextHeight = chainActive.Height() + 1;
+        prevHash = chainActive.Tip()->GetBlockHash();
+    }
+    const CAmount subsidy = GetBlockSubsidy(nextHeight, chainparams.GetConsensus());
+    // The copy carries a coinbase that passes the attested lottery checks.
+    {
+        CValidationState state;
+        BOOST_REQUIRE(lottery::CheckLotteryCoinbase(blockB, nextHeight, prevHash,
+                                                    chainparams.GenesisBlock().nTime,
+                                                    chainparams.GetConsensus().nSubsidyHalvingInterval,
+                                                    subsidy, state));
+    }
+
+    bool fNew = false;
+    BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockA), true, &fNew));
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(chainActive.Tip()->GetBlockHash() == hashA);
+    }
+
+    fNew = false;
+    BOOST_CHECK(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockB), false, &fNew));
+    BOOST_CHECK(!fNew);
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == hashA);
+        BOOST_REQUIRE(mapBlockIndex.count(hashB));
+        BOOST_CHECK(!(mapBlockIndex[hashB]->nStatus & BLOCK_HAVE_DATA));
+    }
+
+    lottery::ResetAttestations();
+    lottery::SetAttestorPubForTest(CPubKey());
+    lottery::SetAttestorKeyForTest(CKey());
+    BOOST_CHECK(!lottery::RequireXAttestation());
+}
+
+// A stored equal-work sibling must not replace the active tip after the block
+// index is reloaded from disk.
+BOOST_AUTO_TEST_CASE(reload_keeps_tip_over_stored_equal_work_sibling)
+{
+    const CChainParams& chainparams = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = P2PKHFromKey(key);
+    lottery::GetRegistry().Reset();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+
+    const CBlock blockA = AssembleNextBlock(chainparams, script);
+    const CBlock blockB = SmallerHashCopy(blockA);
+    const uint256 hashA = blockA.GetHash();
+    const uint256 hashB = blockB.GetHash();
+
+    bool fNew = false;
+    BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockA), true, &fNew));
+    // Force-store the sibling so it is on disk alongside the tip.
+    BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(blockB), true, &fNew));
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(chainActive.Tip()->GetBlockHash() == hashA);
+        BOOST_REQUIRE(mapBlockIndex[hashB]->nStatus & BLOCK_HAVE_DATA);
+        BOOST_REQUIRE(mapBlockIndex[hashB]->IsValid(BLOCK_VALID_TRANSACTIONS));
+    }
+
+    FlushStateToDisk();
+    {
+        LOCK(cs_main);
+        UnloadBlockIndex();
+        BOOST_REQUIRE(LoadBlockIndex(chainparams));
+        BOOST_REQUIRE(LoadChainTip(chainparams));
+        BOOST_REQUIRE(chainActive.Tip()->GetBlockHash() == hashA);
+        // Loaded blocks are id 1; the restored tip is id 0, so a regression
+        // of that ranking is caught even when pointer order would keep the tip.
+        BOOST_CHECK_EQUAL(chainActive.Tip()->nSequenceId, 0);
+        BOOST_CHECK_EQUAL(mapBlockIndex[hashB]->nSequenceId, 1);
+        BOOST_CHECK(mapBlockIndex[hashB]->nStatus & BLOCK_HAVE_DATA);
+        BOOST_CHECK(mapBlockIndex[hashB]->nChainWork == chainActive.Tip()->nChainWork);
+    }
+    CValidationState state;
+    BOOST_REQUIRE(ActivateBestChain(state, chainparams));
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == hashA);
+        BOOST_CHECK_EQUAL(chainActive.Tip()->nSequenceId, 0);
+        BOOST_CHECK_EQUAL(mapBlockIndex[hashB]->nSequenceId, 1);
     }
 }
 

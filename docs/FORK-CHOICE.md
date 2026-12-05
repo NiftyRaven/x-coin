@@ -1,12 +1,12 @@
 # Fork choice (one paragraph, launch law)
 
-One height is one slot is one block. The first-drawn winner of `SHA256(parentHash || LE64(slot))` on the `XHB1` set may produce that block; every other drawn winner is a **payee on that same coinbase**, not a second producer. If two otherwise-valid blocks share a parent, keep the one whose **block hash is smaller**; equal work does not exist because there is no work. A node that already accepted a valid block for height `h` must not emit another. Competing blocks are not a subsidy tie — a tie is two **ids in one draw**, paid in one coinbase, remainder xferons and fees to the first winner by draw order (stable on coinbase txid).
+One height is one slot is one block. The first-drawn winner of `SHA256(parentHash || LE64(slot))` on the `XHB1` set may produce that block; every other drawn winner is a **payee on that same coinbase**, not a second producer. If two otherwise-valid blocks share a parent and the same chain work, keep the **first-seen** block, then break a leftover tie by pointer (Bitcoin's rule). A node that already accepted a valid block for height `h` must not emit another. Competing blocks are not a subsidy tie — a tie is two **ids in one draw**, paid in one coinbase, remainder xferons and fees to the first winner by draw order (stable on coinbase txid).
 
 ## What that forbids
 
 - Two coinbases for the same height on one chain.
 - Pool splits (`XPL1`, pool id, pool password). Gone. One lottery.
-- Treating “two nodes both think they won” as two blocks that later merge. They do not merge. Hash picks one. The loser’s coinbase dies.
+- Treating “two nodes both think they won” as two blocks that later merge. They do not merge. The first-seen block is kept. The other coinbase dies.
 
 ## What a tie actually is
 
@@ -29,7 +29,7 @@ else:
 ## Reorg rule (no PoW)
 
 Longest valid lottery chain wins.
-Same length, same parent: smaller `block.hash` wins.
+Same length, same parent: the first-seen block is kept.
 Do not require four peers to reorg (`nMinReorganizationPeers` must be 1 at launch or a lone seed cannot heal a bad tip).
 
 ## Seed
@@ -50,5 +50,5 @@ addnode=172.191.195.221:38443
 - Producer waits `SETTLE_SECONDS` (5) into the minute.
 - Only `winners[0]` emits.
 - If this height already has a block with data, do not emit.
-- `GetBlockProof` is 1. Longest chain wins. Same length: smaller block hash.
+- `GetBlockProof` is 1. Most chain work wins. Same work: the first-seen block is kept, then pointer.
 - No pools.
