@@ -14,6 +14,7 @@
 #include <miner.h>
 #include <validation.h>
 #include <utiltime.h>
+#include <pow.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -159,6 +160,31 @@ BOOST_AUTO_TEST_CASE(block_time_must_sit_in_height_slot)
     CValidationState tooNewSlot;
     BOOST_CHECK(!lottery::CheckBlockTime(height, slotStart + 60, genesis, now, false, tooNewSlot));
     BOOST_CHECK_EQUAL(tooNewSlot.GetRejectReason(), "bad-lottery-slot-time");
+}
+
+BOOST_AUTO_TEST_CASE(catchup_template_time_clamps_into_past_slot)
+{
+    // Mainnet 2026-11-17: tip 94646, seed offline ~16h. The next template must
+    // still carry a time inside height 94647's slot, and peers must accept it.
+    const int64_t genesis = 1789197360;
+    const int height = 94647;
+    const int64_t slotStart = lottery::SlotStartTime(height, genesis);
+    BOOST_CHECK_EQUAL(slotStart, genesis + (int64_t)height * 60);
+    const int64_t wallNow = slotStart + 16 * 3600;
+    const int64_t mtp = slotStart - 6 * 60;
+
+    CValidationState unclamped;
+    BOOST_CHECK(!lottery::CheckBlockTime(height, wallNow, genesis, wallNow, false, unclamped));
+    BOOST_CHECK_EQUAL(unclamped.GetRejectReason(), "bad-lottery-slot-time");
+
+    const int64_t t = lottery::ClampTimeToSlot(height, genesis, wallNow, mtp);
+    BOOST_CHECK_EQUAL(t, slotStart + 59);
+    BOOST_CHECK(t > mtp);
+    CValidationState clamped;
+    BOOST_CHECK(lottery::CheckBlockTime(height, t, genesis, wallNow, false, clamped));
+
+    // In real time the clamp is a no-op.
+    BOOST_CHECK_EQUAL(lottery::ClampTimeToSlot(height, genesis, slotStart + 7, mtp), slotStart + 7);
 }
 
 BOOST_AUTO_TEST_CASE(clock_advance_cannot_mint_many_future_slots)
@@ -488,6 +514,141 @@ BOOST_AUTO_TEST_CASE(baked_seed_block_sig_binds_height_and_set)
     BOOST_CHECK(!lottery::VerifySeedBlockSig(other.GetPubKey(), 1, prev, ids, sig));
     CKey empty;
     lottery::SetAttestorKeyForTest(empty);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+struct LotteryMainOutageSetup : public TestingSetup {
+    LotteryMainOutageSetup() : TestingSetup(CBaseChainParams::MAIN)
+    {
+        passetsdb = new CAssetsDB(1 << 20, true);
+    }
+    ~LotteryMainOutageSetup()
+    {
+        SetMockTime(0);
+        lottery::GetRegistry().Reset();
+        lottery::ResetAttestations();
+        lottery::SetAttestorPubForTest(CPubKey());
+        lottery::SetAttestorKeyForTest(CKey());
+        lottery::SetBakedSeedForTest(false);
+        delete passetsdb;
+        passetsdb = nullptr;
+    }
+};
+
+BOOST_FIXTURE_TEST_SUITE(outage_drill_tests, LotteryMainOutageSetup)
+
+static void MineToTarget(CBlock& block, const Consensus::Params& consensus)
+{
+    while (!CheckProofOfWork(block.GetHash(), block.nBits, consensus))
+        ++block.nNonce;
+}
+
+static void ArmSeedProducer(CKey& attestor, CScript& producerScript, CScript& userScript)
+{
+    attestor.MakeNewKey(true);
+    lottery::ResetAttestations();
+    lottery::SetAttestorKeyForTest(attestor);
+    lottery::SetAttestorPubForTest(attestor.GetPubKey());
+    BOOST_REQUIRE(lottery::RequireXAttestation());
+    BOOST_REQUIRE(lottery::IsBakedSeed());
+
+    CKey userKey;
+    userKey.MakeNewKey(true);
+    userScript = P2PKHFromKey(userKey);
+    const uint160 userId = lottery::IdFromScript(userScript);
+    std::vector<unsigned char> stamp;
+    BOOST_REQUIRE(lottery::SignAttestation(userId, "alice", stamp));
+    lottery::StoreAttestation(userId, "alice", stamp);
+    producerScript = P2PKHFromKey(attestor);
+}
+
+static CBlock ProduceNextOrFail(const CChainParams& chainparams, const CScript& script, bool expectOk)
+{
+    CBlock assembled;
+    std::unique_ptr<CBlockTemplate> tmpl;
+    try {
+        LOCK(cs_main);
+        tmpl = BlockAssembler(chainparams).CreateNewBlock(script);
+    } catch (const std::exception&) {
+        BOOST_REQUIRE(!expectOk);
+        return assembled;
+    }
+    if (!tmpl) {
+        BOOST_REQUIRE(!expectOk);
+        return assembled;
+    }
+    BOOST_REQUIRE(expectOk);
+    assembled = tmpl->block;
+    unsigned int extraNonce = 0;
+    {
+        LOCK(cs_main);
+        IncrementExtraNonce(&assembled, chainActive.Tip(), extraNonce);
+    }
+    MineToTarget(assembled, chainparams.GetConsensus());
+    return assembled;
+}
+
+// After a multi-minute gap, an unclamped wall-clock template is rejected
+// (the 1.0.28 CreateNewBlock path). The 1.0.29 path clamps into the next
+// height's slot, ProcessNewBlock accepts the blocks, and the chain catches
+// up to real time without a hand fix. Catch-up pacing is CATCHUP_SPACING_MS.
+BOOST_AUTO_TEST_CASE(producer_recovers_after_multi_minute_gap)
+{
+    BOOST_CHECK_EQUAL(lottery::CATCHUP_SPACING_MS, 2000);
+
+    const CChainParams& chainparams = GetParams();
+    BOOST_REQUIRE_EQUAL(chainparams.NetworkIDString(), CBaseChainParams::MAIN);
+    BOOST_REQUIRE(!chainparams.MineBlocksOnDemand());
+
+    const int64_t genesis = chainparams.GenesisBlock().nTime;
+    CKey attestor;
+    CScript producerScript, userScript;
+    ArmSeedProducer(attestor, producerScript, userScript);
+
+    // Build three blocks in real time (inside height 1..3 slots).
+    for (int h = 1; h <= 3; ++h) {
+        SetMockTime(lottery::SlotStartTime(h, genesis) + 10);
+        lottery::GetRegistry().Reset();
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+        CBlock block = ProduceNextOrFail(chainparams, producerScript, true);
+        BOOST_CHECK_EQUAL(block.nTime, GetTime());
+        bool fNew = false;
+        BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(block), true, &fNew));
+        LOCK(cs_main);
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), h);
+    }
+
+    // Outage: clock jumps five minutes. Next height is 4; wall time is in slot 8.
+    const int64_t wallAfterGap = lottery::SlotStartTime(8, genesis) + 10;
+    SetMockTime(wallAfterGap);
+    lottery::GetRegistry().Reset();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+
+    CValidationState unclamped;
+    BOOST_CHECK(!lottery::CheckBlockTime(4, wallAfterGap, genesis, wallAfterGap, false, unclamped));
+    BOOST_CHECK_EQUAL(unclamped.GetRejectReason(), "bad-lottery-slot-time");
+
+    const int startHeight = 3;
+    const int catchUpTo = 8;
+    for (int h = startHeight + 1; h <= catchUpTo; ++h) {
+        lottery::GetRegistry().Reset();
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+        CBlock block = ProduceNextOrFail(chainparams, producerScript, true);
+        const int64_t slotStart = lottery::SlotStartTime(h, genesis);
+        BOOST_CHECK_GE(block.nTime, slotStart);
+        BOOST_CHECK_LT(block.nTime, slotStart + lottery::SLOT_SECONDS);
+        CValidationState ok;
+        BOOST_CHECK(lottery::CheckBlockTime(h, block.nTime, genesis, wallAfterGap, false, ok));
+        bool fNew = false;
+        BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(block), true, &fNew));
+        LOCK(cs_main);
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), h);
+    }
+    {
+        LOCK(cs_main);
+        BOOST_CHECK_EQUAL(chainActive.Height(), catchUpTo);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
