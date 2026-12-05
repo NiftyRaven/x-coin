@@ -1,6 +1,7 @@
 #include "wallettests.h"
 
 #include "qt/ravenamountfield.h"
+#include "qt/assetsdialog.h"
 #include "qt/callback.h"
 #include "qt/optionsmodel.h"
 #include "qt/platformstyle.h"
@@ -23,6 +24,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QFrame>
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -191,6 +193,17 @@ void TestGUI()
     QVERIFY(!optInRBF->isHidden());
     QCOMPARE(optInRBF->isChecked(), walletModel.getDefaultWalletRbf());
     QCOMPARE(walletModel.getDefaultWalletRbf(), false);
+
+    // Transfer Assets shows the box too while its fee section is hidden (custom fees off, the default)
+    optionsModel.setData(optionsModel.index(OptionsModel::CustomFeeFeatures, 0), false);
+    AssetsDialog assetsDialog(platformStyle.get());
+    assetsDialog.setModel(&walletModel);
+    QCheckBox* assetRBF = assetsDialog.findChild<QCheckBox*>("optInRBF");
+    QVERIFY(assetRBF);
+    QFrame* assetFeeFrame = assetsDialog.findChild<QFrame*>("frameFee");
+    QVERIFY(assetFeeFrame && !assetFeeFrame->isVisibleTo(&assetsDialog));
+    QVERIFY(assetRBF->isVisibleTo(&assetsDialog));
+    QCOMPARE(assetRBF->isChecked(), walletModel.getDefaultWalletRbf());
 
     // Send two transactions, and verify they are added to transaction list.
     TransactionTableModel* transactionTableModel = walletModel.getTransactionTableModel();
