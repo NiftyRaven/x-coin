@@ -15,8 +15,14 @@
 #include <validation.h>
 #include <utiltime.h>
 #include <pow.h>
+#include <thread>
+#include <atomic>
+#include <wallet/wallet.h>
+#include <wallet/test/wallet_test_fixture.h>
 
 #include <boost/test/unit_test.hpp>
+
+extern CWallet* pwalletMain;
 
 static CScript P2PKHFromKey(const CKey& key)
 {
@@ -648,6 +654,163 @@ BOOST_AUTO_TEST_CASE(producer_recovers_after_multi_minute_gap)
     {
         LOCK(cs_main);
         BOOST_CHECK_EQUAL(chainActive.Height(), catchUpTo);
+    }
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// Live ProducerThread outage drill (MAIN params, throwaway test attestor).
+// Must fail on 07689146 (stays 1 slot behind) and pass after the latch fix.
+struct QaMainWalletSetup : public WalletTestingSetup {
+    QaMainWalletSetup() : WalletTestingSetup(CBaseChainParams::MAIN)
+    {
+        passetsdb = new CAssetsDB(1 << 20, true);
+    }
+    ~QaMainWalletSetup()
+    {
+        lottery::StopProducer();
+        vpwallets.clear();
+        SetMockTime(0);
+        lottery::GetRegistry().Reset();
+        lottery::ResetAttestations();
+        lottery::SetAttestorPubForTest(CPubKey());
+        lottery::SetAttestorKeyForTest(CKey());
+        delete passetsdb;
+        passetsdb = nullptr;
+    }
+};
+
+BOOST_FIXTURE_TEST_SUITE(qa_outage_live, QaMainWalletSetup)
+
+BOOST_AUTO_TEST_CASE(qa_live_producer_outage)
+{
+    const CChainParams& chainparams = GetParams();
+    BOOST_REQUIRE_EQUAL(chainparams.NetworkIDString(), CBaseChainParams::MAIN);
+    BOOST_REQUIRE(!chainparams.MineBlocksOnDemand());
+    const int64_t genesis = chainparams.GenesisBlock().nTime;
+    const int64_t gapMin = 6;
+
+    CKey attestor;
+    attestor.MakeNewKey(true);
+    lottery::ResetAttestations();
+    lottery::SetAttestorKeyForTest(attestor);
+    lottery::SetAttestorPubForTest(attestor.GetPubKey());
+    BOOST_REQUIRE(lottery::IsBakedSeed());
+
+    CKey userKey;
+    userKey.MakeNewKey(true);
+    const CScript userScript = P2PKHFromKey(userKey);
+    const uint160 userId = lottery::IdFromScript(userScript);
+    std::vector<unsigned char> stamp;
+    BOOST_REQUIRE(lottery::SignAttestation(userId, "alice", stamp));
+    lottery::StoreAttestation(userId, "alice", stamp);
+
+    BOOST_REQUIRE(pwalletMain);
+    vpwallets.push_back(pwalletMain);
+    {
+        LOCK(pwalletMain->cs_wallet);
+        pwalletMain->TopUpKeyPool();
+    }
+    const CScript producerScript = P2PKHFromKey(attestor);
+
+    for (int h = 1; h <= 3; ++h) {
+        SetMockTime(lottery::SlotStartTime(h, genesis) + 10);
+        lottery::GetRegistry().Reset();
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+        std::unique_ptr<CBlockTemplate> tmpl;
+        {
+            LOCK(cs_main);
+            tmpl = BlockAssembler(chainparams).CreateNewBlock(producerScript);
+        }
+        BOOST_REQUIRE(tmpl);
+        CBlock block = tmpl->block;
+        unsigned int extraNonce = 0;
+        {
+            LOCK(cs_main);
+            IncrementExtraNonce(&block, chainActive.Tip(), extraNonce);
+        }
+        BOOST_REQUIRE(ProcessNewBlock(chainparams, std::make_shared<const CBlock>(block), true, nullptr));
+    }
+
+    // Outage of gapMin minutes. Mock time then advances at real speed and
+    // the real ProducerThread runs.
+    const int64_t mockStart = lottery::SlotStartTime(3, genesis) + 10 + gapMin * 60;
+    const int64_t realStart = GetTimeMillis();
+    std::atomic<bool> stopClock(false);
+    SetMockTime(mockStart);
+    std::thread clockThread([&]() {
+        while (!stopClock.load()) {
+            SetMockTime(mockStart + (GetTimeMillis() - realStart) / 1000);
+            MilliSleep(50);
+        }
+    });
+    struct StopLive {
+        std::atomic<bool>* stop;
+        std::thread* clock;
+        ~StopLive()
+        {
+            lottery::StopProducer();
+            stop->store(true);
+            if (clock->joinable())
+                clock->join();
+        }
+    } guard{&stopClock, &clockThread};
+
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true));
+    lottery::StartProducer(chainparams);
+
+    const int64_t limitMs = 120 * 1000;
+    int lastH = 3;
+    int64_t lastHb = 0;
+    int64_t caughtUpMs = -1;
+    int rtBlocks = 0;
+    int lastBehind = -1;
+    std::vector<int> behindHist;
+    while (GetTimeMillis() - realStart < limitMs) {
+        if (GetTimeMillis() - lastHb > 5000) {
+            lottery::GetRegistry().Heartbeat(userScript, GetTime(), "alice", 0, true);
+            lastHb = GetTimeMillis();
+        }
+        int h = 0;
+        int64_t blockTime = 0;
+        {
+            LOCK(cs_main);
+            h = chainActive.Height();
+            blockTime = chainActive.Tip()->GetBlockTime();
+        }
+        if (h != lastH) {
+            BOOST_REQUIRE_EQUAL(h, lastH + 1);
+            const int64_t curSlot = lottery::SlotFromTime(GetTime());
+            const int64_t blockSlot = lottery::SlotFromHeight(h, genesis);
+            const int behind = (int)(curSlot - blockSlot);
+            const int64_t slotStart = lottery::SlotStartTime(h, genesis);
+            BOOST_CHECK_GE(blockTime, slotStart);
+            BOOST_CHECK_LT(blockTime, slotStart + lottery::SLOT_SECONDS);
+            behindHist.push_back(behind);
+            lastBehind = behind;
+            if (behind == 0 && caughtUpMs < 0)
+                caughtUpMs = GetTimeMillis() - realStart;
+            if (behind == 0)
+                ++rtBlocks;
+            lastH = h;
+            if (rtBlocks >= 2)
+                break;
+        }
+        MilliSleep(20);
+    }
+
+    BOOST_REQUIRE_MESSAGE(caughtUpMs >= 0,
+                          "slots_behind never returned to 0 (still "
+                          + std::to_string(lastBehind) + " behind, height "
+                          + std::to_string(lastH) + ")");
+    BOOST_REQUIRE_GE(rtBlocks, 2);
+    // After the first real-time block, later blocks must also be real-time.
+    bool seenZero = false;
+    for (int b : behindHist) {
+        if (b == 0)
+            seenZero = true;
+        if (seenZero)
+            BOOST_CHECK_EQUAL(b, 0);
     }
 }
 

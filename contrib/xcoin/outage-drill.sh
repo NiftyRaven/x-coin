@@ -14,9 +14,25 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-REPO="${REPO:-/workspace/crypto-audit/x-coin}"
-if [[ ! -d "$REPO/.git" && -d "$ROOT/../../crypto-audit/x-coin/.git" ]]; then
-  REPO="$(cd "$ROOT/../../crypto-audit/x-coin" && pwd)"
+if [[ -z "${REPO:-}" ]]; then
+  # contrib/xcoin/outage-drill.sh -> repo root is ../..
+  if [[ -f "$ROOT/../../src/lottery.cpp" ]]; then
+    REPO="$(cd "$ROOT/../.." && pwd)"
+  else
+    d="$ROOT"
+    REPO=""
+    for _ in 1 2 3 4 5 6 7 8; do
+      if [[ -f "$d/src/lottery.cpp" ]]; then
+        REPO="$d"
+        break
+      fi
+      d="$(cd "$d/.." && pwd)"
+    done
+    if [[ -z "$REPO" ]]; then
+      echo "set REPO to the x-coin checkout" >&2
+      exit 1
+    fi
+  fi
 fi
 cd "$REPO"
 
@@ -71,7 +87,7 @@ fi
 DRILL_LOG="${DRILL_LOG:-$ROOT/outage-drill-tests.log}"
 set +e
 "$TEST_RAVEN" --log_level=test_suite \
-  --run_test=outage_drill_tests,lottery_security_tests,lottery_fork_tests \
+  --run_test=outage_drill_tests,lottery_security_tests,lottery_fork_tests,qa_outage_live \
   >"$DRILL_LOG" 2>&1
 RC=$?
 set -e

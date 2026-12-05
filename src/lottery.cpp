@@ -1732,13 +1732,8 @@ static bool ProduceOneBlock(const CChainParams& chainparams)
             return false;
         unsigned int extra = 0;
         IncrementExtraNonce(pblock, pindexPrev, extra);
-        if (!chainparams.MineBlocksOnDemand()) {
-            const int nHeight = pindexPrev->nHeight + 1;
-            pblock->nTime = ClampTimeToSlot(nHeight,
-                                            chainparams.GenesisBlock().nTime,
-                                            GetTime(),
-                                            pindexPrev->GetMedianTimePast());
-        }
+        // CreateNewBlock already clamped nTime; IncrementExtraNonce does not
+        // change it.
     }
 
     std::shared_ptr<const CBlock> shared = std::make_shared<const CBlock>(*pblock);
@@ -1905,7 +1900,11 @@ static void ProducerThread(const CChainParams& chainparams)
             if (IsBakedSeed() || GetRegistry().LocalId() == draw.winners[0]) {
                 if (ProduceOneBlock(chainparams)) {
                     lastProducedSlot = slot;
-                    lastProducedWallMinute = GetTime() / 60;
+                    // Catch-up blocks must not arm the real-time latch.
+                    // If they do, the current slot's block waits a minute,
+                    // misses its slot, and the chain stays one slot behind.
+                    if (slot >= currentSlot)
+                        lastProducedWallMinute = GetTime() / 60;
                     lastProducedMillis = GetTimeMillis();
                 }
             }
