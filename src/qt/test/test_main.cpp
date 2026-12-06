@@ -12,6 +12,7 @@
 #include "util.h"
 #include "uritests.h"
 #include "compattests.h"
+#include "shortcuttests.h"
 
 #ifdef ENABLE_WALLET
 #include "paymentservertests.h"
@@ -50,6 +51,22 @@ extern void noui_connect();
 // This is all you need to run all the tests
 int main(int argc, char *argv[])
 {
+    // Desktop-shortcut checks do not need the wallet harness. The rest of
+    // this suite is still skipped below until it is adapted to the new UI.
+    {
+#if defined(WIN32)
+        _putenv_s("QT_QPA_PLATFORM", "minimal");
+#else
+        setenv("QT_QPA_PLATFORM", "minimal", 0);
+#endif
+        static int shortcut_argc = 1;
+        static const char* shortcut_argv = "xcoin-qt-test";
+        QApplication shortcutApp(shortcut_argc, const_cast<char**>(&shortcut_argv));
+        ShortcutTests shortcutTests;
+        if (QTest::qExec(&shortcutTests) != 0)
+            return 1;
+    }
+
     return 0; //~~ The QT UI has had major changes made to it.  This test suite needs to be re-written/adapted to the new changes.  Until then, just return true so that make check passes for auto-build-testing.
     SetupEnvironment();
     SetupNetworking();

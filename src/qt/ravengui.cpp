@@ -547,6 +547,12 @@ void RavenGUI::createActions()
     discordAction->setStatusTip(tr("Open the X Coin community Discord"));
     discordAction->setToolTip(tr("Open https://discord.gg/FP7mYtBpxm"));
 
+    if (GUIUtil::DesktopShortcutSupported()) {
+        createDesktopShortcutAction = new QAction(tr("Create desktop shortcut"), this);
+        createDesktopShortcutAction->setStatusTip(tr("Create or refresh an X Coin shortcut on the desktop"));
+        connect(createDesktopShortcutAction, SIGNAL(triggered()), this, SLOT(createDesktopShortcutClicked()));
+    }
+
     connect(quitAction, SIGNAL(triggered()), qApp, SLOT(quit()));
     connect(aboutAction, SIGNAL(triggered()), this, SLOT(aboutClicked()));
     connect(aboutQtAction, SIGNAL(triggered()), qApp, SLOT(aboutQt()));
@@ -605,6 +611,8 @@ void RavenGUI::createMenuBar()
         file->addAction(usedReceivingAddressesAction);
         file->addSeparator();
     }
+    if (createDesktopShortcutAction)
+        file->addAction(createDesktopShortcutAction);
     file->addAction(quitAction);
 
     QMenu *settings = appMenuBar->addMenu(tr("&Wallet"));
@@ -656,6 +664,43 @@ void RavenGUI::createMenuBar()
     help->addSeparator();
     help->addAction(aboutAction);
     help->addAction(aboutQtAction);
+}
+
+void RavenGUI::runCreateDesktopShortcut(bool notifySuccess)
+{
+    QString error;
+    if (!GUIUtil::CreateApplicationDesktopShortcut(error)) {
+        if (error.isEmpty())
+            error = tr("Could not create the desktop shortcut.");
+        QMessageBox::warning(this, tr(PACKAGE_NAME), error);
+        return;
+    }
+    if (notifySuccess)
+        QMessageBox::information(this, tr(PACKAGE_NAME), tr("Desktop shortcut created."));
+}
+
+void RavenGUI::offerDesktopShortcut()
+{
+    // -min and a wallet-less start leave the flag unset so a later normal launch can ask.
+    if (!GUIUtil::DesktopShortcutSupported() || !enableWallet || gArgs.GetBoolArg("-min", false))
+        return;
+    if (GUIUtil::GetDesktopShortcutAsked())
+        return;
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this,
+        tr(PACKAGE_NAME),
+        tr("Add an X Coin shortcut to your desktop?"),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    GUIUtil::SetDesktopShortcutAsked();
+    if (answer == QMessageBox::Yes)
+        runCreateDesktopShortcut(false);
+}
+
+void RavenGUI::createDesktopShortcutClicked()
+{
+    runCreateDesktopShortcut(true);
 }
 
 void RavenGUI::createToolBars()

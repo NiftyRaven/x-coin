@@ -170,6 +170,32 @@ namespace GUIUtil
     bool GetStartOnSystemStartup();
     bool SetStartOnSystemStartup(bool fAutoStart);
 
+    /** True where a desktop shortcut can be created (Windows and Linux). */
+    bool DesktopShortcutSupported();
+
+    /** "X Coin.lnk" or "xcoin.desktop", with a testnet suffix when needed. Empty when unsupported. */
+    QString DesktopShortcutFileName();
+
+    /** desktopDir joined with DesktopShortcutFileName(). Empty when unsupported. */
+    fs::path DesktopShortcutPath(const fs::path& desktopDir);
+
+    /** QSettings key fDesktopShortcutAsked. */
+    bool GetDesktopShortcutAsked();
+    void SetDesktopShortcutAsked();
+
+    /**
+     * Create or refresh the shortcut for exePath inside desktopDir.
+     * A directory, symlink, or file that is not this shortcut is left unchanged.
+     * errorMessage is set when this returns false.
+     */
+    bool CreateDesktopShortcut(const fs::path& desktopDir, const QString& exePath, QString& errorMessage);
+
+    /** Shortcut on the user desktop for QCoreApplication::applicationFilePath(). */
+    bool CreateApplicationDesktopShortcut(QString& errorMessage);
+
+    /** Quote one argv token for IShellLink::SetArguments (CommandLineToArgvW). */
+    QString QuoteWindowsArg(const QString& arg);
+
     /* Convert QString to OS specific boost path through UTF-8 */
     fs::path qstringToBoostPath(const QString &path);
 

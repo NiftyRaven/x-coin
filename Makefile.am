@@ -232,6 +232,7 @@ endif
 dist_noinst_SCRIPTS = autogen.sh
 
 EXTRA_DIST = $(DIST_SHARE) test/functional/test_runner.py test/functional $(DIST_CONTRIB) $(DIST_DOCS) $(WINDOWS_PACKAGING) $(OSX_PACKAGING) $(BIN_CHECKS)
+EXTRA_DIST += $(top_srcdir)/share/pixmaps/xcoin.png $(top_srcdir)/share/pixmaps/xcoin128.png
 
 EXTRA_DIST += \
     test/util/xcoin-util-test.py \
@@ -306,6 +307,16 @@ endif
 
 clean-docs:
 	rm -rf doc/doxygen
+
+# Install the X Coin pixmap so Icon=xcoin resolves after `make install`,
+# and so desktop shortcuts can also find ../share/pixmaps/xcoin.png.
+install-data-local:
+	$(MKDIR_P) "$(DESTDIR)$(datadir)/pixmaps"
+	$(INSTALL_DATA) "$(top_srcdir)/share/pixmaps/xcoin.png" "$(DESTDIR)$(datadir)/pixmaps/xcoin.png"
+	$(INSTALL_DATA) "$(top_srcdir)/share/pixmaps/xcoin128.png" "$(DESTDIR)$(datadir)/pixmaps/xcoin128.png"
+
+uninstall-local:
+	-rm -f "$(DESTDIR)$(datadir)/pixmaps/xcoin.png" "$(DESTDIR)$(datadir)/pixmaps/xcoin128.png"
 
 clean-local: clean-docs
 	rm -rf coverage_percent.txt test_xcoin.coverage/ total.coverage/ test/tmp/ cache/ $(OSX_APP)

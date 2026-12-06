@@ -30,6 +30,8 @@ mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/plugins" "$STAGE/docs"
 install -m 0644 "$ROOT/contrib/xcoin/xcoin.conf" "$STAGE/xcoin.conf"
 
 install -m 0755 "$QT" "$STAGE/bin/xcoin-qt"
+install -m 0644 "$ROOT/share/pixmaps/xcoin.png" "$STAGE/bin/xcoin.png"
+install -m 0644 "$ROOT/share/pixmaps/xcoin.png" "$STAGE/xcoin.png"
 install -m 0755 "$DAEMON" "$STAGE/bin/xcoind"
 install -m 0755 "$CLI" "$STAGE/bin/xcoin-cli"
 if [[ -x "$TX" ]]; then
@@ -270,6 +272,7 @@ Name=X Coin Wallet
 Comment=X Coin (XFER) real wallet — not practice. Double-click "X Coin Wallet" if this shortcut is not trusted yet.
 Exec="./X Coin Wallet"
 Path=.
+Icon=xcoin.png
 Terminal=false
 Categories=Finance;
 EOF
@@ -280,6 +283,7 @@ Name=X Coin Practice Wallet
 Comment=Isolated -regtest practice. Window title says [regtest]. Never writes the main ledger.
 Exec="./X Coin Practice Wallet"
 Path=.
+Icon=xcoin.png
 Terminal=false
 Categories=Finance;
 EOF

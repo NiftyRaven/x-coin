@@ -15,7 +15,7 @@ To install:
 
 If you build yourself, you will either need to modify the paths in
 the .desktop file or copy or symlink your xcoin-qt binary to `/usr/bin`
-and the `../../share/pixmaps/raven128.png` to `/usr/share/pixmaps`
+and `../../share/pixmaps/xcoin.png` (and optionally `xcoin128.png`) to `/usr/share/pixmaps`
 
 xcoin-qt.protocol (KDE)
 

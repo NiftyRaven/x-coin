@@ -257,6 +257,8 @@ install -p %{SOURCE100} %{buildroot}%{_datadir}/pixmaps/raven.svg
 %{_bindir}/convert -resize 64x64 %{buildroot}%{_datadir}/pixmaps/raven256.png %{buildroot}%{_datadir}/pixmaps/raven64.xpm
 %{_bindir}/convert -resize 128x128 %{buildroot}%{_datadir}/pixmaps/raven256.png %{buildroot}%{_datadir}/pixmaps/raven128.xpm
 %{_bindir}/convert %{buildroot}%{_datadir}/pixmaps/raven256.png %{buildroot}%{_datadir}/pixmaps/raven256.xpm
+install -p share/pixmaps/xcoin.png %{buildroot}%{_datadir}/pixmaps/xcoin.png
+install -p share/pixmaps/xcoin128.png %{buildroot}%{_datadir}/pixmaps/xcoin128.png
 touch %{buildroot}%{_datadir}/pixmaps/*.png -r %{SOURCE100}
 touch %{buildroot}%{_datadir}/pixmaps/*.xpm -r %{SOURCE100}
 
@@ -272,12 +274,12 @@ Comment[tr]=Raven, eşten eşe kriptografik sanal para birimi
 Exec=xcoin-qt %u
 Terminal=false
 Type=Application
-Icon=raven128
+Icon=xcoin
 MimeType=x-scheme-handler/raven;
 Categories=Office;Finance;
 EOF
 # change touch date when modifying desktop
-touch -a -m -t 201511100546 %{buildroot}%{_datadir}/applications/raven-core.desktop
+touch -a -m -t 202612052300 %{buildroot}%{_datadir}/applications/raven-core.desktop
 %{_bindir}/desktop-file-validate %{buildroot}%{_datadir}/applications/raven-core.desktop
 
 # KDE protocol - change the touch timestamp if modifying
