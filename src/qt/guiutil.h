@@ -183,12 +183,6 @@ namespace GUIUtil
     bool GetDesktopShortcutAsked();
     void SetDesktopShortcutAsked();
 
-    /** Body of the Linux X-Coin.desktop file. Empty when exePath cannot be used. */
-    QString LinuxDesktopEntryText(const QString& exePath);
-
-    /** True when text is a desktop file written by LinuxDesktopEntryText. */
-    bool LinuxDesktopEntryIsOurs(const QString& text);
-
     /**
      * Create or refresh the shortcut for exePath inside desktopDir.
      * A directory, symlink, or file that is not this shortcut is left unchanged.

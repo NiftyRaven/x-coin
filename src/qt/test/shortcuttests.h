@@ -15,7 +15,6 @@ class ShortcutTests : public QObject
 private Q_SLOTS:
     void shortcutPath();
     void askedFlag();
-    void linuxDesktopEntryText();
     void linuxShortcutFiles();
 };
 

@@ -681,7 +681,8 @@ void RavenGUI::runCreateDesktopShortcut(bool notifySuccess)
 
 void RavenGUI::offerDesktopShortcut()
 {
-    if (!GUIUtil::DesktopShortcutSupported())
+    // -min and a wallet-less start leave the flag unset so a later normal launch can ask.
+    if (!GUIUtil::DesktopShortcutSupported() || !enableWallet || gArgs.GetBoolArg("-min", false))
         return;
     if (GUIUtil::GetDesktopShortcutAsked())
         return;

@@ -37,8 +37,6 @@
 #include "shlwapi.h"
 #endif
 
-#include <boost/scoped_array.hpp>
-
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
@@ -52,10 +50,8 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QLineEdit>
-#include <QSaveFile>
 #include <QSettings>
 #include <QStringList>
-#include <QTemporaryFile>
 #include <QTextDocument> // for Qt::mightBeRichText
 #include <QThread>
 #include <QMouseEvent>
@@ -65,7 +61,6 @@
 #include <QStandardPaths>
 #endif
 
-#include <exception>
 #include <string>
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 0, 0)
@@ -621,7 +616,100 @@ bool ToolTipToRichTextFilter::eventFilter(QObject *obj, QEvent *evt)
     return QObject::eventFilter(obj, evt);
 }
 
+static QString QuoteExecToken(const QString& arg)
+{
+    QString out = QStringLiteral("\"");
+    for (int i = 0; i < arg.size(); ++i) {
+        const QChar c = arg.at(i);
+        if (c == QLatin1Char('\\') || c == QLatin1Char('"') || c == QLatin1Char('`') || c == QLatin1Char('$'))
+            out += QLatin1Char('\\');
+        out += c;
+    }
+    return out + QLatin1Char('"');
+}
+
+static QString JoinQuotedArgs(const QStringList& args)
+{
+    QString line;
+    for (int i = 0; i < args.size(); ++i)
+        line += (i ? QStringLiteral(" ") : QString()) + QuoteExecToken(args.at(i));
+    return line;
+}
+
+// -min for startup only, plus -testnet/-regtest and -datadir when one is set.
+static QStringList ShortcutLaunchArgs(bool fMinimized)
+{
+    QStringList args;
+    if (fMinimized)
+        args << QStringLiteral("-min");
+    args << QString::fromStdString(strprintf("-testnet=%d", gArgs.GetBoolArg("-testnet", false) ? 1 : 0));
+    args << QString::fromStdString(strprintf("-regtest=%d", gArgs.GetBoolArg("-regtest", false) ? 1 : 0));
+    const std::string dir = gArgs.GetArg("-datadir", "");
+    if (!dir.empty())
+        args << QString::fromStdString(std::string("-datadir=") + dir);
+    return args;
+}
+
 #ifdef WIN32
+struct ShellCom {
+    IShellLink* psl;
+    IPersistFile* ppf;
+    ShellCom() : psl(nullptr), ppf(nullptr) {
+        CoInitialize(nullptr);
+        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLink, reinterpret_cast<void**>(&psl))))
+            psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf));
+    }
+    ~ShellCom() {
+        if (ppf) ppf->Release();
+        if (psl) psl->Release();
+        CoUninitialize();
+    }
+    bool ok() const { return psl && ppf; }
+};
+
+static bool WriteShellLink(const fs::path& linkPath, const QString& exePath, const QString& arguments, int nShowCmd)
+{
+    ShellCom com;
+    if (!com.ok())
+        return false;
+    const QString exe = QDir::toNativeSeparators(QFileInfo(exePath).absoluteFilePath());
+    const QString dir = QDir::toNativeSeparators(QFileInfo(exe).absolutePath());
+#ifdef UNICODE
+    const std::wstring e = exe.toStdWString(), d = dir.toStdWString(), a = arguments.toStdWString();
+    com.psl->SetPath(e.c_str());
+    com.psl->SetWorkingDirectory(d.c_str());
+    com.psl->SetArguments(a.c_str());
+    com.psl->SetIconLocation(e.c_str(), 0);
+#else
+    const QByteArray e = exe.toLocal8Bit(), d = dir.toLocal8Bit(), a = arguments.toLocal8Bit();
+    com.psl->SetPath(e.constData());
+    com.psl->SetWorkingDirectory(d.constData());
+    com.psl->SetArguments(a.constData());
+    com.psl->SetIconLocation(e.constData(), 0);
+#endif
+    com.psl->SetShowCmd(nShowCmd);
+    const std::wstring wide = boostPathToQString(linkPath).toStdWString();
+    return SUCCEEDED(com.ppf->Save(wide.c_str(), TRUE));
+}
+
+static bool ShellLinkIsOurs(const fs::path& linkPath, const QString& exeFileName)
+{
+    ShellCom com;
+    const std::wstring wide = boostPathToQString(linkPath).toStdWString();
+    if (!com.ok() || FAILED(com.ppf->Load(wide.c_str(), STGM_READ)))
+        return false;
+    TCHAR target[MAX_PATH];
+    target[0] = 0;
+    if (FAILED(com.psl->GetPath(target, MAX_PATH, nullptr, SLGP_RAWPATH)))
+        return false;
+#ifdef UNICODE
+    const QString name = QFileInfo(QString::fromWCharArray(target)).fileName();
+#else
+    const QString name = QFileInfo(QString::fromLocal8Bit(target)).fileName();
+#endif
+    return name.compare(exeFileName, Qt::CaseInsensitive) == 0;
+}
+
 fs::path static StartupShortcutPath()
 {
     std::string chain = ChainNameFromCommandLine();
@@ -642,71 +730,49 @@ bool SetStartOnSystemStartup(bool fAutoStart)
 {
     // If the shortcut exists already, remove it for updating
     fs::remove(StartupShortcutPath());
-
-    if (fAutoStart)
-    {
-        CoInitialize(nullptr);
-
-        // Get a pointer to the IShellLink interface.
-        IShellLink* psl = nullptr;
-        HRESULT hres = CoCreateInstance(CLSID_ShellLink, nullptr,
-            CLSCTX_INPROC_SERVER, IID_IShellLink,
-            reinterpret_cast<void**>(&psl));
-
-        if (SUCCEEDED(hres))
-        {
-            // Get the current executable path
-            TCHAR pszExePath[MAX_PATH];
-            GetModuleFileName(nullptr, pszExePath, sizeof(pszExePath));
-
-            // Start client minimized
-            QString strArgs = "-min";
-            // Set -testnet /-regtest options
-            strArgs += QString::fromStdString(strprintf(" -testnet=%d -regtest=%d", gArgs.GetBoolArg("-testnet", false), gArgs.GetBoolArg("-regtest", false)));
-
-#ifdef UNICODE
-            boost::scoped_array<TCHAR> args(new TCHAR[strArgs.length() + 1]);
-            // Convert the QString to TCHAR*
-            strArgs.toWCharArray(args.get());
-            // Add missing '\0'-termination to string
-            args[strArgs.length()] = '\0';
-#endif
-
-            // Set the path to the shortcut target
-            psl->SetPath(pszExePath);
-            PathRemoveFileSpec(pszExePath);
-            psl->SetWorkingDirectory(pszExePath);
-            psl->SetShowCmd(SW_SHOWMINNOACTIVE);
-#ifndef UNICODE
-            psl->SetArguments(strArgs.toStdString().c_str());
-#else
-            psl->SetArguments(args.get());
-#endif
-
-            // Query IShellLink for the IPersistFile interface for
-            // saving the shortcut in persistent storage.
-            IPersistFile* ppf = nullptr;
-            hres = psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf));
-            if (SUCCEEDED(hres))
-            {
-                WCHAR pwsz[MAX_PATH];
-                // Ensure that the string is ANSI.
-                MultiByteToWideChar(CP_ACP, 0, StartupShortcutPath().string().c_str(), -1, pwsz, MAX_PATH);
-                // Save the link by calling IPersistFile::Save.
-                hres = ppf->Save(pwsz, TRUE);
-                ppf->Release();
-                psl->Release();
-                CoUninitialize();
-                return true;
-            }
-            psl->Release();
-        }
-        CoUninitialize();
+    if (!fAutoStart)
+        return true;
+    TCHAR buf[MAX_PATH];
+    if (!GetModuleFileName(nullptr, buf, MAX_PATH))
         return false;
-    }
-    return true;
+#ifdef UNICODE
+    const QString exe = QString::fromWCharArray(buf);
+#else
+    const QString exe = QString::fromLocal8Bit(buf);
+#endif
+    return WriteShellLink(StartupShortcutPath(), exe, JoinQuotedArgs(ShortcutLaunchArgs(true)), SW_SHOWMINNOACTIVE);
 }
 #elif defined(Q_OS_LINUX)
+
+static bool WriteDesktopEntry(const fs::path& dest, const QString& name, const QString& exePath, const QStringList& args)
+{
+    const QString exe = QFileInfo(exePath).absoluteFilePath();
+    if (exe.isEmpty() || exe.contains(QLatin1Char('\n')) || exe.contains(QLatin1Char('\r')))
+        return false;
+    fs::ofstream out(dest, std::ios_base::out | std::ios_base::trunc);
+    if (!out.good())
+        return false;
+    out << "[Desktop Entry]\nType=Application\nName=" << name.toStdString()
+        << "\nExec=" << (QuoteExecToken(exe) + QLatin1Char(' ') + JoinQuotedArgs(args)).toStdString()
+        << "\nPath=" << QFileInfo(exe).absolutePath().toStdString()
+        << "\nIcon=" << exe.toStdString()
+        << "\nTerminal=false\nHidden=false\nX-XCoin-Desktop-Shortcut=true\n";
+    out.close();
+    const QString qdest = boostPathToQString(dest);
+    const QFile::Permissions perms = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner |
+        QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther;
+    return QFile::setPermissions(qdest, perms) && (QFile::permissions(qdest) & QFile::ExeOwner);
+}
+
+static bool DesktopFileIsOurs(const fs::path& path, const QString& exeFileName)
+{
+    QFile file(boostPathToQString(path));
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 0 || file.size() > 16384)
+        return false;
+    const QByteArray body = file.readAll();
+    return body.contains("X-XCoin-Desktop-Shortcut=true") ||
+        (body.contains("[Desktop Entry]") && body.contains("Exec=") && body.contains(exeFileName.toUtf8()));
+}
 
 // Follow the Desktop Application Autostart Spec:
 // http://standards.freedesktop.org/autostart-spec/autostart-spec-latest.html
@@ -749,35 +815,21 @@ bool GetStartOnSystemStartup()
 
 bool SetStartOnSystemStartup(bool fAutoStart)
 {
-    if (!fAutoStart)
+    if (!fAutoStart) {
         fs::remove(GetAutostartFilePath());
-    else
-    {
-        char pszExePath[MAX_PATH+1];
-        ssize_t r = readlink("/proc/self/exe", pszExePath, sizeof(pszExePath) - 1);
-        if (r == -1)
-            return false;
-        pszExePath[r] = '\0';
-
-        fs::create_directories(GetAutostartDir());
-
-        fs::ofstream optionFile(GetAutostartFilePath(), std::ios_base::out|std::ios_base::trunc);
-        if (!optionFile.good())
-            return false;
-        std::string chain = ChainNameFromCommandLine();
-        // Write a raven.desktop file to the autostart directory:
-        optionFile << "[Desktop Entry]\n";
-        optionFile << "Type=Application\n";
-        if (chain == CBaseChainParams::MAIN)
-            optionFile << "Name=Raven\n";
-        else
-            optionFile << strprintf("Name=Raven (%s)\n", chain);
-        optionFile << "Exec=" << pszExePath << strprintf(" -min -testnet=%d -regtest=%d\n", gArgs.GetBoolArg("-testnet", false), gArgs.GetBoolArg("-regtest", false));
-        optionFile << "Terminal=false\n";
-        optionFile << "Hidden=false\n";
-        optionFile.close();
+        return true;
     }
-    return true;
+    char buf[MAX_PATH + 1];
+    const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n == -1)
+        return false;
+    buf[n] = '\0';
+    fs::create_directories(GetAutostartDir());
+    const std::string chain = ChainNameFromCommandLine();
+    const QString name = (chain == CBaseChainParams::MAIN)
+        ? QStringLiteral("Raven")
+        : QString::fromStdString(strprintf("Raven (%s)", chain));
+    return WriteDesktopEntry(GetAutostartFilePath(), name, QString::fromLocal8Bit(buf), ShortcutLaunchArgs(true));
 }
 
 
@@ -874,288 +926,29 @@ bool SetStartOnSystemStartup(bool fAutoStart) { return false; }
 #endif
 
 static const char DESKTOP_SHORTCUT_ASKED_KEY[] = "fDesktopShortcutAsked";
-static const char DESKTOP_SHORTCUT_MARKER[] = "X-XCoin-Desktop-Shortcut=true";
-static const qint64 DESKTOP_SHORTCUT_MAX_BYTES = 16384;
 
 static QString shortcutFailedMessage()
 {
     return QObject::tr("Could not create the desktop shortcut.");
 }
 
-static QString desktopMissingMessage()
-{
-    return QObject::tr("Could not find the desktop folder.");
-}
-
-static QString unrelatedShortcutMessage(const fs::path& path)
-{
-    return QObject::tr("A file named %1 is already on the desktop and is not an X Coin shortcut.")
-        .arg(boostPathToQString(path.filename()));
-}
-
-static QString desktopUnsupportedMessage()
-{
-    return QObject::tr("Desktop shortcuts are not available on this system.");
-}
-
-static bool exePathUsable(const QString& exePath, QString& absoluteOut)
-{
-    if (exePath.trimmed().isEmpty())
-        return false;
-    if (exePath.contains(QLatin1Char('\n')) || exePath.contains(QLatin1Char('\r')) || exePath.contains(QChar(0)))
-        return false;
-    const QFileInfo info(exePath);
-    if (info.fileName().isEmpty())
-        return false;
-    absoluteOut = info.absoluteFilePath();
-    if (absoluteOut.contains(QLatin1Char('\n')) || absoluteOut.contains(QLatin1Char('\r')) || absoluteOut.contains(QChar(0)))
-        return false;
-    const QFileInfo absolute(absoluteOut);
-    return !absolute.fileName().isEmpty() && !absolute.absolutePath().isEmpty();
-}
-
-static QString quoteExecArg(const QString& arg)
-{
-    QString out;
-    out.reserve(arg.size() + 2);
-    out += QLatin1Char('"');
-    for (int i = 0; i < arg.size(); ++i) {
-        const QChar c = arg.at(i);
-        if (c == QLatin1Char('\\') || c == QLatin1Char('"') || c == QLatin1Char('`') || c == QLatin1Char('$'))
-            out += QLatin1Char('\\');
-        out += c;
-    }
-    out += QLatin1Char('"');
-    return out;
-}
-
-static QString escapeDesktopValue(const QString& value)
-{
-    QString out;
-    out.reserve(value.size());
-    for (int i = 0; i < value.size(); ++i) {
-        const QChar c = value.at(i);
-        if (c == QLatin1Char('\\'))
-            out += QStringLiteral("\\\\");
-        else if (c == QLatin1Char('\n'))
-            out += QStringLiteral("\\n");
-        else
-            out += c;
-    }
-    return out;
-}
-
-/** 1 = ours, 0 = absent, 2 = present but not ours, -1 = unreadable, -2 = Windows shell link to inspect. */
-static int existingShortcutKind(const fs::path& path)
+/** 1 = absent or ours, 0 = leave the path alone, -1 = could not tell. */
+static int MayReplaceShortcut(const fs::path& path, const QString& exeFileName)
 {
     boost::system::error_code ec;
     const fs::file_status st = fs::symlink_status(path, ec);
-    // Boost 1.83 reports a missing path with both file_not_found and an error code.
     if (st.type() == fs::file_not_found)
-        return 0;
-    if (ec || st.type() == fs::status_error)
-        return -1;
-    if (fs::is_symlink(st) || !fs::is_regular_file(st))
-        return 2;
-
-#if defined(Q_OS_LINUX)
-    QFile file(boostPathToQString(path));
-    if (!file.open(QIODevice::ReadOnly))
-        return -1;
-    const qint64 size = file.size();
-    if (size < 0 || size > DESKTOP_SHORTCUT_MAX_BYTES)
-        return 2;
-    const QByteArray bytes = file.readAll();
-    if (size > 0 && static_cast<qint64>(bytes.size()) != size)
-        return -1;
-    return LinuxDesktopEntryIsOurs(QString::fromUtf8(bytes)) ? 1 : 2;
-#elif defined(WIN32)
-    return -2; // Caller inspects the shell link.
+        return 1;
+    if (ec || st.type() == fs::status_error || fs::is_symlink(st) || !fs::is_regular_file(st))
+        return (st.type() == fs::status_error || ec) ? -1 : 0;
+#if defined(WIN32)
+    return ShellLinkIsOurs(path, exeFileName) ? 1 : 0;
+#elif defined(Q_OS_LINUX)
+    return DesktopFileIsOurs(path, exeFileName) ? 1 : 0;
 #else
-    return 2;
+    Q_UNUSED(exeFileName);
+    return 0;
 #endif
-}
-
-#ifdef WIN32
-class ScopedCom
-{
-public:
-    ScopedCom() : hr(CoInitialize(nullptr)) {}
-    ~ScopedCom()
-    {
-        if (SUCCEEDED(hr))
-            CoUninitialize();
-    }
-    bool ready() const { return SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE; }
-    HRESULT hr;
-};
-
-static int inspectWindowsShortcut(const fs::path& path, const QString& absoluteExe)
-{
-    ScopedCom com;
-    if (!com.ready())
-        return -1;
-
-    IShellLinkW* psl = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
-        IID_IShellLinkW, reinterpret_cast<void**>(&psl));
-    if (FAILED(hr) || psl == nullptr)
-        return -1;
-
-    IPersistFile* ppf = nullptr;
-    hr = psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf));
-    if (FAILED(hr) || ppf == nullptr) {
-        psl->Release();
-        return -1;
-    }
-
-    const std::wstring wide = boostPathToQString(path).toStdWString();
-    hr = ppf->Load(wide.c_str(), STGM_READ);
-    if (FAILED(hr)) {
-        ppf->Release();
-        psl->Release();
-        return 0;
-    }
-
-    bool ours = false;
-    WCHAR desc[1024];
-    desc[0] = 0;
-    if (SUCCEEDED(psl->GetDescription(desc, 1024))) {
-        if (QString::fromWCharArray(desc).trimmed() == QStringLiteral("X Coin"))
-            ours = true;
-    }
-    if (!ours) {
-        WCHAR target[MAX_PATH];
-        target[0] = 0;
-        WIN32_FIND_DATAW findData = {};
-        if (SUCCEEDED(psl->GetPath(target, MAX_PATH, &findData, SLGP_RAWPATH))) {
-            const QString targetName = QFileInfo(QString::fromWCharArray(target)).fileName();
-            const QString exeName = QFileInfo(absoluteExe).fileName();
-            if (!exeName.isEmpty() && targetName.compare(exeName, Qt::CaseInsensitive) == 0)
-                ours = true;
-        }
-    }
-
-    ppf->Release();
-    psl->Release();
-    return ours ? 1 : 0;
-}
-
-static bool saveWindowsShortcut(const QString& linkPath, const QString& absoluteExe, QString& errorMessage)
-{
-    ScopedCom com;
-    if (!com.ready()) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    IShellLinkW* psl = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
-        IID_IShellLinkW, reinterpret_cast<void**>(&psl));
-    if (FAILED(hr) || psl == nullptr) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    const std::wstring exe = QDir::toNativeSeparators(absoluteExe).toStdWString();
-    const std::wstring dir = QDir::toNativeSeparators(QFileInfo(absoluteExe).absolutePath()).toStdWString();
-    const std::wstring desc = QStringLiteral("X Coin").toStdWString();
-    const bool fieldsOk = SUCCEEDED(psl->SetPath(exe.c_str()))
-        && SUCCEEDED(psl->SetWorkingDirectory(dir.c_str()))
-        && SUCCEEDED(psl->SetIconLocation(exe.c_str(), 0))
-        && SUCCEEDED(psl->SetDescription(desc.c_str()))
-        && SUCCEEDED(psl->SetShowCmd(SW_SHOWNORMAL));
-    if (!fieldsOk) {
-        psl->Release();
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    IPersistFile* ppf = nullptr;
-    hr = psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf));
-    if (FAILED(hr) || ppf == nullptr) {
-        psl->Release();
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    const std::wstring wideLink = linkPath.toStdWString();
-    hr = ppf->Save(wideLink.c_str(), TRUE);
-    ppf->Release();
-    psl->Release();
-    if (FAILED(hr)) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    return true;
-}
-
-static bool placeWindowsShortcut(const fs::path& desktopDir, const fs::path& dest, const QString& absoluteExe, QString& errorMessage)
-{
-    QTemporaryFile tmp(QDir(boostPathToQString(desktopDir)).filePath(QStringLiteral("xcoin-shortcut-XXXXXX.tmp")));
-    tmp.setAutoRemove(true);
-    if (!tmp.open()) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    const QString tmpPath = QDir::toNativeSeparators(tmp.fileName());
-    tmp.close();
-
-    if (!saveWindowsShortcut(tmpPath, absoluteExe, errorMessage))
-        return false;
-
-    const std::wstring from = tmpPath.toStdWString();
-    const std::wstring to = QDir::toNativeSeparators(boostPathToQString(dest)).toStdWString();
-    if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    tmp.setAutoRemove(false);
-    return true;
-}
-#endif
-
-#if defined(Q_OS_LINUX)
-static bool writeLinuxDesktopFile(const fs::path& dest, const QString& exePath, QString& errorMessage)
-{
-    const QString text = LinuxDesktopEntryText(exePath);
-    if (text.isEmpty()) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    const QString destText = boostPathToQString(dest);
-    QSaveFile file(destText);
-    if (!file.open(QIODevice::WriteOnly)) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file.write(bytes) != bytes.size()) {
-        file.cancelWriting();
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    if (!file.commit()) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-
-    const QFile::Permissions perms =
-        QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner |
-        QFile::ReadGroup | QFile::ExeGroup |
-        QFile::ReadOther | QFile::ExeOther;
-    if (!QFile::setPermissions(destText, perms) || !(QFile::permissions(destText) & QFile::ExeOwner)) {
-        errorMessage = shortcutFailedMessage();
-        return false;
-    }
-    return true;
-}
-#endif
-
-bool DesktopShortcutSupported()
-{
-    return !DesktopShortcutFileName().isEmpty();
 }
 
 QString DesktopShortcutFileName()
@@ -1169,6 +962,11 @@ QString DesktopShortcutFileName()
 #endif
 }
 
+bool DesktopShortcutSupported()
+{
+    return !DesktopShortcutFileName().isEmpty();
+}
+
 fs::path DesktopShortcutPath(const fs::path& desktopDir)
 {
     const QString name = DesktopShortcutFileName();
@@ -1179,8 +977,7 @@ fs::path DesktopShortcutPath(const fs::path& desktopDir)
 
 bool GetDesktopShortcutAsked()
 {
-    QSettings settings;
-    return settings.value(QString::fromLatin1(DESKTOP_SHORTCUT_ASKED_KEY), false).toBool();
+    return QSettings().value(QString::fromLatin1(DESKTOP_SHORTCUT_ASKED_KEY), false).toBool();
 }
 
 void SetDesktopShortcutAsked()
@@ -1190,124 +987,48 @@ void SetDesktopShortcutAsked()
     settings.sync();
 }
 
-QString LinuxDesktopEntryText(const QString& exePath)
-{
-    QString absolute;
-    if (!exePathUsable(exePath, absolute))
-        return QString();
-
-    const QString dir = QFileInfo(absolute).absolutePath();
-    QString text;
-    text += QStringLiteral("[Desktop Entry]\n");
-    text += QStringLiteral("Type=Application\n");
-    text += QStringLiteral("Name=X Coin\n");
-    text += QStringLiteral("Exec=") + quoteExecArg(absolute) + QLatin1Char('\n');
-    text += QStringLiteral("Path=") + escapeDesktopValue(dir) + QLatin1Char('\n');
-    text += QStringLiteral("Icon=") + escapeDesktopValue(absolute) + QLatin1Char('\n');
-    text += QStringLiteral("Terminal=false\n");
-    text += QLatin1String(DESKTOP_SHORTCUT_MARKER);
-    text += QLatin1Char('\n');
-    return text;
-}
-
-bool LinuxDesktopEntryIsOurs(const QString& text)
-{
-    bool header = false;
-    bool marker = false;
-    const QStringList lines = text.split(QLatin1Char('\n'));
-    for (int i = 0; i < lines.size(); ++i) {
-        const QString line = lines.at(i).trimmed();
-        if (line == QStringLiteral("[Desktop Entry]"))
-            header = true;
-        else if (line == QLatin1String(DESKTOP_SHORTCUT_MARKER))
-            marker = true;
-    }
-    return header && marker;
-}
-
 bool CreateDesktopShortcut(const fs::path& desktopDir, const QString& exePath, QString& errorMessage)
 {
     errorMessage.clear();
-    try {
-        if (!DesktopShortcutSupported()) {
-            errorMessage = desktopUnsupportedMessage();
-            return false;
-        }
-
-        QString absoluteExe;
-        if (!exePathUsable(exePath, absoluteExe)) {
-            errorMessage = shortcutFailedMessage();
-            return false;
-        }
-
-        boost::system::error_code ec;
-        if (!fs::is_directory(desktopDir, ec) || ec) {
-            errorMessage = desktopMissingMessage();
-            return false;
-        }
-
-        const fs::path dest = DesktopShortcutPath(desktopDir);
-        if (dest.empty()) {
-            errorMessage = shortcutFailedMessage();
-            return false;
-        }
-
-        const int kind = existingShortcutKind(dest);
-        if (kind < 0 && kind != -2) {
-            errorMessage = shortcutFailedMessage();
-            return false;
-        }
-#if defined(WIN32)
-        int windowsKind = kind;
-        if (kind == -2) {
-            // Regular file. Read it as a shell link before replacing anything.
-            windowsKind = inspectWindowsShortcut(dest, absoluteExe);
-        }
-        if (windowsKind < 0) {
-            errorMessage = shortcutFailedMessage();
-            return false;
-        }
-        if (windowsKind == 2 || (kind == -2 && windowsKind == 0)) {
-            errorMessage = unrelatedShortcutMessage(dest);
-            return false;
-        }
-        return placeWindowsShortcut(desktopDir, dest, absoluteExe, errorMessage);
-#elif defined(Q_OS_LINUX)
-        if (kind < 0) {
-            errorMessage = shortcutFailedMessage();
-            return false;
-        }
-        if (kind == 2) {
-            errorMessage = unrelatedShortcutMessage(dest);
-            return false;
-        }
-        return writeLinuxDesktopFile(dest, absoluteExe, errorMessage);
-#else
-        errorMessage = desktopUnsupportedMessage();
-        return false;
-#endif
-    } catch (const std::exception&) {
-        if (errorMessage.isEmpty())
-            errorMessage = shortcutFailedMessage();
+    if (!DesktopShortcutSupported()) {
+        errorMessage = QObject::tr("Desktop shortcuts are not available on this system.");
         return false;
     }
+    const QString exeName = QFileInfo(exePath).fileName();
+    boost::system::error_code ec;
+    if (exeName.isEmpty() || !fs::is_directory(desktopDir, ec) || ec) {
+        errorMessage = exeName.isEmpty() ? shortcutFailedMessage() : QObject::tr("Could not find the desktop folder.");
+        return false;
+    }
+    const fs::path dest = DesktopShortcutPath(desktopDir);
+    const int kind = MayReplaceShortcut(dest, exeName);
+    if (kind <= 0) {
+        errorMessage = kind == 0
+            ? QObject::tr("A file named %1 is already on the desktop and is not an X Coin shortcut.").arg(DesktopShortcutFileName())
+            : shortcutFailedMessage();
+        return false;
+    }
+#if defined(WIN32)
+    const bool wrote = WriteShellLink(dest, exePath, JoinQuotedArgs(ShortcutLaunchArgs(false)), SW_SHOWNORMAL);
+#elif defined(Q_OS_LINUX)
+    const bool wrote = WriteDesktopEntry(dest, QStringLiteral("X Coin"), exePath, ShortcutLaunchArgs(false));
+#else
+    const bool wrote = false;
+#endif
+    if (!wrote)
+        errorMessage = shortcutFailedMessage();
+    return wrote;
 }
 
 bool CreateApplicationDesktopShortcut(QString& errorMessage)
 {
-    errorMessage.clear();
-    if (!DesktopShortcutSupported()) {
-        errorMessage = desktopUnsupportedMessage();
-        return false;
-    }
-
 #if QT_VERSION < 0x050000
     const QString desktop = QDesktopServices::storageLocation(QDesktopServices::DesktopLocation);
 #else
     const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
 #endif
     if (desktop.isEmpty()) {
-        errorMessage = desktopMissingMessage();
+        errorMessage = QObject::tr("Could not find the desktop folder.");
         return false;
     }
     return CreateDesktopShortcut(qstringToBoostPath(desktop), QCoreApplication::applicationFilePath(), errorMessage);
