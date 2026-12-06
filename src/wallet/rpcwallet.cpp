@@ -26,6 +26,7 @@
 #include "utilmoneystr.h"
 #include "wallet/coincontrol.h"
 #include "wallet/feebumper.h"
+#include "wallet/sweep.h"
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h"
 
@@ -3523,6 +3524,136 @@ extern UniValue removeprunedfunds(const JSONRPCRequest& request);
 extern UniValue importmulti(const JSONRPCRequest& request);
 extern UniValue rescanblockchain(const JSONRPCRequest& request);
 
+static UniValue SweepPlanToJSON(const CSweepPlan& plan, bool preview, const std::vector<uint256>& txids)
+{
+    UniValue batches(UniValue::VARR);
+    for (const CSweepBatch& batch : plan.batches) {
+        UniValue row(UniValue::VOBJ);
+        row.push_back(Pair("inputs", (int)batch.inputs.size()));
+        row.push_back(Pair("input_amount", ValueFromAmount(batch.inputValue)));
+        row.push_back(Pair("fee", ValueFromAmount(batch.fee)));
+        row.push_back(Pair("result", ValueFromAmount(batch.result)));
+        row.push_back(Pair("change", ValueFromAmount(batch.change)));
+        row.push_back(Pair("destination", batch.destination));
+        if (!batch.changeAddress.empty() && batch.change > 0)
+            row.push_back(Pair("change_address", batch.changeAddress));
+        batches.push_back(row);
+    }
+    UniValue ids(UniValue::VARR);
+    for (const uint256& id : txids)
+        ids.push_back(id.GetHex());
+
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("preview", preview));
+    CAmount change = 0;
+    for (const CSweepBatch& batch : plan.batches)
+        change += batch.change;
+    ret.push_back(Pair("inputs", plan.InputCount()));
+    ret.push_back(Pair("input_amount", ValueFromAmount(plan.InputValue())));
+    ret.push_back(Pair("fee", ValueFromAmount(plan.Fee())));
+    ret.push_back(Pair("change", ValueFromAmount(change)));
+    ret.push_back(Pair("result", ValueFromAmount(plan.Result())));
+    ret.push_back(Pair("transactions", (int)plan.batches.size()));
+    ret.push_back(Pair("note", plan.note));
+    ret.push_back(Pair("batches", batches));
+    ret.push_back(Pair("txids", ids));
+    return ret;
+}
+
+static UniValue RunSweep(CWallet* pwallet, SweepMode mode, const std::string& from, const std::string& to, bool preview)
+{
+    LOCK2(cs_main, pwallet->cs_wallet);
+    CSweepPlan plan = PlanSweep(*pwallet, mode, from, to);
+    if (!plan.ok)
+        throw JSONRPCError(RPC_WALLET_ERROR, plan.error.empty() ? "Could not build that sweep" : plan.error);
+    if (preview)
+        return SweepPlanToJSON(plan, true, {});
+    if (pwallet->GetBroadcastTransactions() && !g_connman)
+        throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+    EnsureWalletIsUnlocked(pwallet);
+    std::vector<uint256> txids;
+    std::string err;
+    if (!CommitSweep(*pwallet, plan, txids, err))
+        throw JSONRPCError(RPC_WALLET_ERROR, err.empty() ? "Send failed" : err);
+    return SweepPlanToJSON(plan, false, txids);
+}
+
+UniValue sendallfromaddress(const JSONRPCRequest& request)
+{
+    CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
+        throw std::runtime_error(
+            "sendallfromaddress \"from_address\" \"to_address\" ( preview )\n"
+            "\nSpend every unlocked XFER output on from_address, including dust, and send the\n"
+            "remainder to to_address. The fee is taken from the amount. Asset outputs are\n"
+            "not spent. If the transaction would exceed the standard size it is split, and\n"
+            "any change goes to a fresh address instead of back to from_address.\n"
+            "Pass preview as true to see the input count, fee, and result without signing.\n"
+            + HelpRequiringPassphrase(pwallet) +
+            "\nArguments:\n"
+            "1. \"from_address\"   (string, required) Address whose XFER outputs are swept.\n"
+            "2. \"to_address\"     (string, required) Destination address.\n"
+            "3. preview            (boolean, optional, default=false) Return the plan only.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"inputs\": n,            (numeric) XFER outputs spent\n"
+            "  \"input_amount\": x.xxx,  (numeric) Sum of those outputs\n"
+            "  \"fee\": x.xxx,           (numeric) Fee taken from the amount\n"
+            "  \"result\": x.xxx,        (numeric) What the destination receives\n"
+            "  \"transactions\": n,      (numeric) Batches required\n"
+            "  \"txids\": [\"hex\", ...] (array) Empty when preview is true\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("sendallfromaddress", "\"from\" \"to\" true")
+            + HelpExampleCli("sendallfromaddress", "\"from\" \"to\"")
+        );
+
+    ObserveSafeMode();
+    const bool preview = request.params.size() > 2 && request.params[2].get_bool();
+    return RunSweep(pwallet, SWEEP_SEND_ALL, request.params[0].get_str(), request.params[1].get_str(), preview);
+}
+
+UniValue consolidatexfer(const JSONRPCRequest& request)
+{
+    CWallet* const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() > 2)
+        throw std::runtime_error(
+            "consolidatexfer ( \"from_address\" preview )\n"
+            "\nMerge XFER outputs into one output per batch on a fresh address of this wallet.\n"
+            "Every address that is spent is spent in full (dust included). Asset outputs are\n"
+            "not touched. Omit from_address to consolidate every fragmented address. A large\n"
+            "set is split so each transaction stays under the standard size.\n"
+            "Pass preview as true to see the input count, fee, and result without signing.\n"
+            + HelpRequiringPassphrase(pwallet) +
+            "\nArguments:\n"
+            "1. \"from_address\"   (string, optional) Only this address. Omit for every fragmented address.\n"
+            "2. preview            (boolean, optional, default=false) Return the plan only.\n"
+            "\nResult: same shape as sendallfromaddress.\n"
+            "\nExamples:\n"
+            + HelpExampleCli("consolidatexfer", "")
+            + HelpExampleCli("consolidatexfer", "\"address\" true")
+        );
+
+    ObserveSafeMode();
+    std::string from;
+    bool preview = false;
+    if (request.params.size() > 0 && !request.params[0].isNull()) {
+        if (request.params[0].isBool())
+            preview = request.params[0].get_bool();
+        else
+            from = request.params[0].get_str();
+    }
+    if (request.params.size() > 1 && !request.params[1].isNull())
+        preview = request.params[1].get_bool();
+    return RunSweep(pwallet, SWEEP_CONSOLIDATE, from, std::string(), preview);
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                        actor (function)           argNames
     //  --------------------- ------------------------    -----------------------  ----------
@@ -3572,6 +3703,8 @@ static const CRPCCommand commands[] =
     { "wallet",             "sendmany",                 &sendmany,                 {"fromaccount","amounts","minconf","comment","subtractfeefrom", "conf_target","estimate_mode"} },
     { "wallet",             "sendtoaddress",            &sendtoaddress,            {"address","amount","comment","comment_to","subtractfeefromamount", "conf_target","estimate_mode"} },
     { "wallet",             "sendfromaddress",          &sendfromaddress,          {"from_address","address","amount","comment","comment_to","subtractfeefromamount", "conf_target","estimate_mode"} },
+    { "wallet",             "sendallfromaddress",       &sendallfromaddress,       {"from_address","to_address","preview"} },
+    { "wallet",             "consolidatexfer",          &consolidatexfer,          {"from_address","preview"} },
     { "wallet",             "setaccount",               &setaccount,               {"address","account"} },
     { "wallet",             "settxfee",                 &settxfee,                 {"amount"} },
     { "wallet",             "signmessage",              &signmessage,              {"address","message"} },

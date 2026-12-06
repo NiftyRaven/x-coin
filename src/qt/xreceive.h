@@ -27,6 +27,7 @@ public:
 
 private Q_SLOTS:
     void onCopy();
+    void onShowQr();
     void onNewAddress();
     void onUseName();
     void onInvoiceClicked();

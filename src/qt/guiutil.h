@@ -275,6 +275,17 @@ namespace GUIUtil
     /** Dark wallet theme for QProgressDialog (wallet load / rescan). */
     void styleDarkProgressDialog(QProgressDialog* dialog);
 
+    /** Small fading note. Stays put when motion is turned off. */
+    void ShowToast(QWidget* parent, const QString& text);
+    /**
+     * Short slide-in card. title is one line, body is the amount and block.
+     * No sound. The whole notice is gone within 1.5 seconds.
+     */
+    void ShowNoticeCard(QWidget* parent, const QString& title, const QString& body);
+    /** One quiet opacity pulse. Does nothing if the widget already has an effect. */
+    void PulseWidget(QWidget* widget);
+    bool UiMotionEnabled();
+
 } // namespace GUIUtil
 
 #endif // RAVEN_QT_GUIUTIL_H

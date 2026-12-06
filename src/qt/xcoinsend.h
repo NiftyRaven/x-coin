@@ -40,9 +40,17 @@ void ClearCoinSelection();
  * Confirm and send amountText XFER to an already-resolved address.
  * When coin control is on, spends CoinControlDialog's current selection.
  * When it is off, leaves automatic selection.
+ * The confirm dialog shows the fee and change from the transaction that will be signed.
  */
 Outcome SendResolved(QWidget* parent, WalletModel* model, const QString& resolvedAddress,
                      const QString& displayName, const QString& amountText, bool coinControl);
+
+/** Sweep every unlocked XFER output on one address, dust included. */
+void OpenSendAll(QWidget* parent, WalletModel* model);
+/** Merge fragmented XFER outputs into fresh addresses. Asset outputs stay put. */
+void OpenConsolidate(QWidget* parent, WalletModel* model);
+
+bool ResolveHandlesEnabled();
 
 } // namespace xcoinsend
 

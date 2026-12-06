@@ -52,6 +52,7 @@ public:
         Listen,                 // bool
         CustomFeeFeatures,      // bool
         DarkModeEnabled,        // bool
+        LotteryWinNotice,       // bool
         OptionIDRowCount,
     };
 
@@ -78,6 +79,8 @@ public:
     bool getCoinControlFeatures() const { return fCoinControlFeatures; }
     bool getCustomFeeFeatures() const { return fCustomFeeFeatures; }
     bool getDarkModeEnabled() const { return fDarkModeEnabled; }
+    /** In-app lottery notice. Desktop notification (and any sound it makes) stays off when the tray icon is hidden. */
+    bool getLotteryWinNotice() const { return fLotteryWinNotice; }
     const QString& getOverriddenByCommandLine() { return strOverriddenByCommandLine; }
 
     /* Restart flag helper */
@@ -99,6 +102,7 @@ private:
     /** RVN START*/
     bool fCustomFeeFeatures;
     bool fDarkModeEnabled;
+    bool fLotteryWinNotice;
     /** RVN END*/
     /* settings that were overridden by command-line */
     QString strOverriddenByCommandLine;

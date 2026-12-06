@@ -83,7 +83,14 @@ extern double NSAppKitVersionNumber;
 #endif
 #endif
 
+#include <QEasingCurve>
+#include <QFrame>
 #include <QGraphicsDropShadowEffect>
+#include <QGraphicsOpacityEffect>
+#include <QLabel>
+#include <QPropertyAnimation>
+#include <QTimer>
+#include <QVBoxLayout>
 #include "guiconstants.h"
 #include "platformstyle.h"
 
@@ -1085,6 +1092,96 @@ QString FormatXCoinPeerLine(int nLaunchSeed, int nPublic)
     if (nPublic == 1)
         return QString::fromUtf8("Connected to 1 public node");
     return QString("Connected to %1 public nodes").arg(nPublic);
+}
+
+bool UiMotionEnabled()
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("xui/motion"), true).toBool();
+}
+
+void ShowToast(QWidget* parent, const QString& text)
+{
+    if (!parent || text.isEmpty())
+        return;
+    QLabel* toast = new QLabel(text, parent);
+    toast->setObjectName(QStringLiteral("xToast"));
+    toast->setAlignment(Qt::AlignCenter);
+    toast->setStyleSheet(QStringLiteral(
+        "QLabel#xToast { background: #111111; color: #fafafa; border: 1px solid #ffffff; "
+        "padding: 10px 16px; font-weight: 600; }"));
+    toast->adjustSize();
+    const int x = qMax(8, (parent->width() - toast->width()) / 2);
+    const int y = qMax(8, parent->height() - toast->height() - 24);
+    toast->move(x, y);
+    toast->show();
+    toast->raise();
+    if (UiMotionEnabled()) {
+        QGraphicsOpacityEffect* effect = new QGraphicsOpacityEffect(toast);
+        toast->setGraphicsEffect(effect);
+        QPropertyAnimation* anim = new QPropertyAnimation(effect, "opacity", toast);
+        anim->setDuration(220);
+        anim->setStartValue(0.0);
+        anim->setEndValue(1.0);
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+    QTimer::singleShot(1400, toast, &QLabel::deleteLater);
+}
+
+void ShowNoticeCard(QWidget* parent, const QString& title, const QString& body)
+{
+    if (!parent || (title.isEmpty() && body.isEmpty()))
+        return;
+    QFrame* card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("xNotice"));
+    card->setStyleSheet(QStringLiteral(
+        "QFrame#xNotice { background: #0a0a0a; color: #fafafa; border: 1px solid #ffffff; }"
+        "QLabel#xNoticeTitle { color: #a1a1aa; font-size: 11px; letter-spacing: 2px; background: transparent; }"
+        "QLabel#xNoticeBody { color: #ffffff; font-size: 15px; font-weight: 600; background: transparent; }"));
+    QVBoxLayout* lay = new QVBoxLayout(card);
+    lay->setContentsMargins(16, 12, 16, 12);
+    lay->setSpacing(4);
+    QLabel* heading = new QLabel(title, card);
+    heading->setObjectName(QStringLiteral("xNoticeTitle"));
+    QLabel* detail = new QLabel(body, card);
+    detail->setObjectName(QStringLiteral("xNoticeBody"));
+    detail->setWordWrap(true);
+    lay->addWidget(heading);
+    lay->addWidget(detail);
+    card->adjustSize();
+    card->setFixedWidth(qMax(card->sizeHint().width(), 220));
+    const int margin = 16;
+    const QPoint end(qMax(margin, parent->width() - card->width() - margin), margin);
+    const QPoint start(parent->width() + 8, margin);
+    card->move(UiMotionEnabled() ? start : end);
+    card->show();
+    card->raise();
+    if (UiMotionEnabled()) {
+        QPropertyAnimation* slide = new QPropertyAnimation(card, "pos", card);
+        slide->setDuration(240);
+        slide->setStartValue(start);
+        slide->setEndValue(end);
+        slide->setEasingCurve(QEasingCurve::OutCubic);
+        slide->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+    QTimer::singleShot(1200, card, &QFrame::deleteLater);
+}
+
+void PulseWidget(QWidget* widget)
+{
+    if (!widget || !UiMotionEnabled() || widget->graphicsEffect())
+        return;
+    QGraphicsOpacityEffect* effect = new QGraphicsOpacityEffect(widget);
+    widget->setGraphicsEffect(effect);
+    QPropertyAnimation* anim = new QPropertyAnimation(effect, "opacity", widget);
+    anim->setDuration(900);
+    anim->setKeyValueAt(0.0, 1.0);
+    anim->setKeyValueAt(0.45, 0.55);
+    anim->setKeyValueAt(1.0, 1.0);
+    QObject::connect(anim, &QPropertyAnimation::finished, widget, [widget]() {
+        widget->setGraphicsEffect(nullptr);
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void styleDarkProgressDialog(QProgressDialog* dialog)

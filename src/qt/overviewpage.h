@@ -71,6 +71,8 @@ public Q_SLOTS:
     void assetIssueUniqueClicked(const QModelIndex &index);
     void assetReissueClicked(const QModelIndex &index);
     void outOfSyncWarningClicked();
+    /** A mature lottery payout this wallet had not announced yet. */
+    void lotteryPaid(const QString& summary);
 
 private:
     Ui::OverviewPage *ui;
@@ -102,9 +104,13 @@ private:
     QLabel *assetEmpty;
     QLabel *coinSummary;
     QLabel *sendStatus;
+    QLabel *identityLabel;
+    QLabel *lotteryWins;
+    QLabel *handlePreview;
     QLineEdit *sendDest;
     QLineEdit *sendAmount;
     QCheckBox *coinControlCheck;
+    QCheckBox *resolveCheck;
     QPushButton *chooseCoinsBtn;
     XPriceClient *priceClient;
     const PlatformStyle *balanceStyle;
@@ -124,6 +130,12 @@ private Q_SLOTS:
     void onChooseCoins();
     void onCoinControlToggled(bool checked);
     void syncCoinControl();
+    void onDestinationEdited();
+    void onSendAll();
+    void onConsolidate();
+    void onResolveToggled(bool checked);
+    void refreshIdentity();
+    void refreshLotteryWins();
 
     void applyChrome();
     void buildSendCard();

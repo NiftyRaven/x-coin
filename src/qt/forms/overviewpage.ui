@@ -46,7 +46,7 @@
         <number>20</number>
        </property>
        <property name="sizeConstraint">
-        <enum>QLayout::SetMinAndMaxSize</enum>
+        <enum>QLayout::SetDefaultConstraint</enum>
        </property>
        <property name="leftMargin">
         <number>20</number>
@@ -822,7 +822,7 @@
    <item row="0" column="3">
     <widget class="QLabel" name="labelAlerts">
      <property name="visible">
-      <bool>true</bool>
+      <bool>false</bool>
      </property>
      <property name="styleSheet">
       <string notr="true">QLabel { background-color: #000000; color:#ffffff; border: 1px solid #ffffff; }</string>

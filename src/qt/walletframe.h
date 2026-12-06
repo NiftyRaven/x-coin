@@ -43,6 +43,7 @@ public:
     void removeAllWallets();
 
     bool handlePaymentRequest(const SendCoinsRecipient& recipient);
+    WalletModel* currentWalletModel();
 
     void showOutOfSyncWarning(bool fShow);
 

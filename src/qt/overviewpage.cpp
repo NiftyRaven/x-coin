@@ -23,6 +23,8 @@
 #include "xpriceclient.h"
 #include "xcoinsend.h"
 #include "walletview.h"
+#include "xidentity.h"
+#include "wallet/sweep.h"
 
 #include <QAbstractItemDelegate>
 #include <QDateTime>
@@ -52,6 +54,7 @@
 #include <QFrame>
 #include <QVBoxLayout>
 #include <QLabel>
+#include <QSettings>
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 11, 0)
 #define QTversionPreFiveEleven
@@ -281,9 +284,13 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     assetEmpty(0),
     coinSummary(0),
     sendStatus(0),
+    identityLabel(0),
+    lotteryWins(0),
+    handlePreview(0),
     sendDest(0),
     sendAmount(0),
     coinControlCheck(0),
+    resolveCheck(0),
     chooseCoinsBtn(0),
     priceClient(0),
     balanceStyle(platformStyle)
@@ -317,6 +324,9 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     lotteryLay->addWidget(lotteryTitle);
     lotteryLay->addWidget(lotteryStatus);
     lotteryLay->addWidget(lotteryDetail);
+    lotteryWins = new QLabel(QStringLiteral("No lottery payouts in this wallet yet."), lotteryFrame);
+    lotteryWins->setWordWrap(true);
+    lotteryLay->addWidget(lotteryWins);
     ui->verticalLayout_2->insertWidget(1, lotteryFrame);
 
     // Recent transactions
@@ -374,6 +384,12 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     priceClient->setOnUpdate([this]() { updateUsdt(); });
 
     /** Update the labels font */
+    identityLabel = new QLabel(ui->frame);
+    identityLabel->setObjectName("identityLabel");
+    identityLabel->setWordWrap(true);
+    identityLabel->hide();
+    ui->verticalLayout_4->insertWidget(1, identityLabel);
+
     ui->rvnBalancesLabel->setFont(GUIUtil::getTopLabelFont());
     ui->assetBalanceLabel->setFont(GUIUtil::getTopLabelFont());
     ui->recentTransactionsLabel->setFont(GUIUtil::getTopLabelFont());
@@ -564,6 +580,7 @@ void OverviewPage::setBalance(const CAmount& balance, const CAmount& unconfirmed
     ui->labelImmatureText->setVisible(true);
     ui->labelWatchImmature->setVisible(watchImmatureBalance != 0);
     updateUsdt();
+    refreshLotteryWins();
 }
 
 // show/hide watch-only labels
@@ -635,6 +652,8 @@ void OverviewPage::setWalletModel(WalletModel *model)
         connect(model->getOptionsModel(), SIGNAL(displayUnitChanged(int)), this, SLOT(updateDisplayUnit()));
         connect(model->getOptionsModel(), SIGNAL(coinControlFeaturesChanged(bool)), this, SLOT(syncCoinControl()));
         syncCoinControl();
+        refreshIdentity();
+        refreshLotteryWins();
 
         updateWatchOnlyLabels(model->haveWatchOnly());
         connect(model, SIGNAL(notifyWatchonlyChanged(bool)), this, SLOT(updateWatchOnlyLabels(bool)));
@@ -755,6 +774,8 @@ void OverviewPage::showEvent(QShowEvent* event)
     syncCoinControl();
     updateUsdt();
     updateAssetEmpty();
+    refreshIdentity();
+    refreshLotteryWins();
 }
 
 void OverviewPage::applyChrome()
@@ -830,6 +851,12 @@ void OverviewPage::applyChrome()
         usdtLabel->setStyleSheet(quiet);
     if (assetEmpty)
         assetEmpty->setStyleSheet(quiet);
+    if (identityLabel)
+        identityLabel->setStyleSheet(strong);
+    if (lotteryWins)
+        lotteryWins->setStyleSheet(quiet);
+    if (handlePreview)
+        handlePreview->setStyleSheet(quiet);
 
     QFont section = ui->rvnBalancesLabel->font();
     section.setPixelSize(15);
@@ -933,19 +960,21 @@ void OverviewPage::applyChrome()
         sendTitle->setFont(section);
         sendTitle->setStyleSheet(strong);
     }
-    if (coinControlCheck) {
-        coinControlCheck->setStyleSheet(QStringLiteral(
-            "QCheckBox { color: %1; background: transparent; spacing: 8px; }"
-            "QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %2; border-radius: 4px; background: %3; }"
-            "QCheckBox::indicator:checked { background: %1; border-color: %1; }")
-            .arg(text, border, field));
-    }
-    if (chooseCoinsBtn) {
-        chooseCoinsBtn->setStyleSheet(QStringLiteral(
-            "QPushButton { background: transparent; color: %1; border: 1px solid %2; border-radius: 8px; padding: 8px 12px; }"
-            "QPushButton:hover { border-color: %1; }")
-            .arg(text, border));
-    }
+    const QString checkCss = QStringLiteral(
+        "QCheckBox { color: %1; background: transparent; spacing: 8px; }").arg(text);
+    if (coinControlCheck)
+        coinControlCheck->setStyleSheet(checkCss);
+    if (resolveCheck)
+        resolveCheck->setStyleSheet(checkCss);
+    const QString ghostCss = QStringLiteral(
+        "QPushButton { background: transparent; color: %1; border: 1px solid %2; border-radius: 8px; padding: 8px 12px; }"
+        "QPushButton:hover { border-color: %1; }").arg(text, border);
+    if (chooseCoinsBtn)
+        chooseCoinsBtn->setStyleSheet(ghostCss);
+    if (QPushButton* sendAll = findChild<QPushButton*>(QStringLiteral("balanceSendAllBtn")))
+        sendAll->setStyleSheet(ghostCss);
+    if (QPushButton* consolidate = findChild<QPushButton*>(QStringLiteral("balanceConsolidateBtn")))
+        consolidate->setStyleSheet(ghostCss);
     if (QPushButton* sendBtn = findChild<QPushButton*>(QStringLiteral("balanceSendBtn"))) {
         sendBtn->setStyleSheet(QStringLiteral(
             "QPushButton#balanceSendBtn { background: %1; color: %2; border: none; border-radius: 8px; padding: 10px 14px; }"
@@ -974,9 +1003,10 @@ void OverviewPage::applyChrome()
         ui->labelTotalText, ui->labelSpendable, ui->labelWatchonly,
         ui->labelBalance, ui->labelUnconfirmed, ui->labelImmature, ui->labelTotal,
         ui->labelWatchAvailable, ui->labelWatchPending, ui->labelWatchImmature, ui->labelWatchTotal,
-        lotteryTitle, lotteryStatus, lotteryDetail, usdtLabel,
+        lotteryTitle, lotteryStatus, lotteryDetail, lotteryWins, usdtLabel, identityLabel,
         findChild<QLabel*>(QStringLiteral("balanceSendTitle")),
-        sendDest, sendAmount, coinControlCheck, chooseCoinsBtn, coinSummary, sendStatus
+        sendDest, sendAmount, handlePreview, coinControlCheck, resolveCheck,
+        chooseCoinsBtn, coinSummary, sendStatus
     };
     for (QWidget* w : lines)
         keepLine(w);
@@ -1006,6 +1036,18 @@ void OverviewPage::buildSendCard()
     sendAmount->setPlaceholderText(tr("Amount (XFER)"));
     lay->addWidget(sendAmount);
 
+    handlePreview = new QLabel(card);
+    handlePreview->setWordWrap(true);
+    lay->addWidget(handlePreview);
+
+    resolveCheck = new QCheckBox(tr("Pay an @handle"), card);
+    resolveCheck->setCursor(Qt::PointingHandCursor);
+    {
+        QSettings settings;
+        resolveCheck->setChecked(settings.value(QStringLiteral("xui/resolveHandles"), true).toBool());
+    }
+    lay->addWidget(resolveCheck);
+
     coinControlCheck = new QCheckBox(tr("Coin control"), card);
     coinControlCheck->setCursor(Qt::PointingHandCursor);
     lay->addWidget(coinControlCheck);
@@ -1026,13 +1068,28 @@ void OverviewPage::buildSendCard()
     send->setMinimumHeight(40);
     lay->addWidget(send);
 
+    QHBoxLayout* sweepRow = new QHBoxLayout;
+    QPushButton* sendAll = new QPushButton(tr("Send all from address"), card);
+    sendAll->setObjectName(QStringLiteral("balanceSendAllBtn"));
+    sendAll->setCursor(Qt::PointingHandCursor);
+    QPushButton* consolidate = new QPushButton(tr("Consolidate"), card);
+    consolidate->setObjectName(QStringLiteral("balanceConsolidateBtn"));
+    consolidate->setCursor(Qt::PointingHandCursor);
+    sweepRow->addWidget(sendAll);
+    sweepRow->addWidget(consolidate);
+    lay->addLayout(sweepRow);
+
     sendStatus = new QLabel(card);
     sendStatus->setWordWrap(true);
     lay->addWidget(sendStatus);
 
     connect(send, SIGNAL(clicked()), this, SLOT(onBalanceSend()));
+    connect(sendAll, SIGNAL(clicked()), this, SLOT(onSendAll()));
+    connect(consolidate, SIGNAL(clicked()), this, SLOT(onConsolidate()));
     connect(coinControlCheck, SIGNAL(toggled(bool)), this, SLOT(onCoinControlToggled(bool)));
     connect(chooseCoinsBtn, SIGNAL(clicked()), this, SLOT(onChooseCoins()));
+    connect(sendDest, SIGNAL(textChanged(QString)), this, SLOT(onDestinationEdited()));
+    connect(resolveCheck, SIGNAL(toggled(bool)), this, SLOT(onResolveToggled(bool)));
 
     ui->verticalLayout_2->insertWidget(2, card);
 }
@@ -1163,4 +1220,117 @@ void OverviewPage::onBalanceSend()
     if (sendStatus)
         sendStatus->setText(msg);
     QMessageBox::warning(this, tr("X Coin"), msg);
+}
+
+void OverviewPage::onDestinationEdited()
+{
+    if (!handlePreview || !sendDest)
+        return;
+    const QString dest = sendDest->text().trimmed();
+    if (dest.isEmpty()) {
+        handlePreview->clear();
+        return;
+    }
+    QString displayName;
+    QString err;
+    const QString resolved = xcoinsend::ResolveDestination(dest, &displayName, &err);
+    if (resolved.isEmpty()) {
+        handlePreview->setText(err.isEmpty() ? tr("Could not resolve that name.") : err);
+        return;
+    }
+    if (displayName.isEmpty())
+        handlePreview->setText(tr("Sends to %1").arg(resolved));
+    else
+        handlePreview->setText(QString::fromStdString(
+            FormatHandleSendLine(displayName.toStdString(), resolved.toStdString())));
+}
+
+void OverviewPage::onResolveToggled(bool checked)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("xui/resolveHandles"), checked);
+    onDestinationEdited();
+}
+
+void OverviewPage::onSendAll()
+{
+    xcoinsend::OpenSendAll(this, walletModel);
+    refreshLotteryWins();
+}
+
+void OverviewPage::onConsolidate()
+{
+    xcoinsend::OpenConsolidate(this, walletModel);
+}
+
+void OverviewPage::refreshIdentity()
+{
+    if (!identityLabel)
+        return;
+    const QString handle = ClaimedHandle(walletModel);
+    if (handle.isEmpty()) {
+        identityLabel->hide();
+        return;
+    }
+    identityLabel->setText(tr("You  ·  @%1").arg(handle));
+    identityLabel->show();
+}
+
+void OverviewPage::refreshLotteryWins()
+{
+    if (!lotteryWins || !walletModel || !walletModel->getWallet())
+        return;
+    std::vector<CLotteryCredit> credits;
+    ListLotteryCredits(*walletModel->getWallet(), credits);
+    CAmount mature = 0;
+    int shown = 0;
+    QString lines;
+    QString newest;
+    const int unit = walletModel->getOptionsModel() ? walletModel->getOptionsModel()->getDisplayUnit() : 0;
+    for (const CLotteryCredit& credit : credits) {
+        if (!credit.mature)
+            continue;
+        mature += credit.amount;
+        if (newest.isEmpty())
+            newest = QString::fromStdString(credit.txid.GetHex());
+        if (shown < 3) {
+            if (!lines.isEmpty())
+                lines += QLatin1Char('\n');
+            lines += tr("%1  ·  %2")
+                .arg(RavenUnits::formatWithUnit(unit, credit.amount))
+                .arg(GUIUtil::dateTimeStr((qint64)credit.time));
+            ++shown;
+        }
+    }
+    if (mature <= 0)
+        lotteryWins->setText(tr("No mature lottery payouts in this wallet yet."));
+    else
+        lotteryWins->setText(tr("Won %1\n%2").arg(RavenUnits::formatWithUnit(unit, mature), lines));
+
+    const bool notice = !walletModel->getOptionsModel() || walletModel->getOptionsModel()->getLotteryWinNotice();
+    QSettings settings;
+    if (mature > 0 && !newest.isEmpty() && notice) {
+        const QString seen = settings.value(QStringLiteral("xui/lastLotteryWin")).toString();
+        if (seen.isEmpty())
+            settings.setValue(QStringLiteral("xui/lastLotteryWin"), newest);
+        else if (newest != seen) {
+            settings.setValue(QStringLiteral("xui/lastLotteryWin"), newest);
+            const CLotteryCredit* hit = nullptr;
+            for (const CLotteryCredit& credit : credits) {
+                if (credit.mature && QString::fromStdString(credit.txid.GetHex()) == newest) {
+                    hit = &credit;
+                    break;
+                }
+            }
+            const QString amountText = hit
+                ? RavenUnits::formatWithUnit(unit, hit->amount)
+                : RavenUnits::formatWithUnit(unit, mature);
+            const QString blockText = (hit && hit->height > 0)
+                ? tr("Block %1").arg(hit->height)
+                : QString();
+            GUIUtil::ShowNoticeCard(this, tr("LOTTERY"), blockText.isEmpty() ? amountText : amountText + QStringLiteral("\n") + blockText);
+            GUIUtil::PulseWidget(ui->labelTotal);
+            Q_EMIT lotteryPaid(blockText.isEmpty() ? amountText : amountText + QStringLiteral(" · ") + blockText);
+        }
+    }
 }

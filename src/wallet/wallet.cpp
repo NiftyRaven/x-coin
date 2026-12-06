@@ -2482,6 +2482,13 @@ void CWallet::AvailableCoinsAll(std::vector<COutput>& vCoins, std::map<std::stri
                     if (isAssetScript)
                         continue;
 
+                    // Amount filters apply to automatic selection. A coin the
+                    // user checked is kept, including dust.
+                    const CAmount nOutValue = pcoin->tx->vout[i].nValue;
+                    const bool fExplicitlySelected = coinControl && coinControl->IsSelected(COutPoint(wtxid, i));
+                    if (!fExplicitlySelected && (nOutValue < nMinimumAmount || nOutValue > nMaximumAmount))
+                        continue;
+
                     vCoins.push_back(COutput(pcoin, i, nDepth, fSpendableIn, fSolvableIn, safeTx));
 
                     // Checks the sum amount of all UTXO's.
@@ -2820,19 +2827,96 @@ bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, const int nConfMin
     return true;
 }
 
+std::string CWallet::ManualSelectionError(const CCoinControl& coin_control) const
+{
+    if (!coin_control.HasSelected() || coin_control.fAllowOtherInputs)
+        return std::string();
+
+    std::vector<COutPoint> selected;
+    coin_control.ListSelected(selected);
+    for (const COutPoint& op : selected) {
+        std::map<uint256, CWalletTx>::const_iterator it = mapWallet.find(op.hash);
+        if (it == mapWallet.end() || op.n >= it->second.tx->vout.size())
+            return _("A selected coin is not in this wallet");
+        const CTxOut& txout = it->second.tx->vout[op.n];
+        int nType = 0;
+        bool fOwner = false;
+        if (txout.scriptPubKey.IsAssetScript(nType, fOwner))
+            return _("A selected coin holds an asset and was not spent");
+        if (IsSpent(op.hash, op.n))
+            return _("A selected coin is already spent");
+        if (IsLockedCoin(op.hash, op.n))
+            return _("A selected coin is locked");
+        isminetype mine = IsMine(txout);
+        const bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) ||
+                               (coin_control.fAllowWatchOnly && (mine & ISMINE_WATCH_SOLVABLE) != ISMINE_NO);
+        if (!spendable)
+            return _("A selected coin is not spendable");
+    }
+    return std::string();
+}
+
+CSendQuote CWallet::QuoteSend(const std::vector<CRecipient>& vecSend, const CCoinControl& coin_control)
+{
+    CSendQuote quote;
+    CWalletTx wtx;
+    CReserveKey reservekey(this);
+    CAmount fee = 0;
+    int changePos = -1;
+    unsigned int bytes = 0;
+    std::string err;
+    if (!CreateTransaction(vecSend, wtx, reservekey, fee, changePos, err, coin_control, false, &bytes)) {
+        quote.strFail = err;
+        return quote;
+    }
+    quote.fOk = true;
+    quote.nFee = fee;
+    quote.nBytes = bytes;
+    quote.nInputs = wtx.tx ? (int)wtx.tx->vin.size() : 0;
+    if (changePos >= 0 && wtx.tx && (unsigned int)changePos < wtx.tx->vout.size())
+        quote.nChange = wtx.tx->vout[changePos].nValue;
+    if (wtx.tx) {
+        for (unsigned int i = 0; i < wtx.tx->vout.size(); ++i) {
+            if ((int)i == changePos)
+                continue;
+            quote.nRecipient += wtx.tx->vout[i].nValue;
+        }
+    }
+    return quote;
+}
+
 bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAmount& nTargetValue, std::set<CInputCoin>& setCoinsRet, CAmount& nValueRet, const CCoinControl* coinControl) const
 {
     std::vector<COutput> vCoins(vAvailableCoins);
 
-    // coin control -> return all selected outputs (we want all selected to go into the transaction for sure)
+    // Manual selection is exact: every checked XFER output is spent, dust
+    // included, and nothing else is added. Asset outputs are refused.
     if (coinControl && coinControl->HasSelected() && !coinControl->fAllowOtherInputs)
     {
-        for (const COutput& out : vCoins)
+        setCoinsRet.clear();
+        nValueRet = 0;
+        std::vector<COutPoint> selected;
+        coinControl->ListSelected(selected);
+        for (const COutPoint& outpoint : selected)
         {
-            if (!out.fSpendable)
-                 continue;
-            nValueRet += out.tx->tx->vout[out.i].nValue;
-            setCoinsRet.insert(CInputCoin(out.tx, out.i));
+            std::map<uint256, CWalletTx>::const_iterator it = mapWallet.find(outpoint.hash);
+            if (it == mapWallet.end() || outpoint.n >= it->second.tx->vout.size())
+                return false;
+            const CWalletTx* pcoin = &it->second;
+            const CTxOut& txout = pcoin->tx->vout[outpoint.n];
+            int nType = 0;
+            bool fIsOwner = false;
+            if (txout.scriptPubKey.IsAssetScript(nType, fIsOwner))
+                return false;
+            if (IsSpent(outpoint.hash, outpoint.n) || IsLockedCoin(outpoint.hash, outpoint.n))
+                return false;
+            isminetype mine = IsMine(txout);
+            const bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) ||
+                                   (coinControl->fAllowWatchOnly && (mine & ISMINE_WATCH_SOLVABLE) != ISMINE_NO);
+            if (!spendable)
+                return false;
+            if (setCoinsRet.insert(CInputCoin(pcoin, outpoint.n)).second)
+                nValueRet += txout.nValue;
         }
         return (nValueRet >= nTargetValue);
     }
@@ -3225,27 +3309,27 @@ bool CWallet::CreateTransactionWithReissueAsset(const std::vector<CRecipient>& v
 }
 
 bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet, int& nChangePosInOut,
-                                        std::string& strFailReason, const CCoinControl& coin_control, bool sign)
+                                        std::string& strFailReason, const CCoinControl& coin_control, bool sign, unsigned int* pnBytes)
 {
 
     CNewAsset asset;
     CReissueAsset reissueAsset;
     CTxDestination destination;
     AssetType assetType = AssetType::INVALID;
-    return CreateTransactionAll(vecSend, wtxNew, reservekey, nFeeRet, nChangePosInOut, strFailReason, coin_control, false,  asset, destination, false, false, reissueAsset, assetType, sign);
+    return CreateTransactionAll(vecSend, wtxNew, reservekey, nFeeRet, nChangePosInOut, strFailReason, coin_control, false,  asset, destination, false, false, reissueAsset, assetType, sign, pnBytes);
 }
 
 bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey,
                                    CAmount& nFeeRet, int& nChangePosInOut, std::string& strFailReason,
                                    const CCoinControl& coin_control, bool fNewAsset, const CNewAsset& asset,
                                    const CTxDestination destination, bool fTransferAsset, bool fReissueAsset,
-                                   const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign)
+                                   const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign, unsigned int* pnBytes)
 {
     std::vector<CNewAsset> assets;
     assets.push_back(asset);
     return CreateTransactionAll(vecSend, wtxNew, reservekey, nFeeRet, nChangePosInOut, strFailReason, coin_control,
                                 fNewAsset, assets, destination, fTransferAsset, fReissueAsset, reissueAsset, assetType,
-                                sign);
+                                sign, pnBytes);
 }
 
 bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey,
@@ -3253,7 +3337,7 @@ bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWall
                                    const CCoinControl& coin_control, bool fNewAsset,
                                    const std::vector<CNewAsset> assets, const CTxDestination destination,
                                    bool fTransferAsset, bool fReissueAsset, const CReissueAsset& reissueAsset,
-                                   const AssetType& assetType, bool sign)
+                                   const AssetType& assetType, bool sign, unsigned int* pnBytes)
 {
     /** XCOIN START */
     if (!AreAssetsDeployed() && (fTransferAsset || fNewAsset || fReissueAsset))
@@ -3351,8 +3435,13 @@ bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWall
         std::set<CInputCoin> setCoins;
 
         std::set<CInputCoin> setAssets;
-        LOCK2(cs_main, cs_wallet);
+            LOCK2(cs_main, cs_wallet);
         {
+            std::string selErr = ManualSelectionError(coin_control);
+            if (!selErr.empty()) {
+                strFailReason = selErr;
+                return false;
+            }
             /** XCOIN START */
             std::vector<COutput> vAvailableCoins;
             std::map<std::string, std::vector<COutput> > mapAssetCoins;
@@ -3821,6 +3910,8 @@ bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWall
               feeCalc.est.fail.start, feeCalc.est.fail.end,
               100 * feeCalc.est.fail.withinTarget / (feeCalc.est.fail.totalConfirmed + feeCalc.est.fail.inMempool + feeCalc.est.fail.leftMempool),
               feeCalc.est.fail.withinTarget, feeCalc.est.fail.totalConfirmed, feeCalc.est.fail.inMempool, feeCalc.est.fail.leftMempool);
+    if (pnBytes)
+        *pnBytes = nBytes;
     return true;
 }
 

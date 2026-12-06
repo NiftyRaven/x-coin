@@ -162,6 +162,19 @@ struct CRecipient
     bool fSubtractFeeFromAmount;
 };
 
+/** What CreateTransaction will actually sign for these recipients. */
+struct CSendQuote
+{
+    bool fOk;
+    CAmount nFee;
+    CAmount nChange;
+    CAmount nRecipient;
+    unsigned int nBytes;
+    int nInputs;
+    std::string strFail;
+    CSendQuote() : fOk(false), nFee(0), nChange(0), nRecipient(0), nBytes(0), nInputs(0) {}
+};
+
 typedef std::map<std::string, std::string> mapValue_t;
 
 
@@ -997,6 +1010,12 @@ public:
     CAmount GetLegacyBalance(const isminefilter& filter, int minDepth, const std::string* account) const;
     CAmount GetAvailableBalance(const CCoinControl* coinControl = nullptr) const;
 
+    /** Why a manual selection cannot be spent exactly. Empty when it can. */
+    std::string ManualSelectionError(const CCoinControl& coin_control) const;
+
+    /** Build the transaction the GUI is about to send and report its real fee and change. */
+    CSendQuote QuoteSend(const std::vector<CRecipient>& vecSend, const CCoinControl& coin_control);
+
     /**
      * Insert additional inputs into the transaction by
      * calling CreateTransaction();
@@ -1015,7 +1034,7 @@ public:
                                                     std::string& strFailReason, const CCoinControl& coin_control, const CReissueAsset& reissueAsset, const CTxDestination destination, bool sign = true);
 
     bool CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet, int& nChangePosInOut,
-                           std::string& strFailReason, const CCoinControl& coin_control, bool sign = true);
+                           std::string& strFailReason, const CCoinControl& coin_control, bool sign = true, unsigned int* pnBytes = nullptr);
 
     /**
      * Create a new transaction paying the recipients with a set of coins
@@ -1023,10 +1042,10 @@ public:
      * @note passing nChangePosInOut as -1 will result in setting a random position
      */
     bool CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet, int& nChangePosInOut,
-                           std::string& strFailReason, const CCoinControl& coin_control, bool fNewAsset, const CNewAsset& asset, const CTxDestination dest, bool fTransferAsset, bool fReissueAsset, const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign = true);
+                           std::string& strFailReason, const CCoinControl& coin_control, bool fNewAsset, const CNewAsset& asset, const CTxDestination dest, bool fTransferAsset, bool fReissueAsset, const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign = true, unsigned int* pnBytes = nullptr);
 
     bool CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet,
-                              int& nChangePosInOut, std::string& strFailReason, const CCoinControl& coin_control, bool fNewAsset, const std::vector<CNewAsset> assets, const CTxDestination destination, bool fTransferAsset, bool fReissueAsset, const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign);
+                              int& nChangePosInOut, std::string& strFailReason, const CCoinControl& coin_control, bool fNewAsset, const std::vector<CNewAsset> assets, const CTxDestination destination, bool fTransferAsset, bool fReissueAsset, const CReissueAsset& reissueAsset, const AssetType& assetType, bool sign, unsigned int* pnBytes = nullptr);
 
     bool CreateNewChangeAddress(CReserveKey& reservekey, CKeyID& keyID, std::string& strFailReason);
 

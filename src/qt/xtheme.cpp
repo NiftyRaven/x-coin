@@ -36,7 +36,7 @@ QString XPageStyleSheet()
         "QCheckBox#xcheck { color: #a1a1aa; font-size: 13px; spacing: 8px; }"
         "QCheckBox#xcheck:hover { color: #ffffff; }"
         "QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid #52525b; background: #000000; }"
-        "QCheckBox#xcheck::indicator:checked { background: #ffffff; border-color: #ffffff; }"
+        "QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: #ffffff; }"
         "QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: #0a0a0a; color: #ffffff; border: 1px solid #3f3f46; padding: 10px 12px; min-height: 22px; selection-background-color: #ffffff; selection-color: #000000; }"
         "QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #ffffff; }"
         "QComboBox::drop-down { border: none; width: 22px; background: #0a0a0a; }"

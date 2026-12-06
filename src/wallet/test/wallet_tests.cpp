@@ -15,7 +15,10 @@
 #include "rpc/server.h"
 #include "test/test_raven.h"
 #include "validation.h"
+#include "assets/assettypes.h"
+#include "base58.h"
 #include "wallet/coincontrol.h"
+#include "wallet/sweep.h"
 #include "wallet/test/wallet_test_fixture.h"
 
 #include <boost/test/unit_test.hpp>
@@ -714,6 +717,55 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         BOOST_CHECK_EQUAL(list.size(), (uint64_t)1L);
         BOOST_CHECK_EQUAL(boost::get<CKeyID>(list.begin()->first).ToString(), coinbaseAddress);
         BOOST_CHECK_EQUAL(list.begin()->second.size(), (uint64_t)2L);
+    }
+
+    BOOST_AUTO_TEST_CASE(sweep_and_signature_size)
+    {
+        BOOST_TEST_MESSAGE("Running sweep and signature size");
+
+        const CScript dest = GetScriptForDestination(CKeyID());
+        CAssetTransfer transfer("MYASSET", 100);
+        CScript assetScript = dest;
+        transfer.ConstructTransaction(assetScript);
+        BOOST_CHECK(!IsSweepableXfer(assetScript, 1000));
+        BOOST_CHECK(IsSweepableXfer(dest, 500));
+        BOOST_CHECK(!IsSweepableXfer(dest, 0));
+
+        BOOST_CHECK(CountsAsLotteryCredit(true, false, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(false, false, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, true, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, false, 0, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, false, COIN, false));
+
+        BOOST_CHECK_EQUAL(FormatHandleSendLine("alice", "X1234567890abcdef"), "Sends to @alice, X12345...cdef");
+        BOOST_CHECK_EQUAL(FormatHandleSendLine("@bob", "X123"), "Sends to @bob, X123");
+
+        const std::vector<size_t> one = SweepBatchCounts(1);
+        BOOST_CHECK_EQUAL(one.size(), (uint64_t)1);
+        BOOST_CHECK_EQUAL(one[0], (uint64_t)1);
+        const int64_t ecdsa = EstimatedInputVSize(dest, true);
+        const int64_t outSz = EstimatedOutputVSize(dest);
+        BOOST_CHECK(ecdsa > 0);
+        BOOST_CHECK(outSz > 0);
+        const std::vector<size_t> many = SweepBatchCounts(1000, ecdsa, outSz);
+        BOOST_CHECK(many.size() >= 2);
+        size_t covered = 0;
+        for (size_t n : many) {
+            BOOST_CHECK(SweepVSize(n, 1, ecdsa, outSz) <= SweepMaxVSize());
+            covered += n;
+        }
+        BOOST_CHECK_EQUAL(covered, (uint64_t)1000);
+
+        // A larger signature must not reuse the ECDSA input size.
+        SetExtraSigBytes(400);
+        const int64_t larger = EstimatedInputVSize(dest, true);
+        BOOST_CHECK(larger >= ecdsa + 400);
+        const std::vector<size_t> ecdsaBatches = SweepBatchCounts(500, ecdsa, outSz);
+        const std::vector<size_t> largeBatches = SweepBatchCounts(500, larger, outSz);
+        BOOST_CHECK(largeBatches.size() >= ecdsaBatches.size());
+        SetExtraSigBytes(0);
+        BOOST_CHECK_EQUAL(ExtraSigBytes(), 0);
+        BOOST_CHECK_EQUAL(EstimatedInputVSize(dest, true), ecdsa);
     }
 
 BOOST_AUTO_TEST_SUITE_END()
