@@ -80,6 +80,8 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "sendfromaddress", 2, "amount" },
     { "sendfromaddress", 5, "subtractfeefromamount" },
     { "sendfromaddress", 6 , "conf_target" },
+    { "sendallfromaddress", 2, "preview" },
+    { "consolidatexfer", 1, "preview" },
     { "settxfee", 0, "amount" },
     { "getreceivedbyaddress", 1, "minconf" },
     { "getreceivedbyaccount", 1, "minconf" },

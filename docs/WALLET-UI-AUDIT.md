@@ -29,7 +29,7 @@ Two separate gaps:
 
 2. **Asset outputs are dropped with no error.** `AvailableCoinsAll` (around line 2482) skips every asset script while it is collecting XFER. `SelectCoins` (around line 2827) then spends whatever survived that filter. A selected asset output disappears. If the remaining XFER still covers the amount, the transaction is built from a different set than the one on screen. Spending that asset output as XFER would destroy the asset, so skipping it is required. Doing it silently is not.
 
-`sendfromaddress` (`src/wallet/rpcwallet.cpp` around line 615) has the same shape of bug for a partial send: it stops at the first prefix of UTXOs whose sum meets the amount, so later dust on that address stays behind. It also forces change back onto the source address (around line 603). Its comment / subtract-fee / estimate-mode arguments are read from the wrong indexes (around line 644), so a caller that passes those fields does not get what the help text describes. This branch does not change that RPC’s partial-send behavior. Send-all is a separate call.
+`sendfromaddress` used to stop at the first prefix of UTXOs whose sum met the amount, so later dust stayed behind, and it read comment, subtract-fee, and estimate-mode from the wrong argument indexes. It now spends every unlocked XFER output on that address (dust included, assets not included) and reads the arguments in the order the help text describes. Change still returns to the source address, which is what that RPC documents.
 
 ### The fee and change on screen are not the ones that get signed
 

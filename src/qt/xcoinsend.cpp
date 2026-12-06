@@ -12,6 +12,8 @@
 #include "walletmodel.h"
 #include "base58.h"
 #include "script/standard.h"
+#include "utiltime.h"
+#include "validation.h"
 #include "wallet/coincontrol.h"
 #include "wallet/sweep.h"
 #include "wallet/wallet.h"
@@ -92,16 +94,41 @@ bool ResolveHandlesEnabled()
     return settings.value(QStringLiteral("xui/resolveHandles"), true).toBool();
 }
 
+void SetResolveHandlesEnabled(bool enabled)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("xui/resolveHandles"), enabled);
+}
+
+static bool HandleChainIsFresh(QString* errOut)
+{
+    LOCK(cs_main);
+    if (IsInitialBlockDownload() || chainActive.Tip() == nullptr) {
+        if (errOut)
+            *errOut = QStringLiteral("This node is still downloading blocks. Paste an X address until it is caught up.");
+        return false;
+    }
+    const int64_t age = GetTime() - chainActive.Tip()->GetBlockTime();
+    if (age > 60 * 60) {
+        if (errOut)
+            *errOut = QStringLiteral("This node is more than an hour behind the chain. Paste an X address until it catches up.");
+        return false;
+    }
+    return true;
+}
+
 QString ResolveDestination(const QString& in, QString* displayName, QString* errOut)
 {
     const QString t = in.trimmed();
-    if (looksLikeHandle(t) && !ResolveHandlesEnabled()) {
+    if (!looksLikeHandle(t))
+        return t;
+    if (!ResolveHandlesEnabled()) {
         if (errOut)
             *errOut = QStringLiteral("Handle payments are turned off. Paste an X address.");
         return QString();
     }
-    if (!looksLikeHandle(t))
-        return t;
+    if (!HandleChainIsFresh(errOut))
+        return QString();
     std::string asset, addr, err;
     if (!hostshare::ResolveHolder(t.toStdString(), asset, addr, err) || addr.empty()) {
         if (errOut)
@@ -115,6 +142,21 @@ QString ResolveDestination(const QString& in, QString* displayName, QString* err
         *displayName = QLatin1Char('@') + h;
     }
     return QString::fromStdString(addr);
+}
+
+QString DestinationPreview(const QString& destText)
+{
+    const QString dest = destText.trimmed();
+    if (dest.isEmpty())
+        return QString();
+    QString displayName;
+    QString err;
+    const QString resolved = ResolveDestination(dest, &displayName, &err);
+    if (resolved.isEmpty())
+        return err.isEmpty() ? QStringLiteral("Could not resolve that name.") : err;
+    if (displayName.isEmpty())
+        return QStringLiteral("Sends to %1").arg(resolved);
+    return QString::fromStdString(FormatHandleSendLine(displayName.toStdString(), resolved.toStdString()));
 }
 
 void SetCoinControlEnabled(OptionsModel* options, bool enabled)
@@ -140,13 +182,34 @@ QString CoinSelectionText(bool enabled)
     return QStringLiteral("%1 coin(s) selected for this send.").arg(static_cast<int>(selected.size()));
 }
 
-void ChooseCoins(QWidget* parent, const PlatformStyle* platformStyle, WalletModel* model)
+static std::vector<CRecipient> QuoteRecipients(WalletModel* model, const QString& addressText, const QString& amountText)
+{
+    std::vector<CRecipient> out;
+    if (!model || !model->getOptionsModel())
+        return out;
+    QString displayName;
+    QString err;
+    const QString resolved = ResolveDestination(addressText, &displayName, &err);
+    if (resolved.isEmpty() || !model->validateAddress(resolved))
+        return out;
+    CAmount nAmount = 0;
+    if (!RavenUnits::parse(model->getOptionsModel()->getDisplayUnit(), amountText.trimmed(), &nAmount) || nAmount <= 0)
+        return out;
+    CRecipient recipient = {GetScriptForDestination(DecodeDestination(resolved.toStdString())), nAmount, false};
+    out.push_back(recipient);
+    return out;
+}
+
+void ChooseCoins(QWidget* parent, const PlatformStyle* platformStyle, WalletModel* model,
+                 const QString& address, const QString& amountText)
 {
     if (!model)
         return;
+    CoinControlDialog::setPayRecipients(QuoteRecipients(model, address, amountText));
     CoinControlDialog dlg(platformStyle, parent);
     dlg.setModel(model);
     dlg.exec();
+    CoinControlDialog::setPayRecipients({});
 }
 
 void ClearCoinSelection()

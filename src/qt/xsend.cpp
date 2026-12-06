@@ -11,7 +11,6 @@
 #include "xcoinsend.h"
 #include "xsession.h"
 #include "xtheme.h"
-#include "wallet/sweep.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -21,7 +20,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QVBoxLayout>
 
 XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWidget* parent)
@@ -192,8 +190,7 @@ void XSend::onPaste()
 
 void XSend::onResolveToggled(bool checked)
 {
-    QSettings settings;
-    settings.setValue(QStringLiteral("xui/resolveHandles"), checked);
+    xcoinsend::SetResolveHandlesEnabled(checked);
     onDestinationEdited();
 }
 
@@ -201,23 +198,7 @@ void XSend::onDestinationEdited()
 {
     if (!handlePreview || !addrEdit)
         return;
-    const QString dest = addrEdit->text().trimmed();
-    if (dest.isEmpty()) {
-        handlePreview->clear();
-        return;
-    }
-    QString displayName;
-    QString err;
-    const QString resolved = xcoinsend::ResolveDestination(dest, &displayName, &err);
-    if (resolved.isEmpty()) {
-        handlePreview->setText(err.isEmpty() ? QString("Could not resolve that name.") : err);
-        return;
-    }
-    if (displayName.isEmpty())
-        handlePreview->setText(QString("Sends to %1").arg(resolved));
-    else
-        handlePreview->setText(QString::fromStdString(
-            FormatHandleSendLine(displayName.toStdString(), resolved.toStdString())));
+    handlePreview->setText(xcoinsend::DestinationPreview(addrEdit->text()));
 }
 
 void XSend::onSendAll()
@@ -260,7 +241,9 @@ void XSend::onCoinControlToggled(bool checked)
 
 void XSend::onChooseCoins()
 {
-    xcoinsend::ChooseCoins(this, platformStyle, walletModel);
+    xcoinsend::ChooseCoins(this, platformStyle, walletModel,
+        addrEdit ? addrEdit->text() : QString(),
+        amountEdit ? amountEdit->text() : QString());
     syncCoinControl();
 }
 

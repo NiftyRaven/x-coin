@@ -1291,6 +1291,12 @@ public:
 // ContainerType is meant to hold pair<CWalletTx *, int>, and be iterable
 // so that each entry corresponds to each vIn, in order.
 // Returns true if all inputs could be signed normally, false if any were padded out for sizing purposes.
+//
+// When a larger signature scheme lands, this function must grow with it.
+// ExtraSigBytes() only changes the sweep and coin-control size estimate.
+// The fee CreateTransaction actually signs for is the dummy signature below
+// (72-byte low-S, or the 256-byte pad when ProduceSignature fails). Leave
+// those sizes behind and the fee will be short.
 template <typename ContainerType>
 bool CWallet::DummySignTx(CMutableTransaction &txNew, const ContainerType &coins) const
 {

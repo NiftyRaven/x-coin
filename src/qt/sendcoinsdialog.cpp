@@ -874,6 +874,7 @@ void SendCoinsDialog::coinControlFeatureChanged(bool checked)
 // Coin Control: button inputs -> show actual coin control dialog
 void SendCoinsDialog::coinControlButtonClicked()
 {
+    coinControlUpdateLabels();
     CoinControlDialog dlg(platformStyle);
     dlg.setModel(model);
     dlg.exec();

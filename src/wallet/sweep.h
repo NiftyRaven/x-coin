@@ -33,14 +33,15 @@ struct CLotteryCredit {
 
 void ListLotteryCredits(const CWallet& wallet, std::vector<CLotteryCredit>& out);
 
-/** "Sends to @handle, Xabcde...wxyz" — the address is always visible. */
+/** "Sends to @handle, <full address>" — the address is never shortened. */
 std::string FormatHandleSendLine(const std::string& handle, const std::string& address);
 
 /**
  * Extra scriptSig bytes added on top of an ECDSA estimate.
- * Zero today. A larger signature scheme (quantum-safe spends) calls
- * SetExtraSigBytes so batching and coin control grow with the signature
- * instead of assuming a fixed input size.
+ * Zero today. A larger signature scheme calls SetExtraSigBytes so batching
+ * and the coin-control estimate grow with the signature.
+ * DummySignTx must grow at the same time. ExtraSigBytes only changes the
+ * size estimate; the fee that gets signed uses the dummy signature.
  */
 int ExtraSigBytes();
 void SetExtraSigBytes(int bytes);
@@ -50,15 +51,17 @@ int64_t EstimatedInputVSize(const CScript& scriptPubKey, bool compressedPubkey =
 /** Virtual bytes of one output paying scriptPubKey. */
 int64_t EstimatedOutputVSize(const CScript& scriptPubKey);
 
+/** One input for BatchCoins. Only vsize is used to pack. */
+struct CBatchCoin {
+    int64_t vsize;
+};
+
 /**
- * Virtual size of a transaction with nInputs of inputVSize and nOutputs of
- * outputVSize. Pass 0 to use a standard P2PKH estimate, which already
- * includes ExtraSigBytes().
+ * Split coins into groups that stay under the standard transaction size,
+ * reserving room for a pay output and a change output.
+ * This is the packer send-all and consolidate use.
  */
-int64_t SweepVSize(size_t nInputs, size_t nOutputs, int64_t inputVSize = 0, int64_t outputVSize = 0);
-int64_t SweepMaxVSize();
-/** How many inputs go in each batch so every batch stays under SweepMaxVSize. */
-std::vector<size_t> SweepBatchCounts(size_t nInputs, int64_t inputVSize = 0, int64_t outputVSize = 0);
+std::vector<std::vector<CBatchCoin>> BatchCoins(const std::vector<CBatchCoin>& coins);
 
 enum SweepMode {
     SWEEP_SEND_ALL,

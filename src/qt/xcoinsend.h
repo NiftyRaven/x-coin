@@ -28,12 +28,17 @@ struct Outcome {
 
 QString ResolveDestination(const QString& in, QString* displayName, QString* errOut);
 
+/** Preview line for the send field. Empty when destText is empty. */
+QString DestinationPreview(const QString& destText);
+void SetResolveHandlesEnabled(bool enabled);
+
 /** Existing coin-control option. Does not add a second selection rule. */
 void SetCoinControlEnabled(OptionsModel* options, bool enabled);
 bool CoinControlEnabled(WalletModel* model);
 QString CoinSelectionText(bool enabled);
 
-void ChooseCoins(QWidget* parent, const PlatformStyle* platformStyle, WalletModel* model);
+void ChooseCoins(QWidget* parent, const PlatformStyle* platformStyle, WalletModel* model,
+                 const QString& address, const QString& amountText);
 void ClearCoinSelection();
 
 /**

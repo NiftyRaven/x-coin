@@ -737,35 +737,61 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         BOOST_CHECK(!CountsAsLotteryCredit(true, false, 0, true));
         BOOST_CHECK(!CountsAsLotteryCredit(true, false, COIN, false));
 
-        BOOST_CHECK_EQUAL(FormatHandleSendLine("alice", "X1234567890abcdef"), "Sends to @alice, X12345...cdef");
+        const std::string full = "X1234567890abcdef";
+        BOOST_CHECK_EQUAL(FormatHandleSendLine("alice", full), "Sends to @alice, " + full);
         BOOST_CHECK_EQUAL(FormatHandleSendLine("@bob", "X123"), "Sends to @bob, X123");
 
-        const std::vector<size_t> one = SweepBatchCounts(1);
-        BOOST_CHECK_EQUAL(one.size(), (uint64_t)1);
-        BOOST_CHECK_EQUAL(one[0], (uint64_t)1);
         const int64_t ecdsa = EstimatedInputVSize(dest, true);
-        const int64_t outSz = EstimatedOutputVSize(dest);
-        BOOST_CHECK(ecdsa > 0);
-        BOOST_CHECK(outSz > 0);
-        const std::vector<size_t> many = SweepBatchCounts(1000, ecdsa, outSz);
-        BOOST_CHECK(many.size() >= 2);
+        std::vector<CBatchCoin> thousand(1000);
+        for (CBatchCoin& coin : thousand)
+            coin.vsize = ecdsa;
+        const std::vector<std::vector<CBatchCoin>> batches = BatchCoins(thousand);
+        BOOST_CHECK(batches.size() >= 2);
         size_t covered = 0;
-        for (size_t n : many) {
-            BOOST_CHECK(SweepVSize(n, 1, ecdsa, outSz) <= SweepMaxVSize());
-            covered += n;
+        size_t largest = 0;
+        for (const std::vector<CBatchCoin>& batch : batches) {
+            covered += batch.size();
+            if (batch.size() > largest)
+                largest = batch.size();
         }
         BOOST_CHECK_EQUAL(covered, (uint64_t)1000);
 
-        // A larger signature must not reuse the ECDSA input size.
         SetExtraSigBytes(400);
         const int64_t larger = EstimatedInputVSize(dest, true);
         BOOST_CHECK(larger >= ecdsa + 400);
-        const std::vector<size_t> ecdsaBatches = SweepBatchCounts(500, ecdsa, outSz);
-        const std::vector<size_t> largeBatches = SweepBatchCounts(500, larger, outSz);
-        BOOST_CHECK(largeBatches.size() >= ecdsaBatches.size());
+        std::vector<CBatchCoin> thousandLarge(1000);
+        for (CBatchCoin& coin : thousandLarge)
+            coin.vsize = larger;
+        const std::vector<std::vector<CBatchCoin>> largeBatches = BatchCoins(thousandLarge);
+        BOOST_CHECK(largeBatches.size() > batches.size());
+        BOOST_CHECK(largeBatches.front().size() < largest);
         SetExtraSigBytes(0);
         BOOST_CHECK_EQUAL(ExtraSigBytes(), 0);
         BOOST_CHECK_EQUAL(EstimatedInputVSize(dest, true), ecdsa);
+
+        LOCK(pwalletMain->cs_wallet);
+        CMutableTransaction mtx;
+        mtx.nLockTime = 7;
+        mtx.vout.resize(1);
+        mtx.vout[0].scriptPubKey = assetScript;
+        mtx.vout[0].nValue = 1000;
+        CWalletTx assetTx(pwalletMain, MakeTransactionRef(std::move(mtx)));
+        BOOST_CHECK(pwalletMain->AddToWallet(assetTx));
+        const COutPoint assetOut(assetTx.GetHash(), 0);
+        CCoinControl control;
+        control.fAllowOtherInputs = false;
+        control.Select(assetOut);
+        const std::string why = pwalletMain->ManualSelectionError(control);
+        BOOST_CHECK(why.find("asset") != std::string::npos);
+        CRecipient spend{dest, 500, false};
+        CWalletTx built;
+        CReserveKey reservekey(pwalletMain);
+        CAmount fee = 0;
+        int changePos = -1;
+        std::string fail;
+        BOOST_CHECK(!pwalletMain->CreateTransaction({spend}, built, reservekey, fee, changePos, fail, control, false));
+        BOOST_CHECK(fail.find("asset") != std::string::npos);
+        BOOST_CHECK(!pwalletMain->IsSpent(assetOut.hash, assetOut.n));
     }
 
 BOOST_AUTO_TEST_SUITE_END()

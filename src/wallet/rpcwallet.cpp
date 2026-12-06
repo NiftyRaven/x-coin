@@ -613,53 +613,48 @@ UniValue sendfromaddress(const JSONRPCRequest& request)
     if (nAmount <= 0)
         throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for send");
 
-    // Get the coins that belong to the from address
+    // Every unlocked XFER output on this address, including dust. Stopping at
+    // the first prefix that covers the amount left the fee unpaid and the
+    // rest of the address behind. Asset outputs are not in AvailableCoins.
     std::vector<COutput> coins;
-    pwallet->AvailableCoins(coins);
+    pwallet->AvailableCoins(coins, true, nullptr, 0);
 
     CAmount nAmountFromCoins = 0;
-    for (auto out : coins) {
-        // Get the address that the coin resides in, because to send a valid message. You need to send it to the same address that it currently resides in.
-        CTxDestination coin_dest;
-        CAmount nCoinAmount = out.tx->tx->vout[out.i].nValue;
-        ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, coin_dest);
-
-        if (nCoinAmount <= 0)
+    for (const COutput& out : coins) {
+        if (!out.fSpendable)
             continue;
-
+        const CTxOut& txout = out.tx->tx->vout[out.i];
+        CTxDestination coin_dest;
+        if (!ExtractDestination(txout.scriptPubKey, coin_dest))
+            continue;
+        if (txout.nValue <= 0)
+            continue;
         if (from_address != EncodeDestination(coin_dest))
             continue;
 
         coin_control.Select(COutPoint(out.tx->GetHash(), out.i));
-        nAmountFromCoins += out.tx->tx->vout[out.i].nValue;
-
-        if (nAmountFromCoins >= nAmount)
-            break;
+        nAmountFromCoins += txout.nValue;
     }
 
     if (nAmountFromCoins < nAmount)
-        throw JSONRPCError(RPC_TYPE_ERROR, "From Address doesn't contain enough funds");
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "From address doesn't contain enough funds");
 
-    // Wallet comments
     CWalletTx wtx;
-    if (!request.params[3].isNull() && !request.params[2].get_str().empty())
-        wtx.mapValue["comment"] = request.params[2].get_str();
-    if (!request.params[4].isNull() && !request.params[3].get_str().empty())
-        wtx.mapValue["to"]      = request.params[3].get_str();
+    if (request.params.size() > 3 && !request.params[3].isNull() && !request.params[3].get_str().empty())
+        wtx.mapValue["comment"] = request.params[3].get_str();
+    if (request.params.size() > 4 && !request.params[4].isNull() && !request.params[4].get_str().empty())
+        wtx.mapValue["to"] = request.params[4].get_str();
 
     bool fSubtractFeeFromAmount = false;
-    if (!request.params[5].isNull()) {
-        fSubtractFeeFromAmount = request.params[4].get_bool();
-    }
+    if (request.params.size() > 5 && !request.params[5].isNull())
+        fSubtractFeeFromAmount = request.params[5].get_bool();
 
-    if (!request.params[6].isNull()) {
+    if (request.params.size() > 6 && !request.params[6].isNull())
         coin_control.m_confirm_target = ParseConfirmTarget(request.params[6]);
-    }
 
-    if (!request.params[7].isNull()) {
-        if (!FeeModeFromString(request.params[8].get_str(), coin_control.m_fee_mode)) {
+    if (request.params.size() > 7 && !request.params[7].isNull()) {
+        if (!FeeModeFromString(request.params[7].get_str(), coin_control.m_fee_mode))
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid estimate_mode parameter");
-        }
     }
 
     EnsureWalletIsUnlocked(pwallet);
@@ -3624,7 +3619,7 @@ UniValue consolidatexfer(const JSONRPCRequest& request)
 
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
-            "consolidatexfer ( \"from_address\" preview )\n"
+            "consolidatexfer ( from_address preview )\n"
             "\nMerge XFER outputs into one output per batch on a fresh address of this wallet.\n"
             "Every address that is spent is spent in full (dust included). Asset outputs are\n"
             "not touched. Omit from_address to consolidate every fragmented address. A large\n"
@@ -3643,12 +3638,8 @@ UniValue consolidatexfer(const JSONRPCRequest& request)
     ObserveSafeMode();
     std::string from;
     bool preview = false;
-    if (request.params.size() > 0 && !request.params[0].isNull()) {
-        if (request.params[0].isBool())
-            preview = request.params[0].get_bool();
-        else
-            from = request.params[0].get_str();
-    }
+    if (request.params.size() > 0 && !request.params[0].isNull())
+        from = request.params[0].get_str();
     if (request.params.size() > 1 && !request.params[1].isNull())
         preview = request.params[1].get_bool();
     return RunSweep(pwallet, SWEEP_CONSOLIDATE, from, std::string(), preview);

@@ -87,12 +87,9 @@ std::string FormatHandleSendLine(const std::string& handleIn, const std::string&
     std::string handle = handleIn;
     if (!handle.empty() && handle[0] != '@')
         handle.insert(handle.begin(), '@');
-    std::string shown = address;
-    if (address.size() > 16)
-        shown = address.substr(0, 6) + "..." + address.substr(address.size() - 4);
     if (handle.empty())
-        return shown;
-    return "Sends to " + handle + ", " + shown;
+        return address;
+    return "Sends to " + handle + ", " + address;
 }
 
 namespace {
@@ -146,40 +143,36 @@ int64_t EstimatedOutputVSize(const CScript& scriptPubKey)
     return 8 + len + n;
 }
 
-int64_t SweepVSize(size_t nInputs, size_t nOutputs, int64_t inputVSize, int64_t outputVSize)
-{
-    if (inputVSize <= 0)
-        inputVSize = EstimatedInputVSize(StandardP2PKH(), true);
-    if (outputVSize <= 0)
-        outputVSize = EstimatedOutputVSize(StandardP2PKH());
-    if (nOutputs == 0)
-        nOutputs = 1;
-    // version + locktime, plus the vin/vout compact sizes
-    return 8 + VarIntSize(nInputs) + VarIntSize(nOutputs)
-        + (int64_t)nInputs * inputVSize
-        + (int64_t)nOutputs * outputVSize;
-}
-
 int64_t SweepMaxVSize()
 {
     return (int64_t)MAX_STANDARD_TX_WEIGHT / WITNESS_SCALE_FACTOR - 2000;
 }
 
-std::vector<size_t> SweepBatchCounts(size_t nInputs, int64_t inputVSize, int64_t outputVSize)
+int64_t PackedBatchBytes(size_t nInputs, int64_t inputBytes)
 {
-    std::vector<size_t> counts;
-    size_t left = nInputs;
+    const int64_t outSize = EstimatedOutputVSize(StandardP2PKH());
+    // version + locktime, vin/vout counts, inputs, pay output, change output
+    return 8 + VarIntSize(nInputs) + VarIntSize(2) + inputBytes + 2 * outSize;
+}
+
+std::vector<std::vector<CBatchCoin>> BatchCoins(const std::vector<CBatchCoin>& coins)
+{
+    std::vector<std::vector<CBatchCoin>> batches;
+    std::vector<CBatchCoin> cur;
+    int64_t curBytes = 0;
     const int64_t maxV = SweepMaxVSize();
-    while (left > 0) {
-        size_t n = left;
-        while (n > 1 && SweepVSize(n, 1, inputVSize, outputVSize) > maxV)
-            --n;
-        if (n == 0)
-            n = 1;
-        counts.push_back(n);
-        left -= n;
+    for (const CBatchCoin& coin : coins) {
+        if (!cur.empty() && PackedBatchBytes(cur.size() + 1, curBytes + coin.vsize) > maxV) {
+            batches.push_back(cur);
+            cur.clear();
+            curBytes = 0;
+        }
+        cur.push_back(coin);
+        curBytes += coin.vsize;
     }
-    return counts;
+    if (!cur.empty())
+        batches.push_back(cur);
+    return batches;
 }
 
 int CSweepPlan::InputCount() const
@@ -230,6 +223,8 @@ void CollectSpendableXfer(CWallet& wallet, std::map<std::string, std::vector<Xfe
     std::vector<COutput> coins;
     wallet.AvailableCoins(coins, true, nullptr, 0);
     for (const COutput& coin : coins) {
+        if (!coin.fSpendable)
+            continue;
         const CTxOut& txout = coin.tx->tx->vout[coin.i];
         if (!IsSweepableXfer(txout.scriptPubKey, txout.nValue))
             continue;
@@ -274,28 +269,26 @@ bool AddressIsFragmented(const std::vector<XferCoin>& coins)
     return false;
 }
 
-std::vector<std::vector<XferCoin>> BatchCoins(const std::vector<XferCoin>& coins)
+std::vector<std::vector<XferCoin>> SplitForSweep(const std::vector<XferCoin>& coins)
 {
-    std::vector<std::vector<XferCoin>> batches;
-    std::vector<XferCoin> cur;
-    int64_t curInputs = 0;
-    const int64_t maxV = SweepMaxVSize();
-    // Pay output plus a possible fresh change output.
-    const int64_t outSize = EstimatedOutputVSize(GetScriptForDestination(CKeyID()));
-    auto packed = [&](size_t nIn, int64_t inputSum) {
-        return 8 + VarIntSize(nIn) + VarIntSize(2) + inputSum + 2 * outSize;
-    };
+    std::vector<CBatchCoin> flat;
+    flat.reserve(coins.size());
     for (const XferCoin& coin : coins) {
-        if (!cur.empty() && packed(cur.size() + 1, curInputs + coin.vsize) > maxV) {
-            batches.push_back(cur);
-            cur.clear();
-            curInputs = 0;
-        }
-        cur.push_back(coin);
-        curInputs += coin.vsize;
+        CBatchCoin row;
+        row.vsize = coin.vsize;
+        flat.push_back(row);
     }
-    if (!cur.empty())
-        batches.push_back(cur);
+    const std::vector<std::vector<CBatchCoin>> groups = ::BatchCoins(flat);
+    std::vector<std::vector<XferCoin>> batches;
+    size_t at = 0;
+    for (const std::vector<CBatchCoin>& group : groups) {
+        std::vector<XferCoin> batch;
+        batch.reserve(group.size());
+        for (size_t i = 0; i < group.size() && at < coins.size(); ++i)
+            batch.push_back(coins[at++]);
+        if (!batch.empty())
+            batches.push_back(batch);
+    }
     return batches;
 }
 
@@ -408,7 +401,7 @@ CSweepPlan PlanSweep(CWallet& wallet, SweepMode mode, const std::string& fromAdd
     if (nLocked > 0)
         plan.note = strprintf("%d locked coin(s) were left where they are.", nLocked);
 
-    const std::vector<std::vector<XferCoin>> batches = BatchCoins(chosen);
+    const std::vector<std::vector<XferCoin>> batches = SplitForSweep(chosen);
     for (const std::vector<XferCoin>& batchCoins : batches) {
         CTxDestination dest = payDest;
         if (mode == SWEEP_CONSOLIDATE) {
@@ -441,6 +434,16 @@ CSweepPlan PlanSweep(CWallet& wallet, SweepMode mode, const std::string& fromAdd
     return plan;
 }
 
+static std::string WithSent(const std::string& err, const std::vector<uint256>& txids)
+{
+    if (txids.empty())
+        return err;
+    std::string out = err + " Already sent:";
+    for (const uint256& id : txids)
+        out += " " + id.GetHex();
+    return out;
+}
+
 bool CommitSweep(CWallet& wallet, const CSweepPlan& plan, std::vector<uint256>& txids, std::string& error)
 {
     txids.clear();
@@ -460,25 +463,25 @@ bool CommitSweep(CWallet& wallet, const CSweepPlan& plan, std::vector<uint256>& 
         for (const COutPoint& op : batch.inputs) {
             const CWalletTx* prev = wallet.GetWalletTx(op.hash);
             if (!prev || op.n >= prev->tx->vout.size() || wallet.IsSpent(op.hash, op.n)) {
-                error = "A coin in this preview was spent. Preview again.";
+                error = WithSent("A coin in this preview was spent. Preview again.", txids);
                 return false;
             }
             const CTxOut& txout = prev->tx->vout[op.n];
             if (!IsSweepableXfer(txout.scriptPubKey, txout.nValue)) {
-                error = "A selected coin holds an asset and was not spent";
+                error = WithSent("A selected coin holds an asset and was not spent", txids);
                 return false;
             }
             control.Select(op);
             sum += txout.nValue;
         }
         if (sum != batch.inputValue) {
-            error = "The coins changed. Preview again.";
+            error = WithSent("The coins changed. Preview again.", txids);
             return false;
         }
 
         const CTxDestination dest = DecodeDestination(batch.destination);
         if (!IsValidDestination(dest)) {
-            error = "That destination is not a valid X Coin address";
+            error = WithSent("That destination is not a valid X Coin address", txids);
             return false;
         }
         CRecipient recipient = {GetScriptForDestination(dest), sum, true};
@@ -488,11 +491,11 @@ bool CommitSweep(CWallet& wallet, const CSweepPlan& plan, std::vector<uint256>& 
         int changePos = -1;
         std::string err;
         if (!wallet.CreateTransaction({recipient}, wtx, reservekey, fee, changePos, err, control, true)) {
-            error = err.empty() ? "Could not build that transaction" : err;
+            error = WithSent(err.empty() ? "Could not build that transaction" : err, txids);
             return false;
         }
         if (fee != batch.fee) {
-            error = "The fee changed. Preview again.";
+            error = WithSent("The fee changed. Preview again.", txids);
             return false;
         }
         CValidationState state;
@@ -500,6 +503,7 @@ bool CommitSweep(CWallet& wallet, const CSweepPlan& plan, std::vector<uint256>& 
             error = state.GetRejectReason();
             if (error.empty())
                 error = "The transaction was rejected";
+            error = WithSent(error, txids);
             return false;
         }
         txids.push_back(wtx.GetHash());

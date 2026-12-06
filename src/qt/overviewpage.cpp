@@ -1175,7 +1175,9 @@ void OverviewPage::onCoinControlToggled(bool checked)
 
 void OverviewPage::onChooseCoins()
 {
-    xcoinsend::ChooseCoins(this, balanceStyle, walletModel);
+    xcoinsend::ChooseCoins(this, balanceStyle, walletModel,
+        sendDest ? sendDest->text() : QString(),
+        sendAmount ? sendAmount->text() : QString());
     syncCoinControl();
 }
 
@@ -1226,29 +1228,12 @@ void OverviewPage::onDestinationEdited()
 {
     if (!handlePreview || !sendDest)
         return;
-    const QString dest = sendDest->text().trimmed();
-    if (dest.isEmpty()) {
-        handlePreview->clear();
-        return;
-    }
-    QString displayName;
-    QString err;
-    const QString resolved = xcoinsend::ResolveDestination(dest, &displayName, &err);
-    if (resolved.isEmpty()) {
-        handlePreview->setText(err.isEmpty() ? tr("Could not resolve that name.") : err);
-        return;
-    }
-    if (displayName.isEmpty())
-        handlePreview->setText(tr("Sends to %1").arg(resolved));
-    else
-        handlePreview->setText(QString::fromStdString(
-            FormatHandleSendLine(displayName.toStdString(), resolved.toStdString())));
+    handlePreview->setText(xcoinsend::DestinationPreview(sendDest->text()));
 }
 
 void OverviewPage::onResolveToggled(bool checked)
 {
-    QSettings settings;
-    settings.setValue(QStringLiteral("xui/resolveHandles"), checked);
+    xcoinsend::SetResolveHandlesEnabled(checked);
     onDestinationEdited();
 }
 
