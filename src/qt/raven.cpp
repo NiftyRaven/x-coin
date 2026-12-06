@@ -558,6 +558,8 @@ void RavenApplication::initializeResult(bool success)
             window->show();
         }
         Q_EMIT splashFinished(window);
+        // The window is up. Ask once, on a later turn of the event loop.
+        QTimer::singleShot(0, window, SLOT(offerDesktopShortcut()));
 
 #ifdef ENABLE_WALLET
         // Now that initialization/startup is done, process any command-line

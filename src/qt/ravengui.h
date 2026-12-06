@@ -133,6 +133,7 @@ private:
     QAction *checkUpdatesAction = nullptr;
     QAction *websiteAction = nullptr;
     QAction *discordAction = nullptr;
+    QAction *createDesktopShortcutAction = nullptr;
 
     /** XCOIN START */
     QAction *transferAssetAction = nullptr;
@@ -185,6 +186,8 @@ private:
     void createActions();
     /** Create the menu bar and sub-menus. */
     void createMenuBar();
+    /** Create or refresh the desktop shortcut. notifySuccess shows a short confirmation. */
+    void runCreateDesktopShortcut(bool notifySuccess);
     /** Create the toolbars */
     void createToolBars();
     /** Create system tray icon and notification */
@@ -307,6 +310,10 @@ private Q_SLOTS:
 #endif // ENABLE_WALLET
     /** Show configuration dialog */
     void optionsClicked();
+    /** Ask once, after the main window is up, whether to add a desktop shortcut. */
+    void offerDesktopShortcut();
+    /** File menu: create or refresh the desktop shortcut. */
+    void createDesktopShortcutClicked();
     /** Show about dialog */
     void aboutClicked();
     /** Show debug window */
