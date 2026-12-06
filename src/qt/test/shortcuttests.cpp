@@ -36,7 +36,7 @@ void ShortcutTests::shortcutPath()
     QCOMPARE(GUIUtil::DesktopShortcutFileName(), QStringLiteral("X Coin.lnk"));
     QVERIFY(GUIUtil::DesktopShortcutSupported());
 #elif defined(Q_OS_LINUX)
-    QCOMPARE(GUIUtil::DesktopShortcutFileName(), QStringLiteral("X-Coin.desktop"));
+    QCOMPARE(GUIUtil::DesktopShortcutFileName(), QStringLiteral("xcoin.desktop"));
     QVERIFY(GUIUtil::DesktopShortcutSupported());
 #else
     QVERIFY(GUIUtil::DesktopShortcutFileName().isEmpty());
@@ -145,7 +145,8 @@ void ShortcutTests::linuxShortcutFiles()
     QVERIFY2(GUIUtil::CreateDesktopShortcut(root, exe, err), qPrintable(err));
     QString text = readText(dest);
     QVERIFY(text.contains(QStringLiteral("X-XCoin-Desktop-Shortcut=true")));
-    QVERIFY(text.contains(QStringLiteral("Name=X Coin")));
+    QVERIFY(text.contains(QStringLiteral("Name=X Coin\n")));
+    QVERIFY(text.contains(QStringLiteral("Icon=xcoin\n")));
     QVERIFY(text.contains(QStringLiteral("Exec=\"/opt/my apps/xcoin-qt\" \"-testnet=0\" \"-regtest=0\"")));
     QVERIFY(text.contains(QStringLiteral("Path=/opt/my apps")));
     QVERIFY(!text.contains(QStringLiteral("-min")));
@@ -153,8 +154,11 @@ void ShortcutTests::linuxShortcutFiles()
 
     gArgs.ForceSetArg("-testnet", "1");
     gArgs.ForceSetArg("-datadir", "/tmp/my data");
+    const QString testDest = GUIUtil::boostPathToQString(GUIUtil::DesktopShortcutPath(root));
+    QCOMPARE(QFileInfo(testDest).fileName(), QStringLiteral("xcoin-testnet.desktop"));
     QVERIFY2(GUIUtil::CreateDesktopShortcut(root, exe, err), qPrintable(err));
-    text = readText(dest);
+    text = readText(testDest);
+    QVERIFY(text.contains(QStringLiteral("Name=X Coin (testnet)\n")));
     QVERIFY(text.contains(QStringLiteral("\"-testnet=1\"")));
     QVERIFY(text.contains(QStringLiteral("\"-regtest=0\"")));
     QVERIFY(text.contains(QStringLiteral("\"-datadir=/tmp/my data\"")));
@@ -165,11 +169,72 @@ void ShortcutTests::linuxShortcutFiles()
     const QString abs = QDir::toNativeSeparators(QFileInfo(rel).absoluteFilePath());
     QVERIFY(QFileInfo(abs).isAbsolute());
     QVERIFY2(GUIUtil::CreateDesktopShortcut(root, exe, err), qPrintable(err));
-    text = readText(dest);
+    text = readText(testDest);
     QVERIFY(text.contains(QStringLiteral("-datadir=") + abs.left(abs.indexOf(QLatin1Char('"')))));
     QVERIFY(text.contains(QStringLiteral("\\\"")));
     QVERIFY(text.contains(QStringLiteral("%%")));
     QVERIFY(!text.contains(QStringLiteral("-datadir=") + rel));
     QCOMPARE(readText(note), QStringLiteral("keep"));
+#endif
+}
+
+void ShortcutTests::startupMigration()
+{
+#if !defined(Q_OS_LINUX)
+    return;
+#else
+    ArgRestore restoreArgs;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray oldEnv = qgetenv("XDG_CONFIG_HOME");
+    const bool hadEnv = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+    qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+    struct EnvRestore {
+        QByteArray old;
+        bool had;
+        ~EnvRestore() {
+            if (had)
+                qputenv("XDG_CONFIG_HOME", old);
+            else
+                qunsetenv("XDG_CONFIG_HOME");
+        }
+    } envRestore{oldEnv, hadEnv};
+
+    const fs::path autoDir = GUIUtil::qstringToBoostPath(dir.path()) / "autostart";
+    QVERIFY(fs::create_directories(autoDir));
+    auto writeFile = [](const fs::path& path, const QByteArray& body) {
+        QFile file(GUIUtil::boostPathToQString(path));
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(body) == body.size();
+    };
+
+    const fs::path legacy = autoDir / "raven.desktop";
+    QVERIFY(writeFile(legacy, "[Desktop Entry]\nName=Raven\nHidden=false\n"));
+    QVERIFY(GUIUtil::GetStartOnSystemStartup());
+    QVERIFY(GUIUtil::SetStartOnSystemStartup(true));
+    QVERIFY(!fs::exists(legacy));
+    const fs::path created = autoDir / "xcoin.desktop";
+    QVERIFY(fs::exists(created));
+    const QString createdText = readText(GUIUtil::boostPathToQString(created));
+    QVERIFY(createdText.contains(QStringLiteral("Name=X Coin\n")));
+    QVERIFY(createdText.contains(QStringLiteral("Icon=xcoin\n")));
+    QVERIFY(writeFile(legacy, "[Desktop Entry]\nName=Raven\nHidden=false\n"));
+    QVERIFY(GUIUtil::SetStartOnSystemStartup(false));
+    QVERIFY(!fs::exists(legacy));
+    QVERIFY(!fs::exists(created));
+    QVERIFY(!GUIUtil::GetStartOnSystemStartup());
+
+    gArgs.ForceSetArg("-testnet", "1");
+    const fs::path legacyTest = autoDir / "raven-test.lnk";
+    QVERIFY(writeFile(legacyTest, "[Desktop Entry]\nName=Raven\nHidden=false\n"));
+    QVERIFY(GUIUtil::GetStartOnSystemStartup());
+    QVERIFY(GUIUtil::SetStartOnSystemStartup(true));
+    QVERIFY(!fs::exists(legacyTest));
+    const fs::path createdTest = autoDir / "xcoin-testnet.desktop";
+    QVERIFY(fs::exists(createdTest));
+    QVERIFY(readText(GUIUtil::boostPathToQString(createdTest)).contains(QStringLiteral("Name=X Coin (testnet)\n")));
+    QVERIFY(writeFile(legacyTest, "[Desktop Entry]\nHidden=false\n"));
+    QVERIFY(GUIUtil::SetStartOnSystemStartup(false));
+    QVERIFY(!fs::exists(legacyTest));
+    QVERIFY(!fs::exists(createdTest));
 #endif
 }

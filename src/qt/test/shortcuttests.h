@@ -17,6 +17,7 @@ private Q_SLOTS:
     void askedFlag();
     void windowsArgQuoting();
     void linuxShortcutFiles();
+    void startupMigration();
 };
 
 #endif // RAVEN_QT_TEST_SHORTCUTTESTS_H

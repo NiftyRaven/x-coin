@@ -688,6 +688,37 @@ static QStringList ShortcutLaunchArgs(bool fMinimized)
     return args;
 }
 
+static std::string ShortcutLeaf(bool legacy)
+{
+    const std::string chain = ChainNameFromCommandLine();
+    const bool main = chain == CBaseChainParams::MAIN;
+    const bool testnet = chain == CBaseChainParams::TESTNET;
+#if defined(WIN32)
+    if (legacy)
+        return main ? "Raven.lnk" : (testnet ? "Raven (testnet).lnk" : strprintf("Raven (%s).lnk", chain));
+    return main ? "X Coin.lnk" : (testnet ? "X Coin (testnet).lnk" : strprintf("X Coin (%s).lnk", chain));
+#elif defined(Q_OS_LINUX)
+    if (legacy)
+        return main ? "raven.desktop" : strprintf("raven-%s.lnk", chain);
+    return main ? "xcoin.desktop" : (testnet ? "xcoin-testnet.desktop" : strprintf("xcoin-%s.desktop", chain));
+#else
+    (void)main;
+    (void)testnet;
+    (void)legacy;
+    return std::string();
+#endif
+}
+
+static QString ShortcutTitle()
+{
+    const std::string chain = ChainNameFromCommandLine();
+    if (chain == CBaseChainParams::MAIN)
+        return QStringLiteral("X Coin");
+    if (chain == CBaseChainParams::TESTNET)
+        return QStringLiteral("X Coin (testnet)");
+    return QString::fromStdString(strprintf("X Coin (%s)", chain));
+}
+
 #ifdef WIN32
 struct ShellCom {
     IShellLink* psl;
@@ -748,26 +779,20 @@ static bool ShellLinkIsOurs(const fs::path& linkPath, const QString& exeFileName
     return name.compare(exeFileName, Qt::CaseInsensitive) == 0;
 }
 
-fs::path static StartupShortcutPath()
+fs::path static StartupShortcutPath(bool legacy = false)
 {
-    std::string chain = ChainNameFromCommandLine();
-    if (chain == CBaseChainParams::MAIN)
-        return GetSpecialFolderPath(CSIDL_STARTUP) / "Raven.lnk";
-    if (chain == CBaseChainParams::TESTNET) // Remove this special case when CBaseChainParams::TESTNET = "testnet4"
-        return GetSpecialFolderPath(CSIDL_STARTUP) / "Raven (testnet).lnk";
-    return GetSpecialFolderPath(CSIDL_STARTUP) / strprintf("Raven (%s).lnk", chain);
+    return GetSpecialFolderPath(CSIDL_STARTUP) / ShortcutLeaf(legacy);
 }
 
 bool GetStartOnSystemStartup()
 {
-    // check for Raven*.lnk
-    return fs::exists(StartupShortcutPath());
+    return fs::exists(StartupShortcutPath()) || fs::exists(StartupShortcutPath(true));
 }
 
 bool SetStartOnSystemStartup(bool fAutoStart)
 {
-    // If the shortcut exists already, remove it for updating
     fs::remove(StartupShortcutPath());
+    fs::remove(StartupShortcutPath(true));
     if (!fAutoStart)
         return true;
     TCHAR buf[MAX_PATH];
@@ -793,7 +818,7 @@ static bool WriteDesktopEntry(const fs::path& dest, const QString& name, const Q
     out << "[Desktop Entry]\nType=Application\nName=" << name.toStdString()
         << "\nExec=" << (QuoteExecToken(exe) + QLatin1Char(' ') + JoinQuoted(args, QuoteExecToken)).toStdString()
         << "\nPath=" << QFileInfo(exe).absolutePath().toStdString()
-        << "\nIcon=" << exe.toStdString()
+        << "\nIcon=xcoin"
         << "\nTerminal=false\nHidden=false\nX-XCoin-Desktop-Shortcut=true\n";
     out.close();
     const QString qdest = boostPathToQString(dest);
@@ -824,50 +849,42 @@ fs::path static GetAutostartDir()
     return fs::path();
 }
 
-fs::path static GetAutostartFilePath()
+fs::path static GetAutostartFilePath(bool legacy = false)
 {
-    std::string chain = ChainNameFromCommandLine();
-    if (chain == CBaseChainParams::MAIN)
-        return GetAutostartDir() / "raven.desktop";
-    return GetAutostartDir() / strprintf("raven-%s.lnk", chain);
+    return GetAutostartDir() / ShortcutLeaf(legacy);
+}
+
+static bool AutostartFileEnabled(const fs::path& path)
+{
+    fs::ifstream optionFile(path);
+    if (!optionFile.good())
+        return false;
+    std::string line;
+    while (std::getline(optionFile, line)) {
+        if (line.find("Hidden") != std::string::npos && line.find("true") != std::string::npos)
+            return false;
+    }
+    return true;
 }
 
 bool GetStartOnSystemStartup()
 {
-    fs::ifstream optionFile(GetAutostartFilePath());
-    if (!optionFile.good())
-        return false;
-    // Scan through file for "Hidden=true":
-    std::string line;
-    while (!optionFile.eof())
-    {
-        getline(optionFile, line);
-        if (line.find("Hidden") != std::string::npos &&
-            line.find("true") != std::string::npos)
-            return false;
-    }
-    optionFile.close();
-
-    return true;
+    return AutostartFileEnabled(GetAutostartFilePath()) || AutostartFileEnabled(GetAutostartFilePath(true));
 }
 
 bool SetStartOnSystemStartup(bool fAutoStart)
 {
-    if (!fAutoStart) {
-        fs::remove(GetAutostartFilePath());
+    fs::remove(GetAutostartFilePath());
+    fs::remove(GetAutostartFilePath(true));
+    if (!fAutoStart)
         return true;
-    }
     char buf[MAX_PATH + 1];
     const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n == -1)
         return false;
     buf[n] = '\0';
     fs::create_directories(GetAutostartDir());
-    const std::string chain = ChainNameFromCommandLine();
-    const QString name = (chain == CBaseChainParams::MAIN)
-        ? QStringLiteral("Raven")
-        : QString::fromStdString(strprintf("Raven (%s)", chain));
-    return WriteDesktopEntry(GetAutostartFilePath(), name, QString::fromLocal8Bit(buf), ShortcutLaunchArgs(true));
+    return WriteDesktopEntry(GetAutostartFilePath(), ShortcutTitle(), QString::fromLocal8Bit(buf), ShortcutLaunchArgs(true));
 }
 
 
@@ -991,13 +1008,8 @@ static int MayReplaceShortcut(const fs::path& path, const QString& exeFileName)
 
 QString DesktopShortcutFileName()
 {
-#if defined(WIN32)
-    return QStringLiteral("X Coin.lnk");
-#elif defined(Q_OS_LINUX)
-    return QStringLiteral("X-Coin.desktop");
-#else
-    return QString();
-#endif
+    const std::string leaf = ShortcutLeaf(false);
+    return leaf.empty() ? QString() : QString::fromStdString(leaf);
 }
 
 bool DesktopShortcutSupported()
@@ -1049,7 +1061,7 @@ bool CreateDesktopShortcut(const fs::path& desktopDir, const QString& exePath, Q
 #if defined(WIN32)
     const bool wrote = WriteShellLink(dest, exePath, JoinQuoted(ShortcutLaunchArgs(false), QuoteWindowsArg), SW_SHOWNORMAL);
 #elif defined(Q_OS_LINUX)
-    const bool wrote = WriteDesktopEntry(dest, QStringLiteral("X Coin"), exePath, ShortcutLaunchArgs(false));
+    const bool wrote = WriteDesktopEntry(dest, ShortcutTitle(), exePath, ShortcutLaunchArgs(false));
 #else
     const bool wrote = false;
 #endif

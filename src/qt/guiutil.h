@@ -173,7 +173,7 @@ namespace GUIUtil
     /** True where a desktop shortcut can be created (Windows and Linux). */
     bool DesktopShortcutSupported();
 
-    /** "X Coin.lnk" or "X-Coin.desktop". Empty when unsupported. */
+    /** "X Coin.lnk" or "xcoin.desktop", with a testnet suffix when needed. Empty when unsupported. */
     QString DesktopShortcutFileName();
 
     /** desktopDir joined with DesktopShortcutFileName(). Empty when unsupported. */
