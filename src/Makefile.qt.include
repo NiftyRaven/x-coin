@@ -483,6 +483,7 @@ RAVEN_QT_WALLET_CPP = \
   qt/walletview.cpp \
   qt/mnemonicdialog.cpp \
   qt/xhome.cpp \
+  qt/xidentity.cpp \
   qt/xoauth.cpp \
   qt/xreleasedialog.cpp \
   qt/xreceive.cpp \

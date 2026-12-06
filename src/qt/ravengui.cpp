@@ -42,6 +42,7 @@
 #include "xrelease.h"
 #include "xreleasedialog.h"
 #include "xtheme.h"
+#include "xidentity.h"
 
 #include <iostream>
 
@@ -1556,6 +1557,21 @@ void RavenGUI::showEvent(QShowEvent *event)
 }
 
 #ifdef ENABLE_WALLET
+void RavenGUI::lotteryPaid(const QString& summary)
+{
+    if (!notificator || summary.isEmpty())
+        return;
+    if (clientModel && clientModel->getOptionsModel()) {
+        if (!clientModel->getOptionsModel()->getLotteryWinNotice())
+            return;
+        // Hide tray icon is the switch for desktop notifications. Those are
+        // what can play a sound. This wallet does not play one of its own.
+        if (clientModel->getOptionsModel()->getHideTrayIcon())
+            return;
+    }
+    notificator->notify(Notificator::Information, tr("Lottery"), summary, QIcon(), 1200);
+}
+
 void RavenGUI::incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label, const QString& assetName)
 {
     // On new transaction, make an info balloon
@@ -1844,7 +1860,13 @@ void RavenGUI::updateLotteryHeader()
     else if (!handle.startsWith(QLatin1Char('@')))
         handle = QLatin1Char('@') + handle;
     QString elig = info.eligible ? tr("eligible") : tr("not eligible");
-    labelCurrentPrice->setText(tr("%1 · %2 · next #%3 · %4 active")
+    QString identity;
+    if (walletFrame) {
+        const QString claimed = ClaimedHandle(walletFrame->currentWalletModel());
+        if (!claimed.isEmpty())
+            identity = QLatin1Char('@') + claimed + tr("  ·  ");
+    }
+    labelCurrentPrice->setText(identity + tr("%1 · %2 · next #%3 · %4 active")
                                    .arg(handle)
                                    .arg(elig)
                                    .arg(info.height)

@@ -36,6 +36,10 @@ private Q_SLOTS:
     void onChooseCoins();
     void onCoinControlToggled(bool checked);
     void syncCoinControl();
+    void onDestinationEdited();
+    void onSendAll();
+    void onConsolidate();
+    void onResolveToggled(bool checked);
 
 private:
     void applyTheme();
@@ -51,6 +55,8 @@ private:
     QLabel* tagLabel;
     QLabel* statusLabel;
     QLabel* balanceLabel;
+    QLabel* handlePreview;
+    QCheckBox* resolveCheck;
 };
 
 #endif // RAVEN_QT_XSEND_H

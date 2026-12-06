@@ -68,6 +68,7 @@ public:
 
     void showOutOfSyncWarning(bool fShow);
 
+    WalletModel* getWalletModel() const { return walletModel; }
     /** Run a wallet/node RPC from a button (no terminal). */
     QString callRpc(const QString& method, const QStringList& args = QStringList()) const;
     /** Turn callRpc JSON into a short user-facing string. *ok is false on RPC error. */
@@ -181,6 +182,8 @@ Q_SIGNALS:
     void hdEnabledStatusChanged(int hdEnabled);
     /** Notify that a new transaction appeared */
     void incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label, const QString& assetName);
+    /** Mature lottery payout. The GUI decides whether a desktop notification is allowed. */
+    void lotteryPaid(const QString& summary);
     /** Notify that the out of sync warning icon has been pressed */
     void outOfSyncWarningClicked();
     /** Show the assets GUI */

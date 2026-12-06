@@ -390,4 +390,26 @@ BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
         BOOST_CHECK_EQUAL(result[2].get_int(), 9);
     }
 
+    BOOST_AUTO_TEST_CASE(rpc_convert_sweep_preview)
+    {
+        BOOST_TEST_MESSAGE("Running RPC Convert Values sweep preview");
+
+        // Same conversion xcoin-cli applies before the request reaches the wallet.
+        UniValue sendAll = RPCConvertValues("sendallfromaddress", {"Xfrom", "Xto", "true"});
+        BOOST_CHECK_EQUAL(sendAll[0].get_str(), "Xfrom");
+        BOOST_CHECK_EQUAL(sendAll[1].get_str(), "Xto");
+        BOOST_CHECK(sendAll[2].isBool());
+        BOOST_CHECK_EQUAL(sendAll[2].get_bool(), true);
+
+        UniValue consolidate = RPCConvertValues("consolidatexfer", {"Xaddr", "true"});
+        BOOST_CHECK_EQUAL(consolidate[0].get_str(), "Xaddr");
+        BOOST_CHECK(consolidate[1].isBool());
+        BOOST_CHECK_EQUAL(consolidate[1].get_bool(), true);
+
+        // preview is the second argument. A lone "true" stays an address string.
+        UniValue lone = RPCConvertValues("consolidatexfer", {"true"});
+        BOOST_CHECK(lone[0].isStr());
+        BOOST_CHECK_EQUAL(lone[0].get_str(), "true");
+    }
+
 BOOST_AUTO_TEST_SUITE_END()

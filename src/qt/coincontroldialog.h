@@ -17,6 +17,10 @@
 #include <QString>
 #include <QTreeWidgetItem>
 
+#include <vector>
+
+struct CRecipient;
+
 class PlatformStyle;
 class WalletModel;
 
@@ -55,6 +59,8 @@ public:
     static QList<CAmount> payAmounts;
     static CCoinControl *coinControl;
     static bool fSubtractFeeFromAmount;
+    /** Recipients used to quote the real fee. Empty keeps the rough estimate. */
+    static void setPayRecipients(const std::vector<CRecipient>& recipients);
 
 private:
     Ui::CoinControlDialog *ui;

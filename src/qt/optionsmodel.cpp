@@ -111,6 +111,10 @@ void OptionsModel::Init(bool resetSettings)
         settings.setValue("fDarkModeEnabled", true);
     fDarkModeEnabled = settings.value("fDarkModeEnabled", true).toBool();
 
+    if (!settings.contains("fLotteryWinNotice"))
+        settings.setValue("fLotteryWinNotice", settings.value("xui/celebrateWins", true).toBool());
+    fLotteryWinNotice = settings.value("fLotteryWinNotice", true).toBool();
+
     // These are shared with the core or have a command-line parameter
     // and we want command-line parameters to overwrite the GUI settings.
     //
@@ -309,6 +313,8 @@ QVariant OptionsModel::data(const QModelIndex & index, int role) const
             return fCustomFeeFeatures;
         case DarkModeEnabled:
             return fDarkModeEnabled;
+        case LotteryWinNotice:
+            return fLotteryWinNotice;
         default:
             return QVariant();
         }
@@ -480,8 +486,14 @@ bool OptionsModel::setData(const QModelIndex & index, const QVariant & value, in
                 Q_EMIT customFeeFeaturesChanged(fCustomFeeFeatures);
                 break;
         case DarkModeEnabled:
+            if (settings.value("fDarkModeEnabled", true).toBool() != value.toBool())
+                setRestartRequired(true);
             fDarkModeEnabled = value.toBool();
             settings.setValue("fDarkModeEnabled", fDarkModeEnabled);
+            break;
+        case LotteryWinNotice:
+            fLotteryWinNotice = value.toBool();
+            settings.setValue("fLotteryWinNotice", fLotteryWinNotice);
             break;
         default:
             break;

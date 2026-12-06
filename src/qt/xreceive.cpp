@@ -15,10 +15,12 @@
 #include "walletview.h"
 #include "xsession.h"
 #include "xtheme.h"
+#include "guiutil.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -83,14 +85,19 @@ XReceive::XReceive(WalletView* walletViewIn, QWidget* parent)
 
     QHBoxLayout* row = new QHBoxLayout;
     QPushButton* copy = new QPushButton("Copy this address");
+    QPushButton* qrBtn = new QPushButton("Show QR");
     useNameBtn = new QPushButton("Use my name");
     copy->setObjectName("xprimary");
+    qrBtn->setObjectName("xghost");
     useNameBtn->setObjectName("xghost");
     copy->setMinimumHeight(44);
+    qrBtn->setMinimumHeight(44);
     useNameBtn->setMinimumHeight(44);
     copy->setCursor(Qt::PointingHandCursor);
+    qrBtn->setCursor(Qt::PointingHandCursor);
     useNameBtn->setCursor(Qt::PointingHandCursor);
     row->addWidget(copy);
+    row->addWidget(qrBtn);
     row->addWidget(useNameBtn);
     root->addLayout(row);
 
@@ -137,6 +144,7 @@ XReceive::XReceive(WalletView* walletViewIn, QWidget* parent)
     wrap->addWidget(scroll);
 
     connect(copy, SIGNAL(clicked()), this, SLOT(onCopy()));
+    connect(qrBtn, SIGNAL(clicked()), this, SLOT(onShowQr()));
     connect(neu, SIGNAL(clicked()), this, SLOT(onNewAddress()));
     connect(useNameBtn, SIGNAL(clicked()), this, SLOT(onUseName()));
     connect(invoiceTable, SIGNAL(cellClicked(int,int)), this, SLOT(onInvoiceClicked()));
@@ -328,6 +336,56 @@ void XReceive::onCopy()
     }
     QApplication::clipboard()->setText(currentAddress);
     hintLabel->setText("Copied.");
+    GUIUtil::ShowToast(this, "Address copied");
+}
+
+void XReceive::onShowQr()
+{
+    if (currentAddress.isEmpty())
+        refresh();
+    if (currentAddress.isEmpty()) {
+        QMessageBox::information(this, "X-Coin", "Open a wallet first.");
+        return;
+    }
+    QDialog dlg(this);
+    dlg.setWindowTitle("Receive");
+    QVBoxLayout* lay = new QVBoxLayout(&dlg);
+    QLabel* big = new QLabel;
+    big->setAlignment(Qt::AlignCenter);
+    lay->addWidget(big);
+#ifdef USE_QRCODE
+    QRcode* code = QRcode_encodeString(currentAddress.toUtf8().constData(), 0, QR_ECLEVEL_L, QR_MODE_8, 1);
+    if (!code) {
+        big->setText("Could not make a QR code.");
+    } else {
+        QImage qrImage(code->width + 8, code->width + 8, QImage::Format_RGB32);
+        qrImage.fill(0xffffff);
+        unsigned char* p = code->data;
+        for (int y = 0; y < code->width; y++) {
+            for (int x = 0; x < code->width; x++) {
+                qrImage.setPixel(x + 4, y + 4, ((*p & 1) ? 0x0 : 0xffffff));
+                p++;
+            }
+        }
+        QRcode_free(code);
+        big->setPixmap(QPixmap::fromImage(qrImage.scaled(320, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    }
+#else
+    big->setText("This build has no QR support. Copy the address instead.");
+#endif
+    QLabel* addr = new QLabel(currentAddress);
+    addr->setAlignment(Qt::AlignCenter);
+    addr->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addr->setWordWrap(true);
+    lay->addWidget(addr);
+    QPushButton* copy = new QPushButton("Copy address");
+    copy->setObjectName("xprimary");
+    lay->addWidget(copy);
+    connect(copy, &QPushButton::clicked, [this]() {
+        QApplication::clipboard()->setText(currentAddress);
+        GUIUtil::ShowToast(this, "Address copied");
+    });
+    dlg.exec();
 }
 
 void XReceive::onNewAddress()

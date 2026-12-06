@@ -874,6 +874,7 @@ void SendCoinsDialog::coinControlFeatureChanged(bool checked)
 // Coin Control: button inputs -> show actual coin control dialog
 void SendCoinsDialog::coinControlButtonClicked()
 {
+    coinControlUpdateLabels();
     CoinControlDialog dlg(platformStyle);
     dlg.setModel(model);
     dlg.exec();
@@ -902,7 +903,7 @@ void SendCoinsDialog::coinControlChangeEdited(const QString& text)
     {
         // Default to no change address until verified
         CoinControlDialog::coinControl->destChange = CNoDestination();
-        ui->labelCoinControlChangeLabel->setStyleSheet("QLabel{color:red;}");
+        ui->labelCoinControlChangeLabel->setStyleSheet(QStringLiteral("QLabel{color:#e82121;}"));
 
         const CTxDestination dest = DecodeDestination(text.toStdString());
 
@@ -928,13 +929,13 @@ void SendCoinsDialog::coinControlChangeEdited(const QString& text)
                 else
                 {
                     ui->lineEditCoinControlChange->setText("");
-                    ui->labelCoinControlChangeLabel->setStyleSheet("QLabel{color:black;}");
+                    ui->labelCoinControlChangeLabel->setStyleSheet(LabelColorCss());
                     ui->labelCoinControlChangeLabel->setText("");
                 }
             }
             else // Known change address
             {
-                ui->labelCoinControlChangeLabel->setStyleSheet("QLabel{color:black;}");
+                ui->labelCoinControlChangeLabel->setStyleSheet(LabelColorCss());
 
                 // Query label
                 QString associatedLabel = model->getAddressTableModel()->labelForAddress(text);
@@ -960,6 +961,7 @@ void SendCoinsDialog::coinControlUpdateLabels()
     // set pay amounts
     CoinControlDialog::payAmounts.clear();
     CoinControlDialog::fSubtractFeeFromAmount = false;
+    std::vector<CRecipient> recipients;
 
     for(int i = 0; i < ui->entries->count(); ++i)
     {
@@ -970,8 +972,14 @@ void SendCoinsDialog::coinControlUpdateLabels()
             CoinControlDialog::payAmounts.append(rcp.amount);
             if (rcp.fSubtractFeeFromAmount)
                 CoinControlDialog::fSubtractFeeFromAmount = true;
+            const CTxDestination dest = DecodeDestination(rcp.address.toStdString());
+            if (rcp.amount > 0 && IsValidDestination(dest)) {
+                CRecipient recipient = {GetScriptForDestination(dest), rcp.amount, rcp.fSubtractFeeFromAmount};
+                recipients.push_back(recipient);
+            }
         }
     }
+    CoinControlDialog::setPayRecipients(recipients);
 
     if (CoinControlDialog::coinControl->HasSelected())
     {

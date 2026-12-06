@@ -187,9 +187,15 @@ QRadioButton::indicator, QCheckBox::indicator {
 QRadioButton::indicator {
   border-radius: 9px;
 }
-QRadioButton::indicator:checked, QCheckBox::indicator:checked {
+QRadioButton::indicator:checked {
   background: #ffffff;
   border-color: #ffffff;
+}
+QCheckBox::indicator:unchecked {
+  image: url(:/darkstyle/checkbox-unchecked);
+}
+QCheckBox::indicator:checked {
+  image: url(:/darkstyle/checkbox-checked);
 }
 QGroupBox {
   border: 1px solid #333333;

@@ -15,7 +15,10 @@
 #include "rpc/server.h"
 #include "test/test_raven.h"
 #include "validation.h"
+#include "assets/assettypes.h"
+#include "base58.h"
 #include "wallet/coincontrol.h"
+#include "wallet/sweep.h"
 #include "wallet/test/wallet_test_fixture.h"
 
 #include <boost/test/unit_test.hpp>
@@ -714,6 +717,143 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         BOOST_CHECK_EQUAL(list.size(), (uint64_t)1L);
         BOOST_CHECK_EQUAL(boost::get<CKeyID>(list.begin()->first).ToString(), coinbaseAddress);
         BOOST_CHECK_EQUAL(list.begin()->second.size(), (uint64_t)2L);
+    }
+
+    BOOST_AUTO_TEST_CASE(sweep_and_signature_size)
+    {
+        BOOST_TEST_MESSAGE("Running sweep and signature size");
+
+        const CScript dest = GetScriptForDestination(CKeyID());
+        CAssetTransfer transfer("MYASSET", 100);
+        CScript assetScript = dest;
+        transfer.ConstructTransaction(assetScript);
+        BOOST_CHECK(!IsSweepableXfer(assetScript, 1000));
+        BOOST_CHECK(IsSweepableXfer(dest, 500));
+        BOOST_CHECK(!IsSweepableXfer(dest, 0));
+
+        BOOST_CHECK(CountsAsLotteryCredit(true, false, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(false, false, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, true, COIN, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, false, 0, true));
+        BOOST_CHECK(!CountsAsLotteryCredit(true, false, COIN, false));
+
+        const std::string full = "X1234567890abcdef";
+        BOOST_CHECK_EQUAL(FormatHandleSendLine("alice", full), "Sends to @alice, " + full);
+        BOOST_CHECK_EQUAL(FormatHandleSendLine("@bob", "X123"), "Sends to @bob, X123");
+
+        const int64_t ecdsa = EstimatedInputVSize(dest, true);
+        std::vector<CBatchCoin> thousand(1000);
+        for (CBatchCoin& coin : thousand)
+            coin.vsize = ecdsa;
+        const std::vector<std::vector<CBatchCoin>> batches = BatchCoins(thousand);
+        BOOST_CHECK(batches.size() >= 2);
+        size_t covered = 0;
+        size_t largest = 0;
+        for (const std::vector<CBatchCoin>& batch : batches) {
+            int64_t bytes = 0;
+            for (const CBatchCoin& coin : batch)
+                bytes += coin.vsize;
+            BOOST_CHECK(PackedBatchBytes(batch.size(), bytes) <= SweepMaxVSize());
+            covered += batch.size();
+            if (batch.size() > largest)
+                largest = batch.size();
+        }
+        BOOST_CHECK_EQUAL(covered, (uint64_t)1000);
+
+        SetExtraSigBytes(400);
+        const int64_t larger = EstimatedInputVSize(dest, true);
+        BOOST_CHECK(larger >= ecdsa + 400);
+        std::vector<CBatchCoin> thousandLarge(1000);
+        for (CBatchCoin& coin : thousandLarge)
+            coin.vsize = larger;
+        const std::vector<std::vector<CBatchCoin>> largeBatches = BatchCoins(thousandLarge);
+        BOOST_CHECK(largeBatches.size() > batches.size());
+        BOOST_CHECK(largeBatches.front().size() < largest);
+        for (const std::vector<CBatchCoin>& batch : largeBatches) {
+            int64_t bytes = 0;
+            for (const CBatchCoin& coin : batch)
+                bytes += coin.vsize;
+            BOOST_CHECK(PackedBatchBytes(batch.size(), bytes) <= SweepMaxVSize());
+        }
+        SetExtraSigBytes(0);
+        BOOST_CHECK_EQUAL(ExtraSigBytes(), 0);
+        BOOST_CHECK_EQUAL(EstimatedInputVSize(dest, true), ecdsa);
+
+        LOCK(pwalletMain->cs_wallet);
+        CMutableTransaction mtx;
+        mtx.nLockTime = 7;
+        mtx.vout.resize(1);
+        mtx.vout[0].scriptPubKey = assetScript;
+        mtx.vout[0].nValue = 1000;
+        CWalletTx assetTx(pwalletMain, MakeTransactionRef(std::move(mtx)));
+        BOOST_CHECK(pwalletMain->AddToWallet(assetTx));
+        const COutPoint assetOut(assetTx.GetHash(), 0);
+        CCoinControl control;
+        control.fAllowOtherInputs = false;
+        control.Select(assetOut);
+        const std::string why = pwalletMain->ManualSelectionError(control);
+        BOOST_CHECK(why.find("asset") != std::string::npos);
+        CRecipient spend{dest, 500, false};
+        CWalletTx built;
+        CReserveKey reservekey(pwalletMain);
+        CAmount fee = 0;
+        int changePos = -1;
+        std::string fail;
+        BOOST_CHECK(!pwalletMain->CreateTransaction({spend}, built, reservekey, fee, changePos, fail, control, false));
+        BOOST_CHECK(fail.find("asset") != std::string::npos);
+        BOOST_CHECK(!pwalletMain->IsSpent(assetOut.hash, assetOut.n));
+    }
+
+    BOOST_AUTO_TEST_CASE(immature_coinbase_not_spent)
+    {
+        CKey key;
+        key.MakeNewKey(true);
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        BOOST_CHECK(pwalletMain->AddKeyPubKey(key, key.GetPubKey()));
+
+        CMutableTransaction mtx;
+        mtx.vin.resize(1);
+        mtx.vin[0].prevout.SetNull();
+        mtx.vin[0].scriptSig = CScript() << OP_11 << OP_11;
+        mtx.vout.resize(1);
+        mtx.vout[0].nValue = 50 * COIN;
+        mtx.vout[0].scriptPubKey = GetScriptForDestination(key.GetPubKey().GetID());
+        CWalletTx coinbase(pwalletMain, MakeTransactionRef(std::move(mtx)));
+        coinbase.hashBlock = chainActive.Tip()->GetBlockHash();
+        coinbase.nIndex = 0;
+        BOOST_CHECK(coinbase.IsCoinBase());
+        BOOST_CHECK(coinbase.GetDepthInMainChain() >= 1);
+        BOOST_CHECK(coinbase.GetBlocksToMaturity() > 0);
+        BOOST_CHECK(pwalletMain->AddToWallet(coinbase));
+
+        const COutPoint out(coinbase.GetHash(), 0);
+        CCoinControl control;
+        control.fAllowOtherInputs = false;
+        control.Select(out);
+
+        const std::string why = pwalletMain->ManualSelectionError(control);
+        BOOST_CHECK(why.find("mature") != std::string::npos);
+
+        std::vector<COutput> available;
+        pwalletMain->AvailableCoins(available, true, &control);
+        for (const COutput& coin : available)
+            BOOST_CHECK(!(coin.tx->GetHash() == out.hash && coin.i == (int)out.n));
+
+        const size_t before = pwalletMain->mapWallet.size();
+        CRecipient spend{GetScriptForDestination(key.GetPubKey().GetID()), COIN, false};
+        CWalletTx built;
+        CReserveKey reservekey(pwalletMain);
+        CAmount fee = 0;
+        int changePos = -1;
+        std::string fail;
+        BOOST_CHECK(!pwalletMain->CreateTransaction({spend}, built, reservekey, fee, changePos, fail, control, false));
+        BOOST_CHECK(fail.find("mature") != std::string::npos);
+        BOOST_CHECK_EQUAL(pwalletMain->mapWallet.size(), before);
+        BOOST_CHECK(!pwalletMain->IsSpent(out.hash, out.n));
+        for (const auto& item : pwalletMain->mapWallet) {
+            for (const CTxIn& in : item.second.tx->vin)
+                BOOST_CHECK(in.prevout != out);
+        }
     }
 
 BOOST_AUTO_TEST_SUITE_END()

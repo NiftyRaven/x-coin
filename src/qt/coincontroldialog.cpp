@@ -18,8 +18,10 @@
 #include "init.h"
 #include "policy/fees.h"
 #include "policy/policy.h"
+#include "script/standard.h"
 #include "validation.h" // For mempool
 #include "wallet/fees.h"
+#include "wallet/sweep.h"
 #include "wallet/wallet.h"
 
 #include <QApplication>
@@ -36,6 +38,12 @@
 QList<CAmount> CoinControlDialog::payAmounts;
 CCoinControl* CoinControlDialog::coinControl = new CCoinControl();
 bool CoinControlDialog::fSubtractFeeFromAmount = false;
+static std::vector<CRecipient> g_payRecipients;
+
+void CoinControlDialog::setPayRecipients(const std::vector<CRecipient>& recipients)
+{
+    g_payRecipients = recipients;
+}
 
 bool CCoinControlWidgetItem::operator<(const QTreeWidgetItem &other) const {
     int column = treeWidget()->sortColumn();
@@ -393,15 +401,25 @@ void CoinControlDialog::viewItemChanged(QTreeWidgetItem* item, int column)
             CoinControlDialog::updateLabels(model, this);
     }
 
-    // TODO: Remove this temporary qt5 fix after Qt5.3 and Qt5.4 are no longer used.
-    //       Fixed in Qt5.5 and above: https://bugreports.qt.io/browse/QTBUG-43473
-#if QT_VERSION >= 0x050000
+    // Address rows have no txid. Checking one must check every coin under it,
+    // including dust. Qt::ItemIsTristate does not do that on its own.
     else if (column == COLUMN_CHECKBOX && item->childCount() > 0)
     {
-        if (item->checkState(COLUMN_CHECKBOX) == Qt::PartiallyChecked && item->child(0)->checkState(COLUMN_CHECKBOX) == Qt::PartiallyChecked)
+        const Qt::CheckState state = item->checkState(COLUMN_CHECKBOX);
+        if (state != Qt::PartiallyChecked) {
+            for (int i = 0; i < item->childCount(); ++i) {
+                QTreeWidgetItem* child = item->child(i);
+                if (!child || child->isDisabled())
+                    continue;
+                if (child->checkState(COLUMN_CHECKBOX) != state)
+                    child->setCheckState(COLUMN_CHECKBOX, state);
+            }
+        }
+#if QT_VERSION >= 0x050000
+        else if (item->child(0)->checkState(COLUMN_CHECKBOX) == Qt::PartiallyChecked)
             item->setCheckState(COLUMN_CHECKBOX, Qt::Checked);
-    }
 #endif
+    }
 }
 
 // shows count of locked unspent outputs
@@ -469,33 +487,29 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
         // Amount
         nAmount += out.tx->tx->vout[out.i].nValue;
 
-        // Bytes
+        // Bytes. Size comes from the script, plus any extra signature bytes
+        // registered for a larger scheme. It is not a fixed 148.
         CTxDestination address;
         int witnessversion = 0;
         std::vector<unsigned char> witnessprogram;
+        bool compressed = true;
         if (out.tx->tx->vout[out.i].scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram))
-        {
-            nBytesInputs += (32 + 4 + 1 + (107 / WITNESS_SCALE_FACTOR) + 4);
             fWitness = true;
-        }
-        else if(ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, address))
-        {
+        if (ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, address)) {
             CPubKey pubkey;
-            CKeyID *keyid = boost::get<CKeyID>(&address);
+            CKeyID* keyid = boost::get<CKeyID>(&address);
             if (keyid && model->getPubKey(*keyid, pubkey))
-            {
-                nBytesInputs += (pubkey.IsCompressed() ? 148 : 180);
-            }
-            else
-                nBytesInputs += 148; // in all error cases, simply assume 148 here
+                compressed = pubkey.IsCompressed();
         }
-        else nBytesInputs += 148;
+        nBytesInputs += EstimatedInputVSize(out.tx->tx->vout[out.i].scriptPubKey, compressed);
     }
     // calculation
     if (nQuantity > 0)
     {
         // Bytes
-        nBytes = nBytesInputs + ((CoinControlDialog::payAmounts.size() > 0 ? CoinControlDialog::payAmounts.size() + 1 : 2) * 34) + 10; // always assume +1 output for change here
+        const size_t nOuts = CoinControlDialog::payAmounts.size() > 0 ? (size_t)CoinControlDialog::payAmounts.size() + 1 : 2;
+        const int64_t outBytes = EstimatedOutputVSize(GetScriptForDestination(CKeyID()));
+        nBytes = nBytesInputs + (unsigned int)(nOuts * outBytes) + 10;
         if (fWitness)
         {
             // there is some fudging in these numbers related to the actual virtual transaction size calculation that will keep this estimate from being exact.
@@ -540,6 +554,30 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
         nAfterFee = std::max<CAmount>(nAmount - nPayFee, 0);
     }
 
+    // When the send form has real recipients, replace the byte estimate with
+    // the transaction CreateTransaction will actually sign.
+    bool fQuoted = false;
+    std::string quoteError;
+    if (model->getWallet() && coinControl->HasSelected() && !g_payRecipients.empty()) {
+        const CSendQuote quote = model->getWallet()->QuoteSend(g_payRecipients, *coinControl);
+        if (quote.fOk) {
+            fQuoted = true;
+            nQuantity = quote.nInputs;
+            nPayFee = quote.nFee;
+            nChange = quote.nChange;
+            nBytes = quote.nBytes;
+            nAfterFee = std::max<CAmount>(nAmount - nPayFee, 0);
+            fDust = false;
+            for (const CRecipient& recipient : g_payRecipients) {
+                if (recipient.nAmount > 0 && IsDust(CTxOut(recipient.nAmount, recipient.scriptPubKey), ::dustRelayFee))
+                    fDust = true;
+            }
+        } else {
+            quoteError = quote.strFail;
+            nChange = -1;
+        }
+    }
+
     // actually update labels
     int nDisplayUnit = RavenUnits::RVN;
     if (model && model->getOptionsModel())
@@ -567,7 +605,7 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
     l5->setText(((nBytes > 0) ? ASYMP_UTF8 : "") + QString::number(nBytes));        // Bytes
     l7->setText(fDust ? tr("yes") : tr("no"));                               // Dust
     l8->setText(RavenUnits::formatWithUnit(nDisplayUnit, nChange));        // Change
-    if (nPayFee > 0)
+    if (nPayFee > 0 && !fQuoted)
     {
         l3->setText(ASYMP_UTF8 + l3->text());
         l4->setText(ASYMP_UTF8 + l4->text());
@@ -598,8 +636,11 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
 
     // Insufficient funds
     QLabel *label = dialog->findChild<QLabel *>("labelCoinControlInsuffFunds");
-    if (label)
+    if (label) {
+        if (!quoteError.empty())
+            label->setText(QString::fromStdString(quoteError));
         label->setVisible(nChange < 0);
+    }
 }
 
 void CoinControlDialog::updateView()

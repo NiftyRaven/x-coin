@@ -186,6 +186,8 @@ void WalletView::setRavenGUI(RavenGUI *gui)
 
         // Pass through transaction notifications
         connect(this, SIGNAL(incomingTransaction(QString,int,CAmount,QString,QString,QString,QString)), gui, SLOT(incomingTransaction(QString,int,CAmount,QString,QString,QString,QString)));
+        connect(overviewPage, SIGNAL(lotteryPaid(QString)), this, SIGNAL(lotteryPaid(QString)));
+        connect(this, SIGNAL(lotteryPaid(QString)), gui, SLOT(lotteryPaid(QString)));
 
         // Connect HD enabled state signal 
         connect(this, SIGNAL(hdEnabledStatusChanged(int)), gui, SLOT(setHDStatus(int)));

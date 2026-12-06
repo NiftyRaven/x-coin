@@ -713,6 +713,19 @@
         </widget>
        </item>
        <item>
+        <widget class="QCheckBox" name="lotteryWinNotice">
+         <property name="toolTip">
+          <string>Show a short notice when this wallet receives a lottery payout. A desktop notification is sent only when the tray icon is visible. This wallet does not play its own sound.</string>
+         </property>
+         <property name="text">
+          <string>Lottery win notice</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
         <spacer name="verticalSpacer_Display">
          <property name="orientation">
           <enum>Qt::Vertical</enum>

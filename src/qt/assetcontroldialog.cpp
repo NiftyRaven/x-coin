@@ -18,8 +18,10 @@
 #include "init.h"
 #include "policy/fees.h"
 #include "policy/policy.h"
+#include "script/standard.h"
 #include "validation.h" // For mempool
 #include "wallet/fees.h"
+#include "wallet/sweep.h"
 #include "wallet/wallet.h"
 
 #include <QApplication>
@@ -501,34 +503,30 @@ void AssetControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
         GetAssetInfoFromScript(out.tx->tx->vout[out.i].scriptPubKey, strAssetName, nCoinAmount);
         nAssetAmount += nCoinAmount;
 
-        // Bytes
+        // Bytes. Same estimator as XFER coin control, so a larger signature
+        // scheme is counted without a fixed 148-byte input.
         CTxDestination address;
         int witnessversion = 0;
         std::vector<unsigned char> witnessprogram;
+        bool compressed = true;
         if (out.tx->tx->vout[out.i].scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram))
-        {
-            nBytesInputs += (32 + 4 + 1 + (107 / WITNESS_SCALE_FACTOR) + 4);
             fWitness = true;
-        }
-        else if(ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, address))
-        {
+        if (ExtractDestination(out.tx->tx->vout[out.i].scriptPubKey, address)) {
             CPubKey pubkey;
-            CKeyID *keyid = boost::get<CKeyID>(&address);
+            CKeyID* keyid = boost::get<CKeyID>(&address);
             if (keyid && model->getPubKey(*keyid, pubkey))
-            {
-                nBytesInputs += (pubkey.IsCompressed() ? 148 : 180);
-            }
-            else
-                nBytesInputs += 148; // in all error cases, simply assume 148 here
+                compressed = pubkey.IsCompressed();
         }
-        else nBytesInputs += 148;
+        nBytesInputs += EstimatedInputVSize(out.tx->tx->vout[out.i].scriptPubKey, compressed);
     }
 
     // calculation
     if (nQuantity > 0)
     {
         // Bytes
-        nBytes = nBytesInputs + ((AssetControlDialog::payAmounts.size() > 0 ? AssetControlDialog::payAmounts.size() + 1 : 2) * 34) + 10; // always assume +1 output for change here
+        const size_t nOuts = AssetControlDialog::payAmounts.size() > 0 ? (size_t)AssetControlDialog::payAmounts.size() + 1 : 2;
+        const int64_t outBytes = EstimatedOutputVSize(GetScriptForDestination(CKeyID()));
+        nBytes = nBytesInputs + (unsigned int)(nOuts * outBytes) + 10;
         if (fWitness)
         {
             // there is some fudging in these numbers related to the actual virtual transaction size calculation that will keep this estimate from being exact.

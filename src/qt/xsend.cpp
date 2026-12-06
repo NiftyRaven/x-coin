@@ -30,6 +30,8 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
     , coinControlCheck(0)
     , chooseCoinsBtn(0)
     , coinSummary(0)
+    , handlePreview(0)
+    , resolveCheck(0)
 {
     applyTheme();
     QVBoxLayout* root = new QVBoxLayout(this);
@@ -65,6 +67,17 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
     amountEdit->setPlaceholderText("Amount (XFER)");
     root->addWidget(amountEdit);
 
+    handlePreview = new QLabel;
+    handlePreview->setObjectName("xhint");
+    handlePreview->setWordWrap(true);
+    root->addWidget(handlePreview);
+
+    resolveCheck = new QCheckBox("Pay an @handle");
+    resolveCheck->setObjectName("xcheck");
+    resolveCheck->setCursor(Qt::PointingHandCursor);
+    resolveCheck->setChecked(xcoinsend::ResolveHandlesEnabled());
+    root->addWidget(resolveCheck);
+
     coinControlCheck = new QCheckBox("Coin control");
     coinControlCheck->setObjectName("xcheck");
     coinControlCheck->setCursor(Qt::PointingHandCursor);
@@ -88,6 +101,17 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
     send->setCursor(Qt::PointingHandCursor);
     root->addWidget(send);
 
+    QHBoxLayout* sweepRow = new QHBoxLayout;
+    QPushButton* sendAll = new QPushButton("Send all from address");
+    QPushButton* consolidate = new QPushButton("Consolidate");
+    sendAll->setObjectName("xghost");
+    consolidate->setObjectName("xghost");
+    sendAll->setCursor(Qt::PointingHandCursor);
+    consolidate->setCursor(Qt::PointingHandCursor);
+    sweepRow->addWidget(sendAll);
+    sweepRow->addWidget(consolidate);
+    root->addLayout(sweepRow);
+
     statusLabel = new QLabel;
     statusLabel->setObjectName("xhint");
     statusLabel->setWordWrap(true);
@@ -96,8 +120,12 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
 
     connect(paste, SIGNAL(clicked()), this, SLOT(onPaste()));
     connect(send, SIGNAL(clicked()), this, SLOT(onSend()));
+    connect(sendAll, SIGNAL(clicked()), this, SLOT(onSendAll()));
+    connect(consolidate, SIGNAL(clicked()), this, SLOT(onConsolidate()));
     connect(coinControlCheck, SIGNAL(toggled(bool)), this, SLOT(onCoinControlToggled(bool)));
     connect(chooseCoinsBtn, SIGNAL(clicked()), this, SLOT(onChooseCoins()));
+    connect(addrEdit, SIGNAL(textChanged(QString)), this, SLOT(onDestinationEdited()));
+    connect(resolveCheck, SIGNAL(toggled(bool)), this, SLOT(onResolveToggled(bool)));
 }
 
 void XSend::applyTheme()
@@ -157,6 +185,30 @@ void XSend::refresh()
 void XSend::onPaste()
 {
     addrEdit->setText(QApplication::clipboard()->text().trimmed());
+    onDestinationEdited();
+}
+
+void XSend::onResolveToggled(bool checked)
+{
+    xcoinsend::SetResolveHandlesEnabled(checked);
+    onDestinationEdited();
+}
+
+void XSend::onDestinationEdited()
+{
+    if (!handlePreview || !addrEdit)
+        return;
+    handlePreview->setText(xcoinsend::DestinationPreview(addrEdit->text()));
+}
+
+void XSend::onSendAll()
+{
+    xcoinsend::OpenSendAll(this, walletModel);
+}
+
+void XSend::onConsolidate()
+{
+    xcoinsend::OpenConsolidate(this, walletModel);
 }
 
 void XSend::syncCoinControl()
@@ -189,7 +241,9 @@ void XSend::onCoinControlToggled(bool checked)
 
 void XSend::onChooseCoins()
 {
-    xcoinsend::ChooseCoins(this, platformStyle, walletModel);
+    xcoinsend::ChooseCoins(this, platformStyle, walletModel,
+        addrEdit ? addrEdit->text() : QString(),
+        amountEdit ? amountEdit->text() : QString());
     syncCoinControl();
 }
 
