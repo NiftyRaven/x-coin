@@ -804,4 +804,56 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         BOOST_CHECK(!pwalletMain->IsSpent(assetOut.hash, assetOut.n));
     }
 
+    BOOST_AUTO_TEST_CASE(immature_coinbase_not_spent)
+    {
+        CKey key;
+        key.MakeNewKey(true);
+        LOCK2(cs_main, pwalletMain->cs_wallet);
+        BOOST_CHECK(pwalletMain->AddKeyPubKey(key, key.GetPubKey()));
+
+        CMutableTransaction mtx;
+        mtx.vin.resize(1);
+        mtx.vin[0].prevout.SetNull();
+        mtx.vin[0].scriptSig = CScript() << OP_11 << OP_11;
+        mtx.vout.resize(1);
+        mtx.vout[0].nValue = 50 * COIN;
+        mtx.vout[0].scriptPubKey = GetScriptForDestination(key.GetPubKey().GetID());
+        CWalletTx coinbase(pwalletMain, MakeTransactionRef(std::move(mtx)));
+        coinbase.hashBlock = chainActive.Tip()->GetBlockHash();
+        coinbase.nIndex = 0;
+        BOOST_CHECK(coinbase.IsCoinBase());
+        BOOST_CHECK(coinbase.GetDepthInMainChain() >= 1);
+        BOOST_CHECK(coinbase.GetBlocksToMaturity() > 0);
+        BOOST_CHECK(pwalletMain->AddToWallet(coinbase));
+
+        const COutPoint out(coinbase.GetHash(), 0);
+        CCoinControl control;
+        control.fAllowOtherInputs = false;
+        control.Select(out);
+
+        const std::string why = pwalletMain->ManualSelectionError(control);
+        BOOST_CHECK(why.find("mature") != std::string::npos);
+
+        std::vector<COutput> available;
+        pwalletMain->AvailableCoins(available, true, &control);
+        for (const COutput& coin : available)
+            BOOST_CHECK(!(coin.tx->GetHash() == out.hash && coin.i == (int)out.n));
+
+        const size_t before = pwalletMain->mapWallet.size();
+        CRecipient spend{GetScriptForDestination(key.GetPubKey().GetID()), COIN, false};
+        CWalletTx built;
+        CReserveKey reservekey(pwalletMain);
+        CAmount fee = 0;
+        int changePos = -1;
+        std::string fail;
+        BOOST_CHECK(!pwalletMain->CreateTransaction({spend}, built, reservekey, fee, changePos, fail, control, false));
+        BOOST_CHECK(fail.find("mature") != std::string::npos);
+        BOOST_CHECK_EQUAL(pwalletMain->mapWallet.size(), before);
+        BOOST_CHECK(!pwalletMain->IsSpent(out.hash, out.n));
+        for (const auto& item : pwalletMain->mapWallet) {
+            for (const CTxIn& in : item.second.tx->vin)
+                BOOST_CHECK(in.prevout != out);
+        }
+    }
+
 BOOST_AUTO_TEST_SUITE_END()

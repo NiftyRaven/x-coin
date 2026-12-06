@@ -55,7 +55,7 @@ The Balances page layout (two columns, balance card, assets, recent transactions
 
 ## What this branch changes
 
-- Manual selection spends exactly the checked spendable XFER outputs, including dust, and no others. An asset output in the selection fails the send and is not spent.
+- Manual selection spends exactly the checked spendable XFER outputs that AvailableCoins already accepted, including dust, and no others. An immature coinbase or unconfirmed coin is refused and is not marked spent. An asset output in the selection fails the send and is not spent.
 - `listunspent` minimum and maximum amounts are applied. A coin the user checked is exempt so dust can still be selected.
 - Coin-control totals come from `CreateTransaction` (unsigned) when the send form has real recipients, so the fee, change, and size match the signed transaction. The confirm step on Send and on Balances is shown after that transaction exists.
 - **Send all from address** and **Consolidate** (Balances, Send, and RPC). Fee is taken from the amount. Every address that is spent is spent in full. Change, if any, goes to a fresh address. Asset outputs are never inputs. A set that would exceed the standard transaction size is split, with a preview of input count, fee, and result before signing.

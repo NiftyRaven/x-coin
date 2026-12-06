@@ -2860,6 +2860,15 @@ std::string CWallet::ManualSelectionError(const CCoinControl& coin_control) cons
                                (coin_control.fAllowWatchOnly && (mine & ISMINE_WATCH_SOLVABLE) != ISMINE_NO);
         if (!spendable)
             return _("A selected coin is not spendable");
+        // Same gates AvailableCoins uses. A coin that fails them is not spent.
+        const CWalletTx& wtx = it->second;
+        const int nDepth = wtx.GetDepthInMainChain();
+        bool safe = wtx.IsTrusted();
+        if (nDepth == 0 && (wtx.mapValue.count("replaces_txid") || wtx.mapValue.count("replaced_by_txid")))
+            safe = false;
+        if (!CheckFinalTx(*wtx.tx) || nDepth < 0 || (nDepth == 0 && !wtx.InMempool()) || !safe ||
+            (wtx.IsCoinBase() && wtx.GetBlocksToMaturity() > 0))
+            return _("Selected coin is not yet mature/confirmed");
     }
     return std::string();
 }
@@ -2897,34 +2906,17 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
 {
     std::vector<COutput> vCoins(vAvailableCoins);
 
-    // Manual selection is exact: every checked XFER output is spent, dust
-    // included, and nothing else is added. Asset outputs are refused.
+    // Checked coins that already passed AvailableCoins, including dust.
+    // An immature or unconfirmed coin is not in vAvailableCoins, so it is
+    // not spent. Nothing else is added.
     if (coinControl && coinControl->HasSelected() && !coinControl->fAllowOtherInputs)
     {
-        setCoinsRet.clear();
-        nValueRet = 0;
-        std::vector<COutPoint> selected;
-        coinControl->ListSelected(selected);
-        for (const COutPoint& outpoint : selected)
+        for (const COutput& out : vCoins)
         {
-            std::map<uint256, CWalletTx>::const_iterator it = mapWallet.find(outpoint.hash);
-            if (it == mapWallet.end() || outpoint.n >= it->second.tx->vout.size())
-                return false;
-            const CWalletTx* pcoin = &it->second;
-            const CTxOut& txout = pcoin->tx->vout[outpoint.n];
-            int nType = 0;
-            bool fIsOwner = false;
-            if (txout.scriptPubKey.IsAssetScript(nType, fIsOwner))
-                return false;
-            if (IsSpent(outpoint.hash, outpoint.n) || IsLockedCoin(outpoint.hash, outpoint.n))
-                return false;
-            isminetype mine = IsMine(txout);
-            const bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) ||
-                                   (coinControl->fAllowWatchOnly && (mine & ISMINE_WATCH_SOLVABLE) != ISMINE_NO);
-            if (!spendable)
-                return false;
-            if (setCoinsRet.insert(CInputCoin(pcoin, outpoint.n)).second)
-                nValueRet += txout.nValue;
+            if (!out.fSpendable)
+                continue;
+            nValueRet += out.tx->tx->vout[out.i].nValue;
+            setCoinsRet.insert(CInputCoin(out.tx, out.i));
         }
         return (nValueRet >= nTargetValue);
     }

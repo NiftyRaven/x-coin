@@ -425,7 +425,10 @@ void RunSweepDialog(QWidget* parent, WalletModel* model, SweepMode mode)
                 return;
             }
         }
-        plan = PlanSweep(*model->getWallet(), mode, from.toStdString(), to.toStdString());
+        {
+            LOCK2(cs_main, model->getWallet()->cs_wallet);
+            plan = PlanSweep(*model->getWallet(), mode, from.toStdString(), to.toStdString());
+        }
         if (!plan.ok) {
             summary->setText(QString::fromStdString(plan.error.empty() ? "Could not build that transaction." : plan.error));
             sendBtn->setEnabled(false);
@@ -446,7 +449,12 @@ void RunSweepDialog(QWidget* parent, WalletModel* model, SweepMode mode)
             return;
         std::vector<uint256> txids;
         std::string err;
-        if (!CommitSweep(*model->getWallet(), plan, txids, err)) {
+        bool committed = false;
+        {
+            LOCK2(cs_main, model->getWallet()->cs_wallet);
+            committed = CommitSweep(*model->getWallet(), plan, txids, err);
+        }
+        if (!committed) {
             QMessageBox::warning(&dlg, QStringLiteral("X Coin"),
                 QString::fromStdString(err.empty() ? "Send failed." : err));
             return;
