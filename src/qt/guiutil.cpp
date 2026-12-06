@@ -623,17 +623,51 @@ static QString QuoteExecToken(const QString& arg)
         const QChar c = arg.at(i);
         if (c == QLatin1Char('\\') || c == QLatin1Char('"') || c == QLatin1Char('`') || c == QLatin1Char('$'))
             out += QLatin1Char('\\');
+        else if (c == QLatin1Char('%'))
+            out += QLatin1Char('%'); // desktop entry spec: literal % is %%
         out += c;
     }
     return out + QLatin1Char('"');
 }
 
-static QString JoinQuotedArgs(const QStringList& args)
+static QString JoinQuoted(const QStringList& args, QString (*quote)(const QString&))
 {
     QString line;
     for (int i = 0; i < args.size(); ++i)
-        line += (i ? QStringLiteral(" ") : QString()) + QuoteExecToken(args.at(i));
+        line += (i ? QStringLiteral(" ") : QString()) + quote(args.at(i));
     return line;
+}
+
+QString QuoteWindowsArg(const QString& arg)
+{
+    bool quote = arg.isEmpty();
+    for (int i = 0; !quote && i < arg.size(); ++i) {
+        const QChar c = arg.at(i);
+        quote = c == QLatin1Char(' ') || c == QLatin1Char('\t') || c == QLatin1Char('\n') ||
+            c == QLatin1Char('\v') || c == QLatin1Char('"');
+    }
+    if (!quote)
+        return arg;
+    QString out = QStringLiteral("\"");
+    int slashes = 0;
+    for (int i = 0; i < arg.size(); ++i) {
+        const QChar c = arg.at(i);
+        if (c == QLatin1Char('\\')) {
+            ++slashes;
+            continue;
+        }
+        if (c == QLatin1Char('"')) {
+            out += QString(slashes * 2 + 1, QLatin1Char('\\'));
+            slashes = 0;
+        } else if (slashes) {
+            out += QString(slashes, QLatin1Char('\\'));
+            slashes = 0;
+        }
+        out += c;
+    }
+    if (slashes)
+        out += QString(slashes * 2, QLatin1Char('\\'));
+    return out + QLatin1Char('"');
 }
 
 // -min for startup only, plus -testnet/-regtest and -datadir when one is set.
@@ -645,8 +679,12 @@ static QStringList ShortcutLaunchArgs(bool fMinimized)
     args << QString::fromStdString(strprintf("-testnet=%d", gArgs.GetBoolArg("-testnet", false) ? 1 : 0));
     args << QString::fromStdString(strprintf("-regtest=%d", gArgs.GetBoolArg("-regtest", false) ? 1 : 0));
     const std::string dir = gArgs.GetArg("-datadir", "");
-    if (!dir.empty())
-        args << QString::fromStdString(std::string("-datadir=") + dir);
+    if (!dir.empty()) {
+        // The shortcut's working directory is the exe folder, so a relative -datadir would move.
+        const QString abs = QDir::toNativeSeparators(QFileInfo(QString::fromStdString(dir)).absoluteFilePath());
+        if (!abs.isEmpty())
+            args << QStringLiteral("-datadir=") + abs;
+    }
     return args;
 }
 
@@ -740,7 +778,7 @@ bool SetStartOnSystemStartup(bool fAutoStart)
 #else
     const QString exe = QString::fromLocal8Bit(buf);
 #endif
-    return WriteShellLink(StartupShortcutPath(), exe, JoinQuotedArgs(ShortcutLaunchArgs(true)), SW_SHOWMINNOACTIVE);
+    return WriteShellLink(StartupShortcutPath(), exe, JoinQuoted(ShortcutLaunchArgs(true), QuoteWindowsArg), SW_SHOWMINNOACTIVE);
 }
 #elif defined(Q_OS_LINUX)
 
@@ -753,7 +791,7 @@ static bool WriteDesktopEntry(const fs::path& dest, const QString& name, const Q
     if (!out.good())
         return false;
     out << "[Desktop Entry]\nType=Application\nName=" << name.toStdString()
-        << "\nExec=" << (QuoteExecToken(exe) + QLatin1Char(' ') + JoinQuotedArgs(args)).toStdString()
+        << "\nExec=" << (QuoteExecToken(exe) + QLatin1Char(' ') + JoinQuoted(args, QuoteExecToken)).toStdString()
         << "\nPath=" << QFileInfo(exe).absolutePath().toStdString()
         << "\nIcon=" << exe.toStdString()
         << "\nTerminal=false\nHidden=false\nX-XCoin-Desktop-Shortcut=true\n";
@@ -1009,7 +1047,7 @@ bool CreateDesktopShortcut(const fs::path& desktopDir, const QString& exePath, Q
         return false;
     }
 #if defined(WIN32)
-    const bool wrote = WriteShellLink(dest, exePath, JoinQuotedArgs(ShortcutLaunchArgs(false)), SW_SHOWNORMAL);
+    const bool wrote = WriteShellLink(dest, exePath, JoinQuoted(ShortcutLaunchArgs(false), QuoteWindowsArg), SW_SHOWNORMAL);
 #elif defined(Q_OS_LINUX)
     const bool wrote = WriteDesktopEntry(dest, QStringLiteral("X Coin"), exePath, ShortcutLaunchArgs(false));
 #else

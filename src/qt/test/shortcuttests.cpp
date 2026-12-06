@@ -14,6 +14,22 @@
 #include <QSettings>
 #include <QTemporaryDir>
 
+#include <string>
+
+struct ArgRestore {
+    bool hadTestnet;
+    bool hadDatadir;
+    std::string testnet;
+    std::string datadir;
+    ArgRestore()
+        : hadTestnet(gArgs.IsArgSet("-testnet")), hadDatadir(gArgs.IsArgSet("-datadir")),
+          testnet(gArgs.GetArg("-testnet", "0")), datadir(gArgs.GetArg("-datadir", "")) {}
+    ~ArgRestore() {
+        gArgs.ForceSetArg("-testnet", hadTestnet ? testnet : std::string("0"));
+        gArgs.ForceSetArg("-datadir", hadDatadir ? datadir : std::string(""));
+    }
+};
+
 void ShortcutTests::shortcutPath()
 {
 #if defined(WIN32)
@@ -62,6 +78,17 @@ void ShortcutTests::askedFlag()
     QCoreApplication::setApplicationName(previousApp);
 }
 
+void ShortcutTests::windowsArgQuoting()
+{
+    QCOMPARE(GUIUtil::QuoteWindowsArg(QStringLiteral("-testnet=0")), QStringLiteral("-testnet=0"));
+    QCOMPARE(GUIUtil::QuoteWindowsArg(QString()), QStringLiteral("\"\""));
+    const QString spaced = QStringLiteral("-datadir=C:\\Users\\Foo Bar\\data");
+    QCOMPARE(GUIUtil::QuoteWindowsArg(spaced), QLatin1Char('"') + spaced + QLatin1Char('"'));
+    QCOMPARE(GUIUtil::QuoteWindowsArg(QStringLiteral("a\"b")), QStringLiteral("\"a\\\"b\""));
+    QCOMPARE(GUIUtil::QuoteWindowsArg(QStringLiteral("C:\\Foo Bar\\")), QStringLiteral("\"C:\\Foo Bar\\\\\""));
+    QCOMPARE(GUIUtil::QuoteWindowsArg(QStringLiteral("C:\\a\\\"")), QStringLiteral("\"C:\\a\\\\\\\"\""));
+}
+
 static QString readText(const QString& path)
 {
     QFile file(path);
@@ -75,6 +102,7 @@ void ShortcutTests::linuxShortcutFiles()
 #if !defined(Q_OS_LINUX)
     return;
 #else
+    ArgRestore restoreArgs;
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const fs::path root = GUIUtil::qstringToBoostPath(dir.path());
@@ -131,7 +159,17 @@ void ShortcutTests::linuxShortcutFiles()
     QVERIFY(text.contains(QStringLiteral("\"-regtest=0\"")));
     QVERIFY(text.contains(QStringLiteral("\"-datadir=/tmp/my data\"")));
     QCOMPARE(readText(note), QStringLiteral("keep"));
-    gArgs.ForceSetArg("-testnet", "0");
-    gArgs.ForceSetArg("-datadir", "");
+
+    const QString rel = QStringLiteral("rel\"x%");
+    gArgs.ForceSetArg("-datadir", rel.toStdString());
+    const QString abs = QDir::toNativeSeparators(QFileInfo(rel).absoluteFilePath());
+    QVERIFY(QFileInfo(abs).isAbsolute());
+    QVERIFY2(GUIUtil::CreateDesktopShortcut(root, exe, err), qPrintable(err));
+    text = readText(dest);
+    QVERIFY(text.contains(QStringLiteral("-datadir=") + abs.left(abs.indexOf(QLatin1Char('"')))));
+    QVERIFY(text.contains(QStringLiteral("\\\"")));
+    QVERIFY(text.contains(QStringLiteral("%%")));
+    QVERIFY(!text.contains(QStringLiteral("-datadir=") + rel));
+    QCOMPARE(readText(note), QStringLiteral("keep"));
 #endif
 }

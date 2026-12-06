@@ -193,6 +193,9 @@ namespace GUIUtil
     /** Shortcut on the user desktop for QCoreApplication::applicationFilePath(). */
     bool CreateApplicationDesktopShortcut(QString& errorMessage);
 
+    /** Quote one argv token for IShellLink::SetArguments (CommandLineToArgvW). */
+    QString QuoteWindowsArg(const QString& arg);
+
     /* Convert QString to OS specific boost path through UTF-8 */
     fs::path qstringToBoostPath(const QString &path);
 
