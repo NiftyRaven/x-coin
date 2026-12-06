@@ -807,6 +807,27 @@ bool SetStartOnSystemStartup(bool fAutoStart)
 }
 #elif defined(Q_OS_LINUX)
 
+
+// Prefer an icon shipped next to the binary (Linux tarball) or in share/pixmaps
+// (make install / packages). Fall back to the icon name for theme/pixmap lookup.
+static QString DesktopEntryIconValue(const QString& exePath)
+{
+    const QDir dir(QFileInfo(QFileInfo(exePath).absoluteFilePath()).absolutePath());
+    const QStringList candidates = {
+        dir.filePath(QStringLiteral("xcoin.png")),
+        dir.filePath(QStringLiteral("../share/pixmaps/xcoin.png")),
+    };
+    for (const QString& cand : candidates) {
+        const QFileInfo icon(QDir::cleanPath(cand));
+        if (!icon.isFile())
+            continue;
+        const QString path = icon.absoluteFilePath();
+        if (!path.isEmpty() && !path.contains(QLatin1Char('\n')) && !path.contains(QLatin1Char('\r')))
+            return path;
+    }
+    return QStringLiteral("xcoin");
+}
+
 static bool WriteDesktopEntry(const fs::path& dest, const QString& name, const QString& exePath, const QStringList& args)
 {
     const QString exe = QFileInfo(exePath).absoluteFilePath();
@@ -818,7 +839,7 @@ static bool WriteDesktopEntry(const fs::path& dest, const QString& name, const Q
     out << "[Desktop Entry]\nType=Application\nName=" << name.toStdString()
         << "\nExec=" << (QuoteExecToken(exe) + QLatin1Char(' ') + JoinQuoted(args, QuoteExecToken)).toStdString()
         << "\nPath=" << QFileInfo(exe).absolutePath().toStdString()
-        << "\nIcon=xcoin"
+        << "\nIcon=" << DesktopEntryIconValue(exe).toStdString()
         << "\nTerminal=false\nHidden=false\nX-XCoin-Desktop-Shortcut=true\n";
     out.close();
     const QString qdest = boostPathToQString(dest);

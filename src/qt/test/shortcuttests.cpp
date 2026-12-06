@@ -152,6 +152,29 @@ void ShortcutTests::linuxShortcutFiles()
     QVERIFY(!text.contains(QStringLiteral("-min")));
     QVERIFY(QFile::permissions(dest) & QFile::ExeOwner);
 
+    {
+        // A pixmap next to the binary should be written as an absolute Icon= path
+        // so tarball installs do not depend on an icon theme.
+        QTemporaryDir binDir;
+        QVERIFY(binDir.isValid());
+        const QString bundledExe = binDir.filePath(QStringLiteral("xcoin-qt"));
+        const QString bundledIcon = binDir.filePath(QStringLiteral("xcoin.png"));
+        {
+            QFile f(bundledExe);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write("x"), static_cast<qint64>(1));
+        }
+        {
+            QFile f(bundledIcon);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write("x"), static_cast<qint64>(1));
+        }
+        QVERIFY2(GUIUtil::CreateDesktopShortcut(root, bundledExe, err), qPrintable(err));
+        text = readText(dest);
+        QVERIFY(text.contains(QStringLiteral("Icon=") + QFileInfo(bundledIcon).absoluteFilePath() + QLatin1Char('\n')));
+        QVERIFY(!text.contains(QStringLiteral("Icon=xcoin\n")));
+    }
+
     gArgs.ForceSetArg("-testnet", "1");
     gArgs.ForceSetArg("-datadir", "/tmp/my data");
     const QString testDest = GUIUtil::boostPathToQString(GUIUtil::DesktopShortcutPath(root));
