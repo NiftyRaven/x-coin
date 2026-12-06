@@ -2482,6 +2482,14 @@ void CWallet::AvailableCoinsAll(std::vector<COutput>& vCoins, std::map<std::stri
                     if (isAssetScript)
                         continue;
 
+                    // Source-address filter: candidates only. Nothing is forced.
+                    if (coinControl && !boost::get<CNoDestination>(&coinControl->destSource)) {
+                        CTxDestination outDest;
+                        if (!ExtractDestination(pcoin->tx->vout[i].scriptPubKey, outDest) ||
+                            outDest != coinControl->destSource)
+                            continue;
+                    }
+
                     // Amount filters apply to automatic selection. A coin the
                     // user checked is kept, including dust.
                     const CAmount nOutValue = pcoin->tx->vout[i].nValue;

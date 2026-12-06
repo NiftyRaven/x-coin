@@ -750,6 +750,10 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         size_t covered = 0;
         size_t largest = 0;
         for (const std::vector<CBatchCoin>& batch : batches) {
+            int64_t bytes = 0;
+            for (const CBatchCoin& coin : batch)
+                bytes += coin.vsize;
+            BOOST_CHECK(PackedBatchBytes(batch.size(), bytes) <= SweepMaxVSize());
             covered += batch.size();
             if (batch.size() > largest)
                 largest = batch.size();
@@ -765,6 +769,12 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         const std::vector<std::vector<CBatchCoin>> largeBatches = BatchCoins(thousandLarge);
         BOOST_CHECK(largeBatches.size() > batches.size());
         BOOST_CHECK(largeBatches.front().size() < largest);
+        for (const std::vector<CBatchCoin>& batch : largeBatches) {
+            int64_t bytes = 0;
+            for (const CBatchCoin& coin : batch)
+                bytes += coin.vsize;
+            BOOST_CHECK(PackedBatchBytes(batch.size(), bytes) <= SweepMaxVSize());
+        }
         SetExtraSigBytes(0);
         BOOST_CHECK_EQUAL(ExtraSigBytes(), 0);
         BOOST_CHECK_EQUAL(EstimatedInputVSize(dest, true), ecdsa);

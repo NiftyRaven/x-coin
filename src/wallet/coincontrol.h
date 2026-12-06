@@ -19,6 +19,10 @@ class CCoinControl
 public:
     CTxDestination destChange;
 
+    //! If set, AvailableCoins offers only XFER outputs paying this address.
+    //! Coins are not forced in. SelectCoins still chooses among them.
+    CTxDestination destSource;
+
     //! If set, all asset change will be sent to this address, if not destChange will be used
     CTxDestination assetDestChange;
 
@@ -50,6 +54,7 @@ public:
     void SetNull()
     {
         destChange = CNoDestination();
+        destSource = CNoDestination();
         assetDestChange = CNoDestination();
         fAllowOtherInputs = false;
         fAllowWatchOnly = false;

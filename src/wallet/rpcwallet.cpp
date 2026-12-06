@@ -563,8 +563,10 @@ UniValue sendfromaddress(const JSONRPCRequest& request)
 
     if (request.fHelp || request.params.size() < 3 || request.params.size() > 8)
         throw std::runtime_error(
-            "sendfromaddress \"from_address\" \"to_address\" amount ( \"comment\" \"comment_to\" subtractfeefromamount replaceable conf_target \"estimate_mode\")\n"
-            "\nSend an amount from a specific address to a given address. All XFER change will get sent back to the from_address\n"
+            "sendfromaddress \"from_address\" \"to_address\" amount ( \"comment\" \"comment_to\" subtractfeefromamount conf_target \"estimate_mode\")\n"
+            "\nSend an amount using only the XFER on from_address. The wallet picks among those\n"
+            "coins, including dust. It does not spend every coin on the address, and it does\n"
+            "not spend coins from any other address. Change is sent back to from_address.\n"
             + HelpRequiringPassphrase(pwallet) +
             "\nArguments:\n"
             "1. \"from_address\"       (string, required) The X Coin address to send from.\n"
@@ -602,6 +604,7 @@ UniValue sendfromaddress(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid from address");
     }
     coin_control.destChange = from_dest;
+    coin_control.destSource = from_dest;
 
     CTxDestination dest = DecodeDestination(request.params[1].get_str());
     if (!IsValidDestination(dest)) {
@@ -613,27 +616,16 @@ UniValue sendfromaddress(const JSONRPCRequest& request)
     if (nAmount <= 0)
         throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for send");
 
-    // Every unlocked XFER output on this address, including dust. Stopping at
-    // the first prefix that covers the amount left the fee unpaid and the
-    // rest of the address behind. Asset outputs are not in AvailableCoins.
+    // Candidates only. SelectCoinsMinConf chooses a subset. Dust is eligible
+    // because the minimum is 0. Asset outputs are not in AvailableCoins.
     std::vector<COutput> coins;
-    pwallet->AvailableCoins(coins, true, nullptr, 0);
+    pwallet->AvailableCoins(coins, true, &coin_control, 0);
 
     CAmount nAmountFromCoins = 0;
     for (const COutput& out : coins) {
         if (!out.fSpendable)
             continue;
-        const CTxOut& txout = out.tx->tx->vout[out.i];
-        CTxDestination coin_dest;
-        if (!ExtractDestination(txout.scriptPubKey, coin_dest))
-            continue;
-        if (txout.nValue <= 0)
-            continue;
-        if (from_address != EncodeDestination(coin_dest))
-            continue;
-
-        coin_control.Select(COutPoint(out.tx->GetHash(), out.i));
-        nAmountFromCoins += txout.nValue;
+        nAmountFromCoins += out.tx->tx->vout[out.i].nValue;
     }
 
     if (nAmountFromCoins < nAmount)

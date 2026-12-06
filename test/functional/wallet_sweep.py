@@ -88,6 +88,38 @@ class SweepTest(RavenTestFramework):
         for batch in done["batches"]:
             assert batch["destination"] != fragment
 
+        self.log.info("sendfromaddress spends a subset of one address")
+        many = node.getnewaddress()
+        other = node.getnewaddress()
+        locked = []
+        for _ in range(8):
+            txid = node.sendtoaddress(many, Decimal("1"))
+            tx = node.getrawtransaction(txid, True)
+            fresh = []
+            for vout in tx["vout"]:
+                addrs = vout["scriptPubKey"].get("addresses", [])
+                if many in addrs:
+                    fresh.append({"txid": txid, "vout": vout["n"]})
+            assert_equal(len(fresh), 1)
+            node.lockunspent(False, fresh)
+            locked.extend(fresh)
+        assert_equal(len(locked), 8)
+        node.sendtoaddress(other, Decimal("5"))
+        node.generate(1)
+        node.lockunspent(True, locked)
+        many_utxos = [u for u in node.listunspent() if u["address"] == many]
+        other_utxos = [u for u in node.listunspent() if u["address"] == other]
+        assert len(many_utxos) >= 8
+        many_points = set((u["txid"], u["vout"]) for u in many_utxos)
+        other_points = set((u["txid"], u["vout"]) for u in other_utxos)
+        txid = node.sendfromaddress(many, node.getnewaddress(), Decimal("0.5"))
+        tx = node.getrawtransaction(txid, True)
+        spent = set((vin["txid"], vin["vout"]) for vin in tx["vin"])
+        assert 0 < len(spent) < len(many_utxos)
+        assert spent.issubset(many_points)
+        assert spent.isdisjoint(other_points)
+        assert any(many in vout["scriptPubKey"].get("addresses", []) for vout in tx["vout"])
+
 
 if __name__ == "__main__":
     SweepTest().main()

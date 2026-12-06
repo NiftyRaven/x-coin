@@ -63,6 +63,11 @@ struct CBatchCoin {
  */
 std::vector<std::vector<CBatchCoin>> BatchCoins(const std::vector<CBatchCoin>& coins);
 
+/** Standard-tx virtual-size ceiling used by BatchCoins. */
+int64_t SweepMaxVSize();
+/** Virtual size BatchCoins assigns to a group with this many input bytes. */
+int64_t PackedBatchBytes(size_t nInputs, int64_t inputBytes);
+
 enum SweepMode {
     SWEEP_SEND_ALL,
     SWEEP_CONSOLIDATE
