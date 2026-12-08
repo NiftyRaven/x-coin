@@ -745,8 +745,10 @@ void RavenGUI::createToolBars()
         navTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if (IconsOnly)
             navTree->setMaximumWidth(56);
-        else
+        else {
             navTree->setMinimumWidth(200);
+            navTree->setMaximumWidth(280);
+        }
 
         QTreeWidgetItem* wallet = new QTreeWidgetItem(navTree, QStringList() << tr("WALLET"));
         wallet->setFlags(wallet->flags() & ~Qt::ItemIsSelectable);
@@ -1051,7 +1053,7 @@ bool RavenGUI::addWallet(const QString& name, WalletModel *walletModel)
         return false;
     setWalletActionsEnabled(true);
     const bool added = walletFrame->addWallet(name, walletModel);
-    if (added)
+    if (XConsumeNavRestore(restoredNav, added))
         openSavedNavPage();
     return added;
 }

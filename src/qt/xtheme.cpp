@@ -5,6 +5,7 @@
 #include "xtheme.h"
 
 #include <QFile>
+#include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPalette>
@@ -895,23 +896,79 @@ QString XHeroLogoPath()
     return QStringLiteral(":/icons/xferlogo");
 }
 
-QPixmap XBrandLogoPixmap()
+static QImage XMarkFromPlate(const QImage& source, const QColor& ink, int fadeFrom, int fadeTo)
 {
-    QPixmap mark(XBrandLogoPath());
-    if (XThemeId() == QLatin1String("nifty"))
-        return mark.scaled(88, 88, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    if (XThemeColor("bg").lightness() <= 140)
-        return mark;
-    QImage img = mark.toImage().convertToFormat(QImage::Format_ARGB32);
-    const QColor ink = XThemeColor("ink");
+    QImage img = source.convertToFormat(QImage::Format_ARGB32);
+    const int span = qMax(1, fadeTo - fadeFrom);
     for (int y = 0; y < img.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
         for (int x = 0; x < img.width(); ++x) {
-            const QRgb pixel = img.pixel(x, y);
+            const QRgb pixel = line[x];
             const int lum = (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) / 3;
-            img.setPixel(x, y, qRgba(ink.red(), ink.green(), ink.blue(), lum));
+            const int vis = qBound(0, (lum - fadeFrom) * 255 / span, 255);
+            const int alpha = vis * qAlpha(pixel) / 255;
+            line[x] = qRgba(ink.red(), ink.green(), ink.blue(), alpha);
         }
     }
-    return QPixmap::fromImage(img);
+    return img;
+}
+
+QPixmap XBrandLogoPixmap()
+{
+    if (XThemeId() == QLatin1String("nifty")) {
+        return QPixmap(XBrandLogoPath()).scaled(88, 88, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    const QImage marked = XMarkFromPlate(QImage(QStringLiteral(":/icons/xcointext")), XThemeColor("ink"), 8, 48);
+    return QPixmap::fromImage(marked).scaledToWidth(200, Qt::SmoothTransformation);
+}
+
+static QImage XKeepCore(const QImage& src)
+{
+    const int w = src.width();
+    const int h = src.height();
+    std::vector<char> keep(static_cast<size_t>(w * h), 0);
+    std::vector<int> stack;
+    const auto consider = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h)
+            return;
+        const int index = y * w + x;
+        if (keep[static_cast<size_t>(index)])
+            return;
+        if (qAlpha(src.pixel(x, y)) < 100)
+            return;
+        keep[static_cast<size_t>(index)] = 1;
+        stack.push_back(index);
+    };
+    consider(w / 2, h / 2);
+    while (!stack.empty()) {
+        const int index = stack.back();
+        stack.pop_back();
+        const int x = index % w;
+        const int y = index / w;
+        consider(x + 1, y);
+        consider(x - 1, y);
+        consider(x, y + 1);
+        consider(x, y - 1);
+    }
+    QImage out = src;
+    for (int y = 0; y < h; ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (keep[static_cast<size_t>(y * w + x)])
+                continue;
+            const QRgb pixel = line[x];
+            line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), 0);
+        }
+    }
+    return out;
+}
+
+QPixmap XHeroLogoPixmap()
+{
+    if (XThemeId() == QLatin1String("nifty"))
+        return QPixmap(XHeroLogoPath());
+    const QImage marked = XKeepCore(XMarkFromPlate(QImage(QStringLiteral(":/icons/xferlogo")), XThemeColor("ink"), 36, 96));
+    return QPixmap::fromImage(marked);
 }
 
 QString XSavedNavPage(bool walletEnabled)
@@ -927,4 +984,12 @@ void XRememberNavPage(const QString& id)
     if (!NavKnown(id))
         return;
     QSettings().setValue(QStringLiteral("strNavPage"), id);
+}
+
+bool XConsumeNavRestore(bool& alreadyRestored, bool walletAdded)
+{
+    if (!walletAdded || alreadyRestored)
+        return false;
+    alreadyRestored = true;
+    return true;
 }

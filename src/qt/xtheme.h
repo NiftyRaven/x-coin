@@ -39,9 +39,12 @@ QColor XThemeColor(const char* name);
 QString XBrandLogoPath();
 QString XHeroLogoPath();
 QPixmap XBrandLogoPixmap();
+QPixmap XHeroLogoPixmap();
 
 /** Last nav page. Home when the wallet is off or the saved id is unknown. */
 QString XSavedNavPage(bool walletEnabled);
 void XRememberNavPage(const QString& id);
+/** Restore the saved page on the first wallet that actually loads, and not again. */
+bool XConsumeNavRestore(bool& alreadyRestored, bool walletAdded);
 
 #endif

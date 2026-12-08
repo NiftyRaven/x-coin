@@ -7,6 +7,7 @@
 #include "xtheme.h"
 
 #include <QColor>
+#include <QImage>
 #include <QCoreApplication>
 #include <QPalette>
 #include <QRegularExpression>
@@ -231,6 +232,17 @@ void ThemeTests::logos()
     QVERIFY(!brand.isNull());
     QVERIFY(brand.height() <= 88);
     QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/nifty_logo"));
+
+    const char* plateThemes[] = {"default", "light", "dracula", "nord", "solarized", "gruvbox", "ocean", "redblack"};
+    for (const char* id : plateThemes) {
+        XThemeUse(QLatin1String(id));
+        const QImage word = XBrandLogoPixmap().toImage();
+        QVERIFY2(word.width() <= 210, id);
+        QVERIFY2(word.pixelColor(1, 1).alpha() == 0, id);
+        const QImage hero = XHeroLogoPixmap().toImage();
+        QVERIFY2(hero.pixelColor(1, 1).alpha() == 0, id);
+        QVERIFY2(hero.pixelColor(hero.width() / 2, hero.height() / 2).alpha() > 200, id);
+    }
 }
 
 void ThemeTests::readableContrast()
@@ -297,4 +309,11 @@ void ThemeTests::restoresNavPage()
 
     XRememberNavPage(QStringLiteral("home"));
     QCOMPARE(XSavedNavPage(true), QStringLiteral("home"));
+
+    bool restored = false;
+    QVERIFY(!XConsumeNavRestore(restored, false));
+    QVERIFY(!restored);
+    QVERIFY(XConsumeNavRestore(restored, true));
+    QVERIFY(restored);
+    QVERIFY(!XConsumeNavRestore(restored, true));
 }

@@ -162,6 +162,7 @@ private:
     QToolBar *m_toolbar = nullptr;
     QTreeWidget *navTree = nullptr;
     bool persistNav = false;
+    bool restoredNav = false;
 
     /** XCOIN END */
 

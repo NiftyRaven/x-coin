@@ -175,7 +175,7 @@ XHome::XHome(WalletView* walletViewIn, QWidget* parent)
     heroTitle = new QLabel;
     heroTitle->setObjectName("xhero");
     heroTitle->setAlignment(Qt::AlignHCenter);
-    const QPixmap mark(XHeroLogoPath());
+    const QPixmap mark = XHeroLogoPixmap();
     if (!mark.isNull()) {
         heroTitle->setPixmap(mark.scaledToHeight(156, Qt::SmoothTransformation));
         heroTitle->setStyleSheet(QStringLiteral(
