@@ -9,6 +9,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QPalette>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
@@ -90,9 +91,14 @@ void ThemeTests::persistsAndMigrates()
     probe.setValue(QStringLiteral("fDarkModeEnabled"), false);
     probe.remove(QStringLiteral("strTheme"));
     probe.sync();
+    QCOMPARE(XThemeLoad(probe), QStringLiteral("light"));
+    QCOMPARE(probe.value(QStringLiteral("strTheme")).toString(), QStringLiteral("light"));
+    QCOMPARE(probe.value(QStringLiteral("fDarkModeEnabled")).toBool(), false);
+
+    probe.remove(QStringLiteral("fDarkModeEnabled"));
+    probe.remove(QStringLiteral("strTheme"));
+    probe.sync();
     QCOMPARE(XThemeLoad(probe), QStringLiteral("default"));
-    QCOMPARE(probe.value(QStringLiteral("strTheme")).toString(), QStringLiteral("default"));
-    QCOMPARE(probe.value(QStringLiteral("fDarkModeEnabled")).toBool(), true);
 
     probe.setValue(QStringLiteral("strTheme"), QStringLiteral("nifty"));
     probe.setValue(QStringLiteral("fDarkModeEnabled"), true);
@@ -103,12 +109,13 @@ void ThemeTests::persistsAndMigrates()
     probe.sync();
     QCOMPARE(XThemeLoad(probe), QStringLiteral("default"));
 
+    probe.remove(QStringLiteral("fDarkModeEnabled"));
     XThemeSave(probe, QStringLiteral("redblack"));
     probe.sync();
     QSettings again;
     QCOMPARE(again.value(QStringLiteral("strTheme")).toString(), QStringLiteral("redblack"));
     QCOMPARE(XThemeLoad(again), QStringLiteral("redblack"));
-    QCOMPARE(again.value(QStringLiteral("fDarkModeEnabled")).toBool(), true);
+    QVERIFY(!again.contains(QStringLiteral("fDarkModeEnabled")));
 
     XThemeSave(again, QStringLiteral("not-a-theme"));
     QCOMPARE(again.value(QStringLiteral("strTheme")).toString(), QStringLiteral("default"));
@@ -134,7 +141,7 @@ void ThemeTests::palettesAndStyles()
     QCOMPARE(XThemeCss("page"), QStringLiteral("#000000"));
     QCOMPARE(XThemeCss("overviewCard"), QStringLiteral("#111111"));
     QCOMPARE(XThemeCss("ink"), QStringLiteral("#fafafa"));
-    QCOMPARE(XThemeCss("btnBg"), QStringLiteral("#fafafa"));
+    QVERIFY(XThemeCss("btnBg").contains(QStringLiteral("#ffffff")));
     QCOMPARE(XThemeCss("btnFg"), QStringLiteral("#18181b"));
     QCOMPARE(XThemeCss("assetCard"), QStringLiteral("#161616"));
 
@@ -148,10 +155,11 @@ void ThemeTests::palettesAndStyles()
     QVERIFY(app.contains(QStringLiteral("#ffffff")));
     QVERIFY(app.contains(QStringLiteral("#0a0a0a")));
     QVERIFY(app.contains(QStringLiteral("#d0d0d0")));
+    QVERIFY(app.contains(QStringLiteral("qlineargradient")));
     QVERIFY(!app.contains(QStringLiteral("#83E700")));
     QVERIFY(!app.contains(QStringLiteral("#C70EA4")));
     QVERIFY(!app.contains(QStringLiteral("#E01B24")));
-    QVERIFY(pages.contains(QStringLiteral("background: #ffffff")));
+    QVERIFY(pages.contains(QStringLiteral("qlineargradient")));
     QVERIFY(pages.contains(QStringLiteral("color: #000000")));
 
     XThemeUse(QStringLiteral("nifty"));
@@ -161,20 +169,21 @@ void ThemeTests::palettesAndStyles()
     QCOMPARE(palette.color(QPalette::WindowText), QColor(Qt::white));
     QCOMPARE(palette.color(QPalette::Text), QColor(Qt::white));
     QCOMPARE(palette.color(QPalette::Link), QColor(QStringLiteral("#08D4F9")));
-    QCOMPARE(palette.color(QPalette::Highlight), QColor(QStringLiteral("#C70EA4")));
-    QCOMPARE(palette.color(QPalette::HighlightedText), QColor(Qt::white));
+    QCOMPARE(palette.color(QPalette::Highlight), QColor(QStringLiteral("#08D4F9")));
+    QCOMPARE(palette.color(QPalette::HighlightedText), QColor(QStringLiteral("#041208")));
     const QString nifty = XAppStyleSheet();
     const QString niftyPages = XPageStyleSheet();
     QVERIFY(nifty.contains(QStringLiteral("#020202")));
     QVERIFY(nifty.contains(QStringLiteral("#1C2023")));
     QVERIFY(nifty.contains(QStringLiteral("#83E700")));
     QVERIFY(nifty.contains(QStringLiteral("#08D4F9")));
-    QVERIFY(nifty.contains(QStringLiteral("#C70EA4")));
+    QVERIFY(!nifty.contains(QStringLiteral("#C70EA4")));
+    QVERIFY(!niftyPages.contains(QStringLiteral("#C70EA4")));
+    QVERIFY(!nifty.contains(QStringLiteral("#FF79C6")));
     QVERIFY(nifty.contains(QStringLiteral("qlineargradient")));
     QVERIFY(nifty.contains(QStringLiteral("#ffffff")));
     QVERIFY(!nifty.contains(QLatin1Char('@')));
     QVERIFY(niftyPages.contains(QStringLiteral("#83E700")));
-    QVERIFY(niftyPages.contains(QStringLiteral("#C70EA4")));
     QVERIFY(XNavStyleSheet().contains(QStringLiteral("#83E700")));
     QVERIFY(XNavStyleSheet().contains(QStringLiteral("#041208")));
 
@@ -227,44 +236,38 @@ void ThemeTests::logos()
 void ThemeTests::readableContrast()
 {
     ThemeGuard guard;
-    const char* ids[] = {"default", "nifty", "redblack"};
-    for (const char* id : ids) {
-        XThemeUse(QLatin1String(id));
+    const QRegularExpression hex(QStringLiteral("#[0-9A-Fa-f]{6}"));
+    QVERIFY(XThemeCount() >= 9);
+    for (int i = 0; i < XThemeCount(); ++i) {
+        XThemeUse(XThemeIdAt(i));
+        QVERIFY(!XThemeLabelAt(i).isEmpty());
+        QVERIFY(!XThemeSwatch(i).isNull());
         EXPECT_READABLE(XThemeColor("text"), XThemeColor("bg"));
         EXPECT_READABLE(XThemeColor("text"), XThemeColor("panel"));
         EXPECT_READABLE(XThemeColor("ink"), XThemeColor("page"));
-        EXPECT_READABLE(XThemeColor("ink"), XThemeColor("overviewCard"));
-        EXPECT_READABLE(XThemeColor("muted"), XThemeColor("overviewCard"));
         EXPECT_READABLE(XThemeColor("cardText"), XThemeColor("panel"));
-        if (qstrcmp(id, "default") != 0)
-            EXPECT_READABLE(XThemeColor("hint"), XThemeColor("panel"));
+        EXPECT_READABLE(XThemeColor("hint"), XThemeColor("panel"));
+        EXPECT_READABLE(XThemeColor("muted"), XThemeColor("panel"));
+        const QString surfaces[] = {
+            XThemeCss("overviewCard"), XThemeCss("fill"), XThemeCss("hoverFill"),
+            XThemeCss("btnBg"), XThemeCss("btnHover"), XThemeCss("pressed")
+        };
+        const char* inks[] = {"ink", "textOn", "textOn", "btnFg", "btnFg", "textOn"};
+        for (int s = 0; s < 6; ++s) {
+            QRegularExpressionMatchIterator it = hex.globalMatch(surfaces[s]);
+            QVERIFY2(it.hasNext(), "theme surface has no color");
+            while (it.hasNext()) {
+                const QColor bg(it.next().captured());
+                EXPECT_READABLE(XThemeColor(inks[s]), bg);
+            }
+        }
         QPalette palette;
         XThemePolish(palette);
         EXPECT_READABLE(palette.color(QPalette::WindowText), palette.color(QPalette::Window));
         EXPECT_READABLE(palette.color(QPalette::Text), palette.color(QPalette::Base));
         EXPECT_READABLE(palette.color(QPalette::HighlightedText), palette.color(QPalette::Highlight));
         EXPECT_READABLE(palette.color(QPalette::Link), palette.color(QPalette::Window));
-        if (!XThemeCss("btnHover").startsWith(QLatin1String("qlineargradient")))
-            EXPECT_READABLE(XThemeColor("btnFg"), XThemeColor("btnHover"));
     }
-
-    XThemeUse(QStringLiteral("default"));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("fill"));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("pressed"));
-
-    XThemeUse(QStringLiteral("nifty"));
-    EXPECT_READABLE(XThemeColor("textOn"), QColor(QStringLiteral("#83E700")));
-    EXPECT_READABLE(XThemeColor("textOn"), QColor(QStringLiteral("#08D4F9")));
-    EXPECT_READABLE(XThemeColor("textOn"), QColor(QStringLiteral("#9AF22A")));
-    EXPECT_READABLE(XThemeColor("textOn"), QColor(QStringLiteral("#4AE6FF")));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("pressed"));
-    EXPECT_READABLE(QColor(Qt::white), QColor(QStringLiteral("#C70EA4")));
-
-    XThemeUse(QStringLiteral("redblack"));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("fill"));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("pressed"));
-    EXPECT_READABLE(XThemeColor("textOn"), XThemeColor("hoverFill"));
-    EXPECT_READABLE(XThemeColor("btnFg"), XThemeColor("btnBg"));
 }
 
 void ThemeTests::restoresNavPage()

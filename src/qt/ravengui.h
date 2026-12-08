@@ -211,6 +211,7 @@ private:
     void selectNav(const QString& id);
     QTreeWidgetItem* addNavLeaf(QTreeWidgetItem* parent, const QString& label, const QString& id);
 #ifdef ENABLE_WALLET
+    void gotoNavId(const QString& id);
     void openSavedNavPage();
 #endif
 

@@ -70,12 +70,10 @@ static const bool DEFAULT_SPLASHSCREEN = true;
 
 
 #include <QString>
+QString XThemeCss(const char* name);
 inline QString LabelColorCss()
 {
-    extern bool darkModeEnabled;
-    /* Legacy light mode is dark type on a light card. Hardcoded white
-       labels disappear there. */
-    return darkModeEnabled ? QStringLiteral("color: #ffffff") : QStringLiteral("color: #18181b");
+    return QStringLiteral("color: ") + XThemeCss("ink");
 }
 #define STRING_LABEL_COLOR LabelColorCss()
 #define STRING_LABEL_COLOR_WARNING "color: #FF8080"

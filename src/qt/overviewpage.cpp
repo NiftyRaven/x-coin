@@ -86,12 +86,11 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        const bool dark = darkModeEnabled;
-        const QColor text = dark ? XThemeColor("ink") : QColor("#18181b");
-        const QColor muted = dark ? XThemeColor("muted") : QColor("#71717a");
-        const QColor line = dark ? XThemeColor("txLine") : QColor("#e4e4e7");
-        const QColor negative = dark ? XThemeColor("negative") : QColor("#b91c1c");
-        const QColor pending = dark ? XThemeColor("pending") : QColor("#52525b");
+        const QColor text = XThemeColor("ink");
+        const QColor muted = XThemeColor("muted");
+        const QColor line = XThemeColor("txLine");
+        const QColor negative = XThemeColor("negative");
+        const QColor pending = XThemeColor("pending");
 
         QRect row = option.rect.adjusted(4, 2, -8, -2);
         painter->setPen(QPen(line, 1));
@@ -177,11 +176,10 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        const bool dark = darkModeEnabled;
-        const QColor card = dark ? XThemeColor("assetCard") : QColor("#fafafa");
-        const QColor border = dark ? XThemeColor("assetBorder") : QColor("#e4e4e7");
-        const QColor text = dark ? XThemeColor("ink") : QColor("#18181b");
-        const QColor muted = dark ? XThemeColor("muted") : QColor("#71717a");
+        const QColor card = XThemeColor("assetCard");
+        const QColor border = XThemeColor("assetBorder");
+        const QColor text = XThemeColor("ink");
+        const QColor muted = XThemeColor("muted");
 
         QRect cardRect = option.rect.adjusted(2, 4, -10, -4);
         QPainterPath path;
@@ -781,18 +779,17 @@ void OverviewPage::showEvent(QShowEvent* event)
 
 void OverviewPage::applyChrome()
 {
-    const bool dark = darkModeEnabled;
-    const QString page = dark ? XThemeCss("page") : QStringLiteral("#f4f4f5");
-    const QString card = dark ? XThemeCss("overviewCard") : QStringLiteral("#ffffff");
-    const QString border = dark ? XThemeCss("overviewBorder") : QStringLiteral("#e4e4e7");
-    const QString text = dark ? XThemeCss("ink") : QStringLiteral("#18181b");
-    const QString muted = dark ? XThemeCss("muted") : QStringLiteral("#71717a");
-    const QString field = dark ? XThemeCss("field") : QStringLiteral("#ffffff");
-    const QString handle = dark ? XThemeCss("handle") : QStringLiteral("#d4d4d8");
-    const QString btnBg = dark ? XThemeCss("btnBg") : QStringLiteral("#18181b");
-    const QString btnFg = dark ? XThemeCss("btnFg") : QStringLiteral("#fafafa");
-    const QString btnHover = dark ? XThemeCss("btnHover") : muted;
-    const QString fieldFocus = dark ? XThemeCss("fieldFocus") : muted;
+    const QString page = XThemeCss("page");
+    const QString card = XThemeCss("overviewCard");
+    const QString border = XThemeCss("overviewBorder");
+    const QString text = XThemeCss("ink");
+    const QString muted = XThemeCss("muted");
+    const QString field = XThemeCss("field");
+    const QString handle = XThemeCss("handle");
+    const QString btnBg = XThemeCss("btnBg");
+    const QString btnFg = XThemeCss("btnFg");
+    const QString btnHover = XThemeCss("btnHover");
+    const QString fieldFocus = XThemeCss("fieldFocus");
 
     setStyleSheet(QStringLiteral("QWidget#OverviewPage { background-color: %1; }").arg(page));
 

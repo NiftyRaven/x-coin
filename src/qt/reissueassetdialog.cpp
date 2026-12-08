@@ -20,6 +20,7 @@
 #include "guiutil.h"
 #include "clientmodel.h"
 #include "guiconstants.h"
+#include "xtheme.h"
 
 #include <validation.h>
 #include <script/standard.h>
@@ -122,9 +123,7 @@ ReissueAssetDialog::ReissueAssetDialog(const PlatformStyle *_platformStyle, QWid
     minimizeFeeSection(settings.value("fFeeSectionMinimized").toBool());
 
     formatGreen = "%1%2 <font color=green><b>%3</b></font>";
-    formatBlack = "%1%2 <font color=black><b>%3</b></font>";
-    if (darkModeEnabled)
-        formatBlack = "%1%2 <font color=white><b>%3</b></font>";
+    formatBlack = QStringLiteral("%1%2 <font color=") + XThemeCss("ink") + QStringLiteral("><b>%3</b></font>");
 
     setupCoinControlFrame(platformStyle);
     setupAssetDataView(platformStyle);

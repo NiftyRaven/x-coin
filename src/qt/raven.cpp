@@ -755,7 +755,7 @@ int main(int argc, char *argv[])
 
     XThemeUse(app.getOptionsModel()->getTheme());
     app.setStyle(new DarkStyle);
-    darkModeEnabled = true;
+    darkModeEnabled = XThemeColor("bg").lightness() < 128;
 
     // Subscribe to global signals from core
     uiInterface.InitMessage.connect(InitMessage);

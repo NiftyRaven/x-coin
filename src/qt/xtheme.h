@@ -6,6 +6,7 @@
 #define RAVEN_QT_XTHEME_H
 
 #include <QColor>
+#include <QIcon>
 #include <QPixmap>
 #include <QString>
 
@@ -21,8 +22,12 @@ QString XAppStyleSheet();
 void XThemeUse(const QString& id);
 QString XThemeId();
 bool XThemeKnown(const QString& id);
+int XThemeCount();
+QString XThemeIdAt(int index);
+QString XThemeLabelAt(int index);
+QIcon XThemeSwatch(int index);
 
-/** Read strTheme, or migrate fDarkModeEnabled onto Default and store it. */
+/** Read strTheme. If it is missing, fDarkModeEnabled false becomes Light and true or unset becomes Default. */
 QString XThemeLoad(QSettings& settings);
 void XThemeSave(QSettings& settings, const QString& id);
 

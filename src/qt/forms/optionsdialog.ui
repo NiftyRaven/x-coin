@@ -707,7 +707,7 @@
          <item>
           <widget class="QLabel" name="themeLabel">
            <property name="toolTip">
-            <string>Color theme. This setting takes effect after restarting the wallet.</string>
+            <string>Color theme. Applied after you restart the wallet, so every page is rebuilt in the new colors.</string>
            </property>
            <property name="text">
             <string>Theme:</string>
@@ -720,7 +720,7 @@
          <item>
           <widget class="QValueComboBox" name="theme">
            <property name="toolTip">
-            <string>Color theme. This setting takes effect after restarting the wallet.</string>
+            <string>Color theme. Applied after you restart the wallet, so every page is rebuilt in the new colors.</string>
            </property>
           </widget>
          </item>

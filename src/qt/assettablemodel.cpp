@@ -17,6 +17,7 @@
 #include "assets/assets.h"
 #include "validation.h"
 #include "platformstyle.h"
+#include "xtheme.h"
 
 #include <QDebug>
 #include <QStringList>
@@ -178,10 +179,8 @@ QVariant AssetTableModel::data(const QModelIndex &index, int role) const
 
             QPixmap pixmap;
 
-            if (darkModeEnabled)
-                pixmap = QPixmap::fromImage(QImage(":/icons/external_link_dark"));
-            else
-                pixmap = QPixmap::fromImage(QImage(":/icons/external_link"));
+            const bool lightBg = XThemeColor("bg").lightness() > 128;
+            pixmap = QPixmap::fromImage(QImage(lightBg ? ":/icons/external_link" : ":/icons/external_link_dark"));
 
             return pixmap;
         }
@@ -195,10 +194,8 @@ QVariant AssetTableModel::data(const QModelIndex &index, int role) const
 
             QPixmap pixmap;
 
-            if (darkModeEnabled)
-                pixmap = QPixmap::fromImage(QImage(":/icons/asset_administrator_dark"));
-            else
-                pixmap = QPixmap::fromImage(QImage(":/icons/asset_administrator"));
+            const bool lightBg = XThemeColor("bg").lightness() > 128;
+            pixmap = QPixmap::fromImage(QImage(lightBg ? ":/icons/asset_administrator" : ":/icons/asset_administrator_dark"));
 
             return pixmap;
         }

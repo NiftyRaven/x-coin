@@ -14,6 +14,7 @@
 #include "guiutil.h"
 #include "optionsmodel.h"
 #include "guiconstants.h" // for DEFAULT_IPFS_VIEWER and DEFAULT_THIRD_PARTY_BROWSERS
+#include "xtheme.h"
 
 #include "validation.h" // for DEFAULT_SCRIPTCHECK_THREADS and MAX_SCRIPTCHECK_THREADS
 #include "netbase.h"
@@ -113,9 +114,8 @@ OptionsDialog::OptionsDialog(QWidget *parent, bool enableWallet) :
     ui->ipfsUrl->setPlaceholderText(DEFAULT_IPFS_VIEWER);
 #endif
 
-    ui->theme->addItem(tr("Default"), QStringLiteral("default"));
-    ui->theme->addItem(tr("Nifty Theme"), QStringLiteral("nifty"));
-    ui->theme->addItem(tr("Red & Black"), QStringLiteral("redblack"));
+    for (int i = 0; i < XThemeCount(); ++i)
+        ui->theme->addItem(XThemeSwatch(i), XThemeLabelAt(i), XThemeIdAt(i));
 
     ui->unit->setModel(new RavenUnits(this));
     QStringList currencyList;

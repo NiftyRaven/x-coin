@@ -101,6 +101,7 @@ extern double NSAppKitVersionNumber;
 #include <QVBoxLayout>
 #include "guiconstants.h"
 #include "platformstyle.h"
+#include "xtheme.h"
 
 namespace GUIUtil {
 
@@ -171,7 +172,8 @@ QGraphicsDropShadowEffect* getShadowEffect()
 #endif
     QGraphicsDropShadowEffect *shadow = new QGraphicsDropShadowEffect;
     shadow->setBlurRadius(50);
-    shadow->setColor(darkModeEnabled ? COLOR_SHADOW_DARK : COLOR_SHADOW_LIGHT);
+    const QColor background = XThemeColor("bg");
+    shadow->setColor(background.lightness() > 128 ? QColor(0, 0, 0, 40) : QColor(0, 0, 0, 180));
     shadow->setOffset(8.0);
     return shadow;
 }

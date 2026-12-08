@@ -109,7 +109,7 @@ void OptionsModel::Init(bool resetSettings)
     fCustomFeeFeatures = settings.value("fCustomFeeFeatures", false).toBool();
 
     strTheme = XThemeLoad(settings);
-    fDarkModeEnabled = true;
+    fDarkModeEnabled = strTheme != QLatin1String("light");
 
     if (!settings.contains("fLotteryWinNotice"))
         settings.setValue("fLotteryWinNotice", settings.value("xui/celebrateWins", true).toBool());
@@ -489,7 +489,7 @@ bool OptionsModel::setData(const QModelIndex & index, const QVariant & value, in
             if (strTheme != value.toString()) {
                 XThemeSave(settings, value.toString());
                 strTheme = settings.value(QStringLiteral("strTheme")).toString();
-                fDarkModeEnabled = true;
+                fDarkModeEnabled = strTheme != QLatin1String("light");
                 setRestartRequired(true);
             }
             break;

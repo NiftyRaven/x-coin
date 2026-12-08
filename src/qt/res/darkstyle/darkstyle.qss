@@ -75,7 +75,7 @@ QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDate
   background-color: @panel@;
   color: @text@;
   border: 1px solid @border@;
-  border-radius: 0px;
+  border-radius: 8px;
   padding: 6px 10px;
   min-height: 22px;
   selection-background-color: @fill@;
@@ -105,7 +105,7 @@ QPushButton {
   background-color: @bg@;
   color: @text@;
   border: 1px solid @strong@;
-  border-radius: 0px;
+  border-radius: 8px;
   padding: 6px 14px;
   min-height: 18px;
 }
@@ -121,10 +121,16 @@ QPushButton:disabled {
   color: @disabled@;
   border-color: @borderSoft@;
 }
+QPushButton:flat, QPushButton:flat:hover, QPushButton:flat:pressed {
+  background: transparent;
+  border: none;
+  color: @text@;
+}
 QTabBar::tab {
-  background: @bg@;
+  background: @panel@;
   color: @tabMuted@;
   border: 1px solid @borderSoft@;
+  border-radius: 8px 8px 0 0;
   padding: 8px 16px;
 }
 QTabBar::tab:selected {
@@ -159,16 +165,18 @@ QScrollBar:vertical {
   margin: 0;
 }
 QScrollBar::handle:vertical {
-  background: @fill@;
-  min-height: 20px;
+  background: @scroll@;
+  min-height: 24px;
+  border-radius: 4px;
 }
 QScrollBar:horizontal {
   background: @bg@;
   height: 10px;
 }
 QScrollBar::handle:horizontal {
-  background: @fill@;
-  min-width: 20px;
+  background: @scroll@;
+  min-width: 24px;
+  border-radius: 4px;
 }
 QScrollBar::add-line, QScrollBar::sub-line {
   height: 0;
@@ -209,13 +217,15 @@ QGroupBox::title {
   color: @text@;
 }
 QProgressBar {
-  border: 1px solid @strong@;
-  background: @bg@;
-  color: @text@;
+  border: none;
+  border-radius: 7px;
+  background: @fill@;
+  color: @textOn@;
   text-align: center;
 }
 QProgressBar::chunk {
-  background: @fill@;
+  background: transparent;
+  border-radius: 7px;
 }
 QLabel {
   color: @text@;
