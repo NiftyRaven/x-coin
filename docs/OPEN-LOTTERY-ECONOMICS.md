@@ -31,6 +31,10 @@ Each halving adds one winner. The prize is split evenly.
 `winners = min(1 + halvings, 8, eligible accounts)`. The cap is **8**,
 explained below. One account wins at most one seat in a block.
 
+Every seated account has the **same** chance to win. Verified and
+unverified are not weighted. The difference is who may sit, and what a
+win pays.
+
 A verified winner is paid their whole share. An unverified winner is paid
 **25%** of their share. **65%** of that share is destroyed by never creating
 it. **10%** goes to the verified winners in the same block if there are
@@ -312,23 +316,36 @@ Created fraction = `1 − 0.65 × (unverified share of winner seats)`. The
 rolled 10% is still created. It is paid to a verified winner later. Only
 the 65% is gone.
 
-| Unverified share of winner seats | Lifetime created (XFER) | Lifetime burned (XFER) |
-| --- | ---: | ---: |
-| 0% | 10,511,994,999.863344 | 0 |
-| 25% | 8,803,795,812.385551 | 1,708,199,187.477793 |
-| 50% | 7,095,596,624.907758 | 3,416,398,374.955587 |
-| 3.2258% (the seat rule below, when the unverified quarter is full and verified weight is 10) | 10,291,582,201.479113 | 220,412,798.384231 |
+The draw is uniform. A winner seat is unverified exactly as often as
+unverified accounts are a share of the seated list. There is no 10×
+weight. That idea is withdrawn.
 
-The 25% and 50% rows are what the burn does **if** that many winner seats
-are unverified. They are not the expected case once both guards below are
-on. Unverified seats are at most one quarter of the seats, and a verified
-account is drawn at weight 10. When the quarter is full, a seat’s chance
-of being unverified is `0.25 / (0.75×10 + 0.25×1) = 1/31`, about
-**3.23%**. About **2.10%** of gross subsidy is burned. Lifetime created
-supply stays near **10.292 billion**. Coins already created (the
-624,400,000 estimate) were paid at 100%. The table pretends the burn
-applied to them too. It did not. The gap is at most
-`0.65 × rate × 624,400,000` XFER.
+Unverified seats are at most one quarter of the seats. So the unverified
+**win** rate is at most **25%**, and it equals 25% whenever that quarter
+is full. It is lower when fewer unverified accounts are seated. It cannot
+be 50% while the quarter cap holds, because a uniform draw cannot pick
+unverified winners more often than their share of the seats.
+
+| Unverified share of seats (and of wins) | Lifetime created (XFER) | Lifetime burned (XFER) | Share of gross burned |
+| --- | ---: | ---: | ---: |
+| 0% (no unverified seated) | 10,511,994,999.863344 | 0 | 0% |
+| 25% (quarter full — the maximum) | 8,803,795,812.385551 | 1,708,199,187.477793 | 16.25% |
+
+At a full quarter, each block destroys `0.65 × 0.25 = 16.25%` of its
+subsidy. On today’s 5,000 XFER block that is **812.5 XFER** expected burn,
+**312.5 XFER** expected pay to an unverified winner, and **125 XFER**
+expected to roll until a verified winner. Over the whole clock the burn
+is **1.708 billion XFER** and the created supply is **8.804 billion**,
+against 10.512 billion with no unverified wins.
+
+While there is one winner (until height 1,051,200), a full quarter means
+one block in four is won by an unverified account. That block has no
+verified winner, so its 10% rolls. The other three blocks pay a verified
+winner the full 5,000, plus any pot that has been waiting.
+
+Coins already created (the 624,400,000 estimate) were paid at 100%. The
+table pretends the burn applied to them too. It did not. The gap at a
+full quarter is `0.65 × 0.25 × 624,400,000` = **101,465,000 XFER**.
 
 ## Seats
 
@@ -457,9 +474,11 @@ fields would be new. **Unverified:** whether the seed’s X API access
 returns account age and follower count was not checked. The chain checks
 the stamp, not X.
 
-Draw weight stays 10 for a verified seat and 1 for an unverified seat,
-without replacement, so one account wins at most once. Each seat is its
-own draw, which is how one block can mix verified and unverified winners.
+The draw gives every seated account the same chance. Verified and
+unverified are not weighted. Sampling is without replacement, so one
+account wins at most once. A block mixes verified and unverified winners
+only because both kinds of seats are in the list, in proportion to how
+many seats each kind holds.
 
 ## What has to be a fork, and the order
 
@@ -475,14 +494,14 @@ after it. None of this ships until the owner explicitly says to build it.
   witness. The 1,024 cap is removed. Block weight ceiling 32,000,000.
 - Seat rules: every committed verified account is seated, unverified seats
   at most one quarter, the rotation and the 60-block minimum, one id once.
-- Class byte in the leaf so peers can replay the weighted draw and the
-  25/10/65 amounts.
+- Class byte in the leaf so peers can apply the seat cap and the
+  25/10/65 amounts. It is not a draw weight. The draw is uniform.
 - Before the switch-on height, today’s checks stay, including “outputs
   cover the full subsidy” (`src/lottery.cpp:1652`).
 
 Age and follower minimums can be raised later without a fork. The pay
-math, the interval, the winner cap, the weight, the seat rules, the pot,
-and the weight ceiling cannot.
+math, the interval, the winner cap, the seat rules, the pot, and the
+block-weight ceiling cannot.
 
 Order:
 
@@ -512,9 +531,9 @@ Order:
   counts.
 - How many verified accounts will be online. The 200,000-leaf weight
   budget is an engineering ceiling, not a forecast.
-- The 0%, 25%, and 50% burn rows are assumptions about winner seats. The
-  3.23% row is what the quarter-seat rule and the 10× weight imply when
-  the quarter is full. It is not a measurement.
+- How full the unverified quarter will actually be. The 25% win rate and
+  the 16.25% burn are what a full quarter does under a uniform draw. A
+  thinner quarter burns less. Neither figure was measured.
 - Fee volume, and any price or hosting cost. This note does not claim
   farming is unprofitable in money. An unverified win today would pay
   1,250 XFER (25% of 5,000). After the first cut it pays 312.5 XFER (25%
