@@ -135,6 +135,7 @@ BASE_SCRIPTS= [
     'feature_activate_best_chain_race.py',
     'feature_ke21_corrupt_block.py',
     'feature_reindex_genesis.py',
+    'feature_reindex_kill.py',
     'rpc_decodescript.py',
     'wallet_keypool.py',
     'rpc_setban.py',

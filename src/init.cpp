@@ -772,9 +772,15 @@ void ThreadImport(std::vector<fs::path> vImportFiles)
             LoadExternalBlockFile(chainparams, file, &pos);
             nFile++;
         }
-        pblocktree->WriteReindexing(false);
-        fReindex = false;
-        LogPrintf("Reindexing finished\n");
+        // The rebuilt index is only in memory until this flush. Clearing the
+        // flag first lets a kill after "Reindexing finished" load a wiped
+        // index, often genesis alone, and stay at height 0.
+        if (!FlushStateToDisk() || !pblocktree->WriteReindexing(false) || !pblocktree->Sync()) {
+            LogPrintf("ERROR: reindex could not commit the block index; the reindex flag stays set\n");
+        } else {
+            fReindex = false;
+            LogPrintf("Reindexing finished\n");
+        }
         // To avoid ending up in a situation without genesis block, re-try initializing (no-op if reindexing worked):
         LoadGenesisBlock(chainparams);
     }
@@ -1673,7 +1679,13 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                 /** XCOIN END */
 
                 if (fReset) {
-                    pblocktree->WriteReindexing(true);
+                    // The wipe already destroyed the old index. The flag has to
+                    // reach disk before any further work, or a kill leaves an
+                    // empty index and nothing that says to rebuild it.
+                    if (!pblocktree->WriteReindexing(true) || !pblocktree->Sync()) {
+                        strLoadError = _("Failed to record that reindexing is in progress");
+                        break;
+                    }
                     //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
                     if (fPruneMode)
                         CleanupBlockRevFiles();
