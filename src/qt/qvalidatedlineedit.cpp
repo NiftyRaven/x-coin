@@ -8,7 +8,6 @@
 #include "ravenaddressvalidator.h"
 #include "guiconstants.h"
 #include "platformstyle.h"
-#include "xtheme.h"
 
 QValidatedLineEdit::QValidatedLineEdit(QWidget *parent) :
     QLineEdit(parent),
@@ -27,7 +26,7 @@ void QValidatedLineEdit::setValid(bool _valid)
 
     if(_valid)
     {
-        setStyleSheet(QString());
+        setStyleSheet(QStringLiteral("border: 1px solid %1; padding: 0px;").arg(XThemeCss("border")));
     }
     else
     {

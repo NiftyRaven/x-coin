@@ -56,6 +56,8 @@
 #include <QThread>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStyle>
+#include <QStyleOption>
 
 #if QT_VERSION >= 0x050000
 #include <QStandardPaths>
@@ -1256,6 +1258,33 @@ void ClickableLabel::mouseReleaseEvent(QMouseEvent *event)
 void ClickableProgressBar::mouseReleaseEvent(QMouseEvent *event)
 {
     Q_EMIT clicked(event->pos());
+}
+
+void ClickableProgressBar::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    QStyleOptionProgressBar opt;
+    initStyleOption(&opt);
+    const QString label = opt.text;
+    const bool showText = opt.textVisible && !label.isEmpty();
+    opt.textVisible = false;
+    style()->drawControl(QStyle::CE_ProgressBar, &opt, &painter, this);
+    if (!showText)
+        return;
+
+    const int span = maximum() - minimum();
+    const int filled = span > 0 ? (value() - minimum()) * width() / span : 0;
+    const QRect box = rect().adjusted(6, 0, -6, 0);
+    painter.setFont(font());
+    const auto draw = [&](const QRect& clip, const QColor& color) {
+        painter.save();
+        painter.setClipRect(clip);
+        painter.setPen(color);
+        painter.drawText(box, Qt::AlignCenter, label);
+        painter.restore();
+    };
+    draw(QRect(0, 0, qBound(0, filled, width()), height()), XThemeColor("textOn"));
+    draw(QRect(filled, 0, width() - filled, height()), XThemeColor("text"));
 }
 
 void concatenate(QPainter* painter, QString& catString, int static_width, int left_side, int right_size)

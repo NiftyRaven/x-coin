@@ -217,15 +217,16 @@ QGroupBox::title {
   color: @text@;
 }
 QProgressBar {
-  border: none;
+  border: 1px solid @border@;
   border-radius: 7px;
-  background: @fill@;
-  color: @textOn@;
+  background: @bg@;
+  color: @text@;
   text-align: center;
 }
 QProgressBar::chunk {
-  background: transparent;
-  border-radius: 7px;
+  background: @fill@;
+  border-radius: 6px;
+  margin: 1px;
 }
 QLabel {
   color: @text@;

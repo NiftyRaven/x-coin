@@ -242,6 +242,7 @@ namespace GUIUtil
         void clicked(const QPoint& point);
     protected:
         void mouseReleaseEvent(QMouseEvent *event);
+        void paintEvent(QPaintEvent *event);
     };
 
 #if defined(Q_OS_MAC) && QT_VERSION >= 0x050000
