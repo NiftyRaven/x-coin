@@ -14,6 +14,7 @@
 
 #include <QDebug>
 #include "darkstyle.h"
+#include "xtheme.h"
 
 DarkStyle::DarkStyle():
   DarkStyle(styleBase())
@@ -35,26 +36,7 @@ QStyle *DarkStyle::baseStyle() const
 
 void DarkStyle::polish(QPalette &palette)
 {
-  palette.setColor(QPalette::Window, QColor(0, 0, 0));
-  palette.setColor(QPalette::WindowText, Qt::white);
-  palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(120, 120, 120));
-  palette.setColor(QPalette::Base, QColor(10, 10, 10));
-  palette.setColor(QPalette::AlternateBase, QColor(22, 22, 22));
-  palette.setColor(QPalette::ToolTipBase, QColor(0, 0, 0));
-  palette.setColor(QPalette::ToolTipText, Qt::white);
-  palette.setColor(QPalette::Text, Qt::white);
-  palette.setColor(QPalette::Disabled, QPalette::Text, QColor(120, 120, 120));
-  palette.setColor(QPalette::Dark, QColor(0, 0, 0));
-  palette.setColor(QPalette::Shadow, QColor(0, 0, 0));
-  palette.setColor(QPalette::Button, QColor(18, 18, 18));
-  palette.setColor(QPalette::ButtonText, Qt::white);
-  palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(120, 120, 120));
-  palette.setColor(QPalette::BrightText, Qt::white);
-  palette.setColor(QPalette::Link, QColor(255, 255, 255));
-  palette.setColor(QPalette::Highlight, QColor(255, 255, 255));
-  palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(60, 60, 60));
-  palette.setColor(QPalette::HighlightedText, Qt::black);
-  palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(120, 120, 120));
+  XThemePolish(palette);
 }
 
 void DarkStyle::polish(QApplication *app)
@@ -66,11 +48,7 @@ void DarkStyle::polish(QApplication *app)
   defaultFont.setLetterSpacing(QFont::AbsoluteSpacing, -0.2);
   app->setFont(defaultFont);
 
-  QFile qfDarkstyle(QStringLiteral(":/darkstyle/qss"));
-  if (qfDarkstyle.open(QIODevice::ReadOnly | QIODevice::Text))
-  {
-    QString qsStylesheet = QString::fromLatin1(qfDarkstyle.readAll());
+  const QString qsStylesheet = XAppStyleSheet();
+  if (!qsStylesheet.isEmpty())
     app->setStyleSheet(qsStylesheet);
-    qfDarkstyle.close();
-  }
 }

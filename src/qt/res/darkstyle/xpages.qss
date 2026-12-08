@@ -1,34 +1,34 @@
-QWidget { background: #000000; color: #ffffff; }
-QLabel#xhero { color: #ffffff; font-size: 40px; font-weight: 800; letter-spacing: 8px; }
-QLabel#xtag { color: #a1a1aa; font-size: 13px; }
-QLabel#xsection { color: #ffffff; font-size: 12px; font-weight: 800; letter-spacing: 3px; margin-top: 8px; }
-QLabel#xcard { background: #0a0a0a; border: 1px solid #27272a; padding: 14px; color: #e4e4e7; font-size: 13px; }
-QLabel#xbalance { background: #0a0a0a; border: 1px solid #ffffff; padding: 18px; color: #ffffff; font-size: 22px; font-weight: 700; }
-QLabel#xlotteryok { background: #0a0a0a; border: 1px solid #ffffff; padding: 16px; color: #ffffff; font-size: 13px; }
-QLabel#xlotteryno { background: #0a0a0a; border: 1px solid #3f3f46; padding: 16px; color: #a1a1aa; font-size: 13px; }
-QLabel#xlinked { background: #0a0a0a; border: 1px solid #ffffff; padding: 16px; color: #ffffff; font-size: 13px; }
-QLabel#xunlinked { background: #0a0a0a; border: 1px solid #3f3f46; padding: 16px; color: #a1a1aa; font-size: 13px; }
-QLabel#xrelease { background: #0a0a0a; border: 1px solid #ffffff; padding: 16px; color: #ffffff; font-size: 13px; }
-QLabel#xhint { color: #71717a; font-size: 13px; }
-QLabel#xversion { color: #a1a1aa; font-size: 12px; }
-QLabel#xstatuserr { color: #fca5a5; font-size: 12px; }
-QLabel#xaddr { background: #0a0a0a; border: 1px solid #ffffff; padding: 18px; font-size: 16px; font-family: monospace; color: #ffffff; }
-QPushButton#xprimary { background: #ffffff; color: #000000; border: none; padding: 10px 22px; font-weight: 700; font-size: 14px; }
-QPushButton#xprimary:hover { background: #e4e4e7; }
-QPushButton#xprimary:disabled { background: #27272a; color: #71717a; }
-QPushButton#xghost { background: #000000; color: #ffffff; border: 1px solid #52525b; padding: 10px 18px; font-weight: 600; }
-QPushButton#xghost:hover { border-color: #ffffff; }
-QCheckBox#xcheck { color: #a1a1aa; font-size: 13px; spacing: 8px; }
-QCheckBox#xcheck:hover { color: #ffffff; }
-QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid #52525b; background: #000000; }
-QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: #ffffff; }
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: #0a0a0a; color: #ffffff; border: 1px solid #3f3f46; padding: 10px 12px; min-height: 22px; selection-background-color: #ffffff; selection-color: #000000; }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #ffffff; }
-QComboBox::drop-down { border: none; width: 22px; background: #0a0a0a; }
-QComboBox QAbstractItemView { background: #000000; color: #ffffff; selection-background-color: #ffffff; selection-color: #000000; border: 1px solid #ffffff; outline: 0; }
+QWidget { background: @bg@; color: @text@; }
+QLabel#xhero { color: @text@; font-size: 40px; font-weight: 800; letter-spacing: 8px; }
+QLabel#xtag { color: @muted@; font-size: 13px; }
+QLabel#xsection { color: @text@; font-size: 12px; font-weight: 800; letter-spacing: 3px; margin-top: 8px; }
+QLabel#xcard { background: @panel@; border: 1px solid @cardBorder@; padding: 14px; color: @cardText@; font-size: 13px; }
+QLabel#xbalance { background: @panel@; border: 1px solid @strong@; padding: 18px; color: @text@; font-size: 22px; font-weight: 700; }
+QLabel#xlotteryok { background: @panel@; border: 1px solid @strong@; padding: 16px; color: @text@; font-size: 13px; }
+QLabel#xlotteryno { background: @panel@; border: 1px solid @borderMid@; padding: 16px; color: @muted@; font-size: 13px; }
+QLabel#xlinked { background: @panel@; border: 1px solid @strong@; padding: 16px; color: @text@; font-size: 13px; }
+QLabel#xunlinked { background: @panel@; border: 1px solid @borderMid@; padding: 16px; color: @muted@; font-size: 13px; }
+QLabel#xrelease { background: @panel@; border: 1px solid @strong@; padding: 16px; color: @text@; font-size: 13px; }
+QLabel#xhint { color: @hint@; font-size: 13px; }
+QLabel#xversion { color: @muted@; font-size: 12px; }
+QLabel#xstatuserr { color: @error@; font-size: 12px; }
+QLabel#xaddr { background: @panel@; border: 1px solid @strong@; padding: 18px; font-size: 16px; font-family: monospace; color: @text@; }
+QPushButton#xprimary { background: @fill@; color: @textOn@; border: none; padding: 10px 22px; font-weight: 700; font-size: 14px; }
+QPushButton#xprimary:hover { background: @hoverFill@; color: @textOn@; }
+QPushButton#xprimary:disabled { background: @disabledFill@; color: @hint@; }
+QPushButton#xghost { background: @bg@; color: @text@; border: 1px solid @ghostBorder@; padding: 10px 18px; font-weight: 600; }
+QPushButton#xghost:hover { border-color: @strong@; color: @text@; }
+QCheckBox#xcheck { color: @muted@; font-size: 13px; spacing: 8px; }
+QCheckBox#xcheck:hover { color: @text@; }
+QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid @ghostBorder@; background: @bg@; }
+QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: @strong@; }
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: @panel@; color: @text@; border: 1px solid @borderMid@; padding: 10px 12px; min-height: 22px; selection-background-color: @fill@; selection-color: @textOn@; }
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: @strong@; }
+QComboBox::drop-down { border: none; width: 22px; background: @panel@; }
+QComboBox QAbstractItemView { background: @bg@; color: @text@; selection-background-color: @fill@; selection-color: @textOn@; border: 1px solid @strong@; outline: 0; }
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 6px 12px; }
-QTableWidget { background: #000000; color: #ffffff; gridline-color: #27272a; border: 1px solid #27272a; }
-QTableWidget::item:selected { background: #ffffff; color: #000000; }
-QHeaderView::section { background: #0a0a0a; color: #a1a1aa; border: none; padding: 8px; font-weight: 700; }
-QGroupBox { color: #ffffff; border: 1px solid #27272a; margin-top: 16px; padding: 12px 8px 8px 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 6px; color: #a1a1aa; font-weight: 700; letter-spacing: 1px; }
+QTableWidget { background: @bg@; color: @text@; gridline-color: @cardBorder@; border: 1px solid @cardBorder@; }
+QTableWidget::item:selected { background: @fill@; color: @textOn@; }
+QHeaderView::section { background: @panel@; color: @muted@; border: none; padding: 8px; font-weight: 700; }
+QGroupBox { color: @text@; border: 1px solid @cardBorder@; margin-top: 16px; padding: 12px 8px 8px 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 6px; color: @muted@; font-weight: 700; letter-spacing: 1px; }

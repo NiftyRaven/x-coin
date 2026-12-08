@@ -51,7 +51,7 @@ public:
         SpendZeroConfChange,    // bool
         Listen,                 // bool
         CustomFeeFeatures,      // bool
-        DarkModeEnabled,        // bool
+        Theme,                  // QString
         LotteryWinNotice,       // bool
         OptionIDRowCount,
     };
@@ -78,6 +78,7 @@ public:
     bool getProxySettings(QNetworkProxy& proxy) const;
     bool getCoinControlFeatures() const { return fCoinControlFeatures; }
     bool getCustomFeeFeatures() const { return fCustomFeeFeatures; }
+    QString getTheme() const { return strTheme; }
     bool getDarkModeEnabled() const { return fDarkModeEnabled; }
     /** In-app lottery notice. Desktop notification (and any sound it makes) stays off when the tray icon is hidden. */
     bool getLotteryWinNotice() const { return fLotteryWinNotice; }
@@ -101,6 +102,7 @@ private:
     bool fCoinControlFeatures;
     /** RVN START*/
     bool fCustomFeeFeatures;
+    QString strTheme;
     bool fDarkModeEnabled;
     bool fLotteryWinNotice;
     /** RVN END*/

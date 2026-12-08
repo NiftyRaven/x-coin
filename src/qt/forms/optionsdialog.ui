@@ -703,14 +703,28 @@
         </layout>
        </item>
        <item>
-        <widget class="QCheckBox" name="darkModeCheckBox">
-         <property name="text">
-          <string>Enable Dark Mode</string>
-         </property>
-         <property name="checked">
-          <bool>true</bool>
-         </property>
-        </widget>
+        <layout class="QHBoxLayout" name="horizontalLayout_Theme">
+         <item>
+          <widget class="QLabel" name="themeLabel">
+           <property name="toolTip">
+            <string>Color theme. This setting takes effect after restarting the wallet.</string>
+           </property>
+           <property name="text">
+            <string>Theme:</string>
+           </property>
+           <property name="buddy">
+            <cstring>theme</cstring>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QValueComboBox" name="theme">
+           <property name="toolTip">
+            <string>Color theme. This setting takes effect after restarting the wallet.</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
        </item>
        <item>
         <widget class="QCheckBox" name="lotteryWinNotice">

@@ -113,6 +113,10 @@ OptionsDialog::OptionsDialog(QWidget *parent, bool enableWallet) :
     ui->ipfsUrl->setPlaceholderText(DEFAULT_IPFS_VIEWER);
 #endif
 
+    ui->theme->addItem(tr("Default"), QStringLiteral("default"));
+    ui->theme->addItem(tr("Nifty Theme"), QStringLiteral("nifty"));
+    ui->theme->addItem(tr("Red & Black"), QStringLiteral("redblack"));
+
     ui->unit->setModel(new RavenUnits(this));
     QStringList currencyList;
     for(int unitNum = 0; unitNum < CurrencyUnits::count() ; unitNum++) {
@@ -175,7 +179,7 @@ void OptionsDialog::setModel(OptionsModel *_model)
     connect(ui->lang, SIGNAL(valueChanged()), this, SLOT(showRestartWarning()));
     connect(ui->thirdPartyTxUrls, SIGNAL(textChanged(const QString &)), this, SLOT(showRestartWarning()));
     connect(ui->ipfsUrl, SIGNAL(textChanged(const QString &)), this, SLOT(showRestartWarning()));
-    connect(ui->darkModeCheckBox, SIGNAL(clicked(bool)), this, SLOT(showRestartWarning()));
+    connect(ui->theme, SIGNAL(valueChanged()), this, SLOT(showRestartWarning()));
 }
 
 void OptionsDialog::setMapper()
@@ -189,7 +193,7 @@ void OptionsDialog::setMapper()
     mapper->addMapping(ui->spendZeroConfChange, OptionsModel::SpendZeroConfChange);
     mapper->addMapping(ui->coinControlFeatures, OptionsModel::CoinControlFeatures);
     mapper->addMapping(ui->customFeeFeatures, OptionsModel::CustomFeeFeatures);
-    mapper->addMapping(ui->darkModeCheckBox, OptionsModel::DarkModeEnabled);
+    mapper->addMapping(ui->theme, OptionsModel::Theme);
     mapper->addMapping(ui->lotteryWinNotice, OptionsModel::LotteryWinNotice);
 
     /* Network */

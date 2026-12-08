@@ -6,6 +6,7 @@
 #include "platformstyle.h"
 
 #include "guiconstants.h"
+#include "xtheme.h"
 
 #include <QApplication>
 #include <QColor>
@@ -164,7 +165,7 @@ QIcon PlatformStyle::TextColorIcon(const QIcon& icon) const
 QColor PlatformStyle::TextColor() const
 {
     if (darkModeEnabled)
-        return COLOR_TOOLBAR_SELECTED_TEXT_DARK_MODE;
+        return XThemeColor("text");
 
     return textColor;
 }
@@ -172,7 +173,7 @@ QColor PlatformStyle::TextColor() const
 QColor PlatformStyle::ToolBarSelectedTextColor() const
 {
     if (darkModeEnabled)
-        return COLOR_TOOLBAR_SELECTED_TEXT_DARK_MODE;
+        return XThemeColor("text");
 
     return COLOR_TOOLBAR_SELECTED_TEXT;
 }
@@ -180,7 +181,7 @@ QColor PlatformStyle::ToolBarSelectedTextColor() const
 QColor PlatformStyle::ToolBarNotSelectedTextColor() const
 {
     if (darkModeEnabled)
-        return COLOR_TOOLBAR_NOT_SELECTED_TEXT_DARK_MODE;
+        return XThemeColor("tabMuted");
 
     return COLOR_TOOLBAR_NOT_SELECTED_TEXT;
 }
@@ -188,7 +189,7 @@ QColor PlatformStyle::ToolBarNotSelectedTextColor() const
 QColor PlatformStyle::MainBackGroundColor() const
 {
     if (darkModeEnabled)
-        return COLOR_BLACK;
+        return XThemeColor("bg");
 
     return COLOR_BACKGROUND_LIGHT;
 }
@@ -196,7 +197,7 @@ QColor PlatformStyle::MainBackGroundColor() const
 QColor PlatformStyle::TopWidgetBackGroundColor() const
 {
     if (darkModeEnabled)
-        return COLOR_PRICING_WIDGET;
+        return XThemeColor("bg");
 
     return COLOR_BACKGROUND_LIGHT;
 }
@@ -204,7 +205,7 @@ QColor PlatformStyle::TopWidgetBackGroundColor() const
 QColor PlatformStyle::WidgetBackGroundColor() const
 {
     if (darkModeEnabled)
-        return COLOR_WIDGET_BACKGROUND_DARK;
+        return XThemeColor("panel");
 
     return COLOR_WHITE;
 }
@@ -212,10 +213,8 @@ QColor PlatformStyle::WidgetBackGroundColor() const
 QColor PlatformStyle::SendEntriesBackGroundColor() const
 {
     if (darkModeEnabled)
-     // return QColor(21,20,17);
-        return COLOR_SENDENTRIES_BACKGROUND_DARK;
+        return XThemeColor("panel");
 
-//  return QColor("#faf9f6");
     return COLOR_SENDENTRIES_BACKGROUND;
 }
 
@@ -230,7 +229,7 @@ QColor PlatformStyle::ShadowColor() const
 QColor PlatformStyle::LightBlueColor() const
 {
     if (darkModeEnabled)
-        return COLOR_LIGHT_BLUE_DARK;
+        return XThemeColor("alt");
 
     return COLOR_LIGHT_BLUE;
 }
@@ -238,7 +237,7 @@ QColor PlatformStyle::LightBlueColor() const
 QColor PlatformStyle::DarkBlueColor() const
 {
     if (darkModeEnabled)
-        return COLOR_DARK_BLUE_DARK;
+        return XThemeColor("bg");
 
     return COLOR_DARK_BLUE;
 }
@@ -256,7 +255,7 @@ QColor PlatformStyle::DarkOrangeColor() const
 QColor PlatformStyle::SingleColor() const
 {
     if (darkModeEnabled)
-        return COLOR_ASSET_TEXT; // WHITE (black -> white)
+        return XThemeColor("text");
 
     return singleColor;
 }

@@ -161,6 +161,7 @@ private:
     QLabel *labelToolbar = nullptr;
     QToolBar *m_toolbar = nullptr;
     QTreeWidget *navTree = nullptr;
+    bool persistNav = false;
 
     /** XCOIN END */
 
@@ -209,6 +210,9 @@ private:
     void updateHeadersSyncProgressLabel();
     void selectNav(const QString& id);
     QTreeWidgetItem* addNavLeaf(QTreeWidgetItem* parent, const QString& label, const QString& id);
+#ifdef ENABLE_WALLET
+    void openSavedNavPage();
+#endif
 
 Q_SIGNALS:
     /** Signal raised when a URI was entered or dragged to the GUI */

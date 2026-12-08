@@ -5,11 +5,38 @@
 #ifndef RAVEN_QT_XTHEME_H
 #define RAVEN_QT_XTHEME_H
 
+#include <QColor>
+#include <QPixmap>
+#include <QString>
+
+class QPalette;
+class QSettings;
 class QWidget;
-class QString;
 
 QString XPageStyleSheet();
 void ApplyXPageTheme(QWidget* widget);
 QString XNavStyleSheet();
+QString XAppStyleSheet();
+
+void XThemeUse(const QString& id);
+QString XThemeId();
+bool XThemeKnown(const QString& id);
+
+/** Read strTheme, or migrate fDarkModeEnabled onto Default and store it. */
+QString XThemeLoad(QSettings& settings);
+void XThemeSave(QSettings& settings, const QString& id);
+
+void XThemePolish(QPalette& palette);
+
+QString XThemeCss(const char* name);
+QColor XThemeColor(const char* name);
+
+QString XBrandLogoPath();
+QString XHeroLogoPath();
+QPixmap XBrandLogoPixmap();
+
+/** Last nav page. Home when the wallet is off or the saved id is unknown. */
+QString XSavedNavPage(bool walletEnabled);
+void XRememberNavPage(const QString& id);
 
 #endif
