@@ -2,479 +2,520 @@
 
 Design note only. It does not change consensus, chain parameters, validation,
 the lottery producer, or peer-to-peer code. Figures taken from the code are
-cited as `file:line`. Tables apply that code’s subsidy formula to a new
-interval. Anything that could not be checked against a live chain or against
-X’s API is marked **Unverified**.
+cited as `file:line`. Tables apply that code’s subsidy formula
+(`(5000 * COIN) >> halvings`, `src/validation.cpp:1368`) to a new interval.
+Anything that could not be checked against a live chain or against X’s API
+is marked **Unverified**.
 
-This revision is the 7 December decision. The goal is a **smaller supply**.
-An earlier draft of this note used a two-year halving (interval 1,050,000,
-about 10.50 billion XFER) and kept the winner count on the old four-year
-clock. That draft is withdrawn. The schedule below replaces it.
+**This is a consensus change.** It needs the owner’s explicit go before any
+code is written. Agreeing this note is not that go.
+
+This revision is the 8 December decision. It replaces the one-year clock
+(interval 525,600, about 5.26 billion XFER) in the previous draft of this
+file. The block prize stays **5,000 XFER**. It is not raised.
 
 ## The plan, in plain language
 
-Keep paying **5,000 XFER** a block through the first year. At block
-**525,600**, and every 525,600 blocks after that, cut the block prize in
-half. 525,600 blocks is one year of one block a minute, so the first cut
-lands on the genesis anniversary if no minute was missed. The cut is by
-**block height**, not by the wall clock. A leap day does not move it, and a
-missed minute does not skip it.
+Cut the block prize in half every **two years of blocks**: every
+**1,051,200** blocks, by height, not by the wall clock. 1,051,200 minutes
+is 730 days. The first cut is block **1,051,200**, **2028-09-11 07:16 UTC**
+if no minute was missed. Until that block the prize stays 5,000 XFER, which
+is what it is today.
 
-That clock mints about **5.26 billion XFER** over the life of the chain,
-including coins already created. The exact total from the same right-shift
-the code uses today is **5,255,994,999.931672 XFER**. Today’s code, left
-alone, mints **20,999,994,999.727 XFER**.
+That clock mints **10,511,994,999.863344 XFER** over the life of the chain,
+including coins already created (about **10.512 billion**). The code as
+written, left alone, mints **20,999,994,999.727 XFER**
+(`src/amount.h:22`).
 
-Year N of that clock has **N winners**. The block prize is split evenly.
-One account can win at most one seat in a block. Year 5 pays **312.5 XFER**
-a block, **62.5 XFER** to each of five winners, before the verified cut
-below.
+Each halving adds one winner. The prize is split evenly.
+`winners = min(1 + halvings, 8, eligible accounts)`. The cap is **8**,
+explained below. One account wins at most one seat in a block.
 
-Each seat is drawn on its own, with a verified account counting ten times
-an unverified one.
+A verified winner is paid their whole share. An unverified winner is paid
+**25%** of their share. **65%** of that share is destroyed by never creating
+it. **10%** goes to the verified winners in the same block if there are
+any. If there are none, that 10% is added to a pot and carried to the next
+block, and the next, until a block has a verified winner. That block’s
+verified winners receive the **whole** pot, split evenly if there are
+several.
 
-- A verified winner is paid their whole share.
-- An unverified winner is paid **25%** of their share. **65%** of that
-  share is destroyed by never creating it. **10%** is paid to the verified
-  winners in the same block, split across them if there are several. If the
-  block has no verified winner, that 10% waits and is paid to the next
-  block that has one.
-- If every winner in the block is unverified, each is paid 25% and each
-  10% waits for a later block.
+Every online verified account gets a seat. Verified accounts are not
+capped. Unverified seats are at most one quarter of the seats in the
+block. The block’s list of 1,024 (`src/lottery.cpp:1498`) is too small for
+that and has to be replaced in this same upgrade. The mechanism is a
+Merkle root in the coinbase plus the leaf list in the coinbase witness,
+and a higher block-weight ceiling, described below.
 
-The same bot guards stay: 10× draw weight, one seat per X account,
-unverified accounts at most a quarter of the seats in the block, and the
-seed only admits an unverified account that is at least 30 days old and has
-at least 10 followers.
+When the unverified seats are full, a new eligible account takes the seat
+of the one who has sat the longest, and that person goes to the back of
+the line. A seat cannot be taken until it has been held for **60 blocks**
+(about an hour). The seed still requires an unverified account to be at
+least 30 days old and to have at least 10 followers. One account, one seat.
 
-**Activation has to land before height 525,600.** On the schedule estimate
-below, that block is **2027-09-12 07:16 UTC**, and about **400,731** blocks
-remain as of 2026-12-08. If the new rules turn on after 525,600, the
-anniversary cut is already missed, those blocks have been minted at 5,000
-XFER, and the 5.26 billion cap is no longer the cap. The code’s own first
-halving is a different event: height **2,100,000**, still paying **2,500**
-to **2** winners. On this new clock that same height is year 4 and pays
-**625** to **4** winners. The fork has to replace the 2,100,000 rule before
-the anniversary, or the chain follows the code through the cut this plan
-is for.
-
-Do not open ordinary X accounts into the drawing before that activation
-block. Today the chain checks that the seed signed the winner list. It does
-not itself look up the blue check. Stamping ordinary accounts while the
-prize is still “pay the whole subsidy, equally” pays them in full.
-
-Rollout: testnet first, then a mainnet activation height at least 14 days
-of blocks (20,160) after the software ships, and strictly before 525,600.
-From the 8 December estimate, 14 days of notice is about height 145,029,
-which is still inside the window.
+Rollout stays: testnet first, then a mainnet switch-on block announced at
+least 14 days (20,160 blocks) ahead. That block has to be **before
+1,051,200**. After that height the first cut has already been missed and
+those blocks have been minted at 5,000 XFER.
 
 **Unverified:** nobody read a live tip for this note.
 
-## Facts the new numbers are built on
+## Facts the numbers are built on
 
-The proposal does not invent a new prize unit. It changes how often the
-existing right-shift runs, and it changes who is paid.
+The interval in the code is not 1,051,200. Lottery code receives whatever
+`nSubsidyHalvingInterval` the chain parameters pass in.
 
 | Fact | Value | Where |
 | --- | --- | --- |
-| Unit | 1 XFER = 100,000,000 xferons | `src/amount.h:12`, `src/amount.h:15` |
+| Unit | 1 XFER = 100,000,000 xferons | `src/amount.h:15` |
 | Block subsidy | 0 below height 1. Else `(5000 * COIN) >> halvings`, and 0 if `halvings >= 64` | `src/validation.cpp:1354` |
-| What `halvings` is today | `height / nSubsidyHalvingInterval` (integer division) | `src/validation.cpp:1363` |
-| Interval in the code, main and test | **2,100,000** blocks (comment: about 4 years) | `src/chainparams.cpp:138`, `src/chainparams.cpp:305` |
-| Interval in the code, regtest | 150 blocks | `src/chainparams.cpp:526` |
-| Proposed interval | **525,600** blocks. Not in the code. 2,100,000 / 525,600 is 3.996, not an integer | this note |
-| Winner count today | `1 + floor(height / interval)`, using the **same** interval as the subsidy, clamped so the count stops at 1,024 | `src/lottery.cpp:1350`, `src/lottery.cpp:1357` |
-| Spendable lifetime, code as written | 20,999,994,999.727 XFER | `src/amount.h:21` |
-| Sanity cap `MAX_MONEY` | 21,000,000,000 XFER. A validity check, not the minted total | `src/amount.h:25` |
-| Genesis time, mainnet | `1789197360` = 2026-09-12 07:16:00 UTC. Height `h` is that minute plus `h` | `src/chainparams.cpp:208`, `src/lottery.cpp:1300` |
-| Genesis coins | Serialized as 5,000 XFER and not added to the spendable set | `src/chainparams.cpp:208`, `src/validation.cpp:2462` |
-| Seat list in a block | At most **1,024** ids. The parser rejects a longer list | `src/lottery.cpp:1498` |
-| In-memory heartbeats | Oldest dropped after **4,096** | `src/lottery.h:65` |
+| `halvings` today | `height / nSubsidyHalvingInterval` | `src/validation.cpp:1363` |
+| Interval today, main and test | **2,100,000** | `src/chainparams.cpp:138`, `src/chainparams.cpp:305` |
+| Interval today, regtest | 150 | `src/chainparams.cpp:526` |
+| Proposed interval | **1,051,200**. Not in the code | this note |
+| Winner count today | `1 + floor(height / interval)`, clamped so the count stops at 1,024 | `src/lottery.cpp:1350` |
+| Spendable lifetime, code as written | 20,999,994,999.727 XFER | `src/amount.h:22` |
+| Sanity cap `MAX_MONEY` | 21,000,000,000 XFER. Not the minted total | `src/amount.h:25` |
+| Genesis, mainnet | `1789197360` = 2026-09-12 07:16:00 UTC. Height `h` is that minute plus `h` | `src/chainparams.cpp:208`, `src/lottery.cpp:1300` |
+| Genesis coins | Not added to the spendable set | `src/validation.cpp:2462` |
+| Seat list in a block | Parser rejects more than **1,024** ids | `src/lottery.cpp:1498` (also `src/lottery.cpp:843`, `src/lottery.cpp:879`, `src/lottery.cpp:919`) |
+| Block weight ceiling | 8,000,000 after RIP2 | `src/consensus/consensus.h:19` |
+| Largest script push | 520 bytes | `src/script/script.h:26` |
 | Who writes main/test blocks | The seed only | `src/lottery.cpp:672` |
-| One live handle | A second heartbeat for a handle that is still live is refused | `src/lottery.cpp:1104` |
-| Draw today | One uniform sample, without putting an id back | `src/lottery.cpp:1394` |
-| Full-subsidy check | Outputs must cover the subsidy and match an even split. A smaller payout is rejected | `src/lottery.cpp:1652` |
+| One live handle in memory | A second live heartbeat for the same handle is refused | `src/lottery.cpp:1104` |
+| Full-subsidy check | A coinbase that pays less than the subsidy is rejected | `src/lottery.cpp:1652` |
 
 `5000 * COIN` is 500,000,000,000 xferons. Shift 39 is the first shift that
 yields 0. There are 39 paid eras (shifts 0 through 38) on any interval.
-Shortening the interval does not add eras. It makes each era 525,600 blocks
-long instead of 2,100,000.
+A shorter interval does not add cuts. It makes each cut come sooner.
+Recomputing the code’s own sum (interval 2,100,000, height 0 unpaid)
+matches `src/amount.h:22`. The same sum with interval 1,051,200 is
+**10,511,994,999.863344 XFER**. A clean `1,051,200 × 5,000 × 2` would be
+10,512,000,000. The gap is the unpaid genesis block (5,000 XFER) plus
+**0.136656 XFER** of right-shift dust.
 
-Recomputing the code’s own sum (interval 2,100,000, height 0 unpaid, eras 0
-through 38) matches `src/amount.h:22`: **20,999,994,999.727 XFER**. The same
-sum with interval 525,600 is **5,255,994,999.931672 XFER**. A clean
-525,600 × 5,000 × 2 would be 5,256,000,000. The difference is the unpaid
-genesis block (5,000 XFER) plus **0.068328 XFER** of right-shift dust.
+## The two-year clock
 
-## The one-year clock, against the clock in the code
+A chain year is 525,600 blocks (365 days of one block a minute). A halving
+era is two chain years, **1,051,200** blocks. Era `e` is
+`floor(height / 1,051,200) = e`. Year 1 starts at height 1. Era 0 therefore
+has 1,051,199 paid blocks, and every later era has 1,051,200.
 
-Chain year N is heights `(N−1) × 525,600` through `N × 525,600 − 1`.
-Year 1 starts at height 1, because height 0 pays nothing, so year 1 has
-525,599 paid blocks and every later year has 525,600. The halving block
-that opens year N+1 is height `N × 525,600`.
+`winners = min(1 + e, 8, number of eligible seated accounts)`.
+The block subsidy is split evenly across that many winners. Leftover
+xferons go to the first winners in draw order, which is what
+`SplitReward` already does (`src/lottery.cpp:1421`).
 
-`halvings = floor(height / 525,600)` after activation.
-Subsidy = `(5000 * COIN) >> halvings`.
-Winners in year N = N, before the cap in the next section.
-
-| Chain year | First height | Block subsidy (XFER) | Winners | Each winner, before the 25/10/65 cut | UTC of that first height, if no minute was missed |
+| Era | First height | Subsidy (XFER) | Winners before the eligible-account min | Each, before the 25/10/65 cut | UTC of that height if no minute was missed |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | 1 | 5,000 | 1 | 5,000 | 2026-09-12 07:16 (genesis; height 1 is one minute later) |
-| 2 | 525,600 | 2,500 | 2 | 1,250 | **2027-09-12 07:16** |
-| 3 | 1,051,200 | 1,250 | 3 | 416.66666666 (2 xferons left over) | 2028-09-11 07:16 |
-| 4 | 1,576,800 | 625 | 4 | 156.25 | 2029-09-11 07:16 |
-| **5** | **2,102,400** | **312.5** | **5** | **62.5** | **2030-09-11 07:16** |
-| 6 | 2,628,000 | 156.25 | 6 | 26.04166667 (4 xferons left over) | 2031-09-11 07:16 |
-| 7 | 3,153,600 | 78.125 | 7 | 11.16071429 (4 xferons left over) | 2032-09-10 07:16 |
-| 8 | 3,679,200 | 39.0625 | 8 | 4.8828125 | 2033-09-10 07:16 |
-| 9 | 4,204,800 | 19.53125 | 9 | 2.17013889 (8 xferons left over) | 2034-09-10 07:16 |
-| 10 | 4,730,400 | 9.765625 | 10 | 0.9765625 | 2035-09-10 07:16 |
-| 39 | 19,972,800 | 0.00000001 (1 xferon) | 39 | 0 to most seats; 1 xferon to one seat | — |
-| 40 | 20,498,400 | 0 | — | — | 2065-09-02 07:16 is height 20,498,400, the first zero block |
+| 0 | 1 | 5,000 | 1 | 5,000 | 2026-09-12 07:16 |
+| 1 | 1,051,200 | 2,500 | 2 | 1,250 | **2028-09-11 07:16** |
+| 2 | 2,102,400 | 1,250 | 3 | 416.66666666 (2 xferons left over) | 2030-09-11 07:16 |
+| 3 | 3,153,600 | 625 | 4 | 156.25 | 2032-09-10 07:16 |
+| 4 | 4,204,800 | 312.5 | 5 | 62.5 | 2034-09-10 07:16 |
+| 5 | 5,256,000 | 156.25 | 6 | 26.04166666 (4 xferons left over) | 2036-09-09 07:16 |
+| 6 | 6,307,200 | 78.125 | 7 | 11.16071428 (4 xferons left over) | 2038-09-09 07:16 |
+| 7 | 7,358,400 | 39.0625 | 8 | 4.8828125 | 2040-09-08 07:16 |
+| 8 and after | 8,409,600 | keeps halving | stays 8 | share keeps halving | 2042-09-08 07:16 is era 8 |
+| 38 | 39,945,600 | 0.00000001 | 8 | 1 xferon to one winner, 0 to the others | — |
+| 39 | 40,996,800 | **0.00000000** | — | — | **2104-08-24 07:16** |
 
-The year-3 and later dates drift off the 12 September anniversary because
-525,600 minutes is 365 days and 2028 is a leap year. The height does not
-drift. That is what “use block height, not wall-clock time” means.
+The dates drift off the 12 September anniversary because 730 days is not
+two calendar years once a leap day is in between. The height does not
+drift.
 
-**Year-five reward.** The first year-five block is height **2,102,400**.
-The block pays **312.5 XFER**. Five winners get **62.5 XFER** each before
-the verified cut. A verified winner keeps 62.5. An unverified winner is
-paid **15.625** now, **6.25** goes to verified winners (this block, or the
-next block that has one), and **40.625** is never created. Leftover
-xferons on an even split are 0 in year 5, so this one divides exactly.
+**The reward reaches 0.00000000 XFER** (eight decimal places, which is one
+xferon) at height **40,996,800**, the first block of chain year 79, on
+**2104-08-24 07:16 UTC**. The block before it, height 40,996,799, the last
+block of chain year 78, still pays **0.00000001 XFER** (1 xferon). That is
+`5000 * COIN >> 38`. Shift 39 is 0 (`src/validation.cpp:1365` forces 0 only
+at 64; this value is already 0 at 39).
 
-### Where that collides with the halving already in the code
+### Cap of 8
 
-Until the fork, `GetBlockSubsidy` still divides by **2,100,000**. The first
-time the code cuts the prize is height **2,100,000** (about 2030-09-09
-15:16 UTC on this schedule): subsidy **2,500 XFER**, **2** winners
-(`src/chainparams.cpp:138`, `src/lottery.cpp:1350`).
+`winners = min(1 + halvings, 8, eligible)`.
 
-Height 2,100,000 is **not** a multiple of 525,600.
-`525,600 × 4 = 2,102,400`, which is 2,400 blocks (40 hours) later.
-At height 2,100,000 the new clock is still year 4: `floor(2,100,000 / 525,600) = 3`,
-subsidy **625 XFER**, **4** winners. Year 5, the 312.5 XFER block, starts
-at 2,102,400.
+Eight is the last winner count at which an unverified seat’s 25% is still
+at least 1 XFER. In era 7 the block pays 39.0625 XFER, eight ways is
+4.8828125, and 25% of that is **1.220703125 XFER**. A ninth winner would
+be era 8’s 19.53125 split nine ways, and 25% of that is about 0.54 XFER.
+The code’s clamp at 1,024 (`src/lottery.cpp:1357`) is the encoding limit
+on the old counter, not a prize floor. Eight is also far below any seat
+list, so the economic cap binds first. Eligible accounts bind whenever
+fewer people are seated than the era wants: the whole subsidy is then
+split across those fewer winners, which is what the `min` says.
+
+The cap does not stop later halvings. From era 8 the count stays 8 and
+the share keeps falling. In era 9 it is 1.220703125 XFER. In era 10 it is
+0.6103515625 XFER, under 1 XFER. The 1 xferon dust floor is the integer
+split. Once the block subsidy itself is under 8 xferons, some of the eight
+seats pay 0. That is era 36, near the end, not a reason to pick a smaller
+cap now.
+
+### Where this collides with the halving already in the code
+
+Until the fork, the interval stays **2,100,000**. The code’s first cut is
+height **2,100,000**: subsidy **2,500 XFER**, **2** winners.
+
+`2 × 1,051,200 = 2,102,400`, which is 2,400 blocks after 2,100,000.
+At height 2,100,000 the new clock is still era 1
+(`floor(2,100,000 / 1,051,200) = 1`): also **2,500 XFER** and **2**
+winners. The amounts match on that one block. They do not match before it,
+and they stop matching at 2,102,400, where this plan pays **1,250** to
+**3** winners and the code is still paying 2,500 to 2.
 
 | Height | Code today, if no fork | This plan, if the fork is already active |
 | --- | --- | --- |
-| 124,869 (schedule estimate, 2026-12-08) | 5,000 XFER, 1 winner | same, still year 1 |
-| 525,600 | 5,000 XFER, 1 winner | **2,500 XFER, 2 winners** |
-| 1,051,200 | 5,000 XFER, 1 winner | 1,250 XFER, 3 winners |
-| 1,576,800 | 5,000 XFER, 1 winner | 625 XFER, 4 winners |
-| 2,100,000 | **2,500 XFER, 2 winners** (the code’s first halving) | 625 XFER, 4 winners |
-| 2,102,400 | 2,500 XFER, 2 winners | **312.5 XFER, 5 winners** (year 5) |
-| 20,498,400 | still in an early era of the 2,100,000 clock (subsidy has halved 9 times by then, not 39) | 0 |
+| 124,880 (schedule estimate, 2026-12-08 00:36 UTC) | 5,000 XFER, 1 winner | same. The prize is not increased |
+| 1,051,200 | 5,000 XFER, 1 winner | **2,500 XFER, 2 winners** |
+| 2,100,000 | 2,500 XFER, 2 winners | 2,500 XFER, 2 winners |
+| 2,102,400 | 2,500 XFER, 2 winners | **1,250 XFER, 3 winners** |
+| 40,996,800 | 19 halvings in, subsidy 0.00953674 XFER, not zero | **0.00000000** |
 
-**Conflict if activation is after 525,600.** Blocks from 525,600 up to the
-block before activation are already minted at the code’s amount. They
-cannot be clawed back. Each missed block in the first missed year
-(525,600 through 1,051,199) creates **2,500 XFER too many** (5,000 instead
-of 2,500). Missing every anniversary all the way to the code’s halving at
-2,100,000 creates about **5,574,000,000 XFER** that this plan does not
-include: the code would have minted 10,499,995,000 XFER through height
-2,099,999, and this plan would have minted 4,925,995,000. The 5.26 billion
-figure is then already behind the chain.
+**Conflict if the switch-on block is after 1,051,200.** Every missed block
+from 1,051,200 through 2,102,399 is minted at 5,000 instead of 2,500, which
+is **2,500 XFER too many** per block, and it cannot be clawed back.
+Waiting all the way to the code’s own halving at 2,100,000 means
+**2,622,000,000 XFER** already exist that this plan does not include
+(1,048,800 missed blocks × 2,500). The 10.512 billion figure is then wrong.
 
-Activation at or before height 525,600 does not have this problem. Both
-clocks pay 5,000 XFER on every block before that height, so coins already
-created sit inside the new total rather than on top of it.
+A switch-on block at or before height 1,051,200 does not have this
+problem. Both clocks pay 5,000 on every earlier block.
 
 ## Coins already created (estimate)
 
 **Unverified.** Schedule height if every slot from genesis through
-2026-12-08 00:25:00 UTC was filled:
+2026-12-08 00:36:00 UTC was filled:
 
 ```
-height = floor((1,796,689,500 − 1,789,197,360) / 60) = 124,869
+height = floor((1,796,690,160 − 1,789,197,360) / 60) = 124,880
+124,880 × 5,000 = 624,400,000 XFER
 ```
 
-That height is still in year 1 on both clocks, so:
+That is **5.94%** of the new 10,511,994,999.863344 lifetime, and about
+3.0% of the code’s 21 billion lifetime. About **926,320** blocks remain
+before height 1,051,200 (about 643 days). Those blocks are still 5,000
+XFER. If the producer started late, the live height is lower. This note
+did not read a tip.
+
+## How much of the supply is out
+
+Supply is coins created from height 1 through the last block of that
+chain year (`year × 525,600 − 1`). The percent is that supply divided by
+**10,511,994,999.863344**. This column is before the burn. The burn scales
+it; it does not change which year the pile mostly finishes.
+
+| Chain year | Last height | Block subsidy then | Winners | Supply (XFER) | % of lifetime |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1,051,199 | 5,000 | 1 | 5,255,995,000 | 49.999976% |
+| 4 | 2,102,399 | 2,500 | 2 | 7,883,995,000 | 74.999988% |
+| 6 | 3,153,599 | 1,250 | 3 | 9,197,995,000 | 87.499994% |
+| 8 | 4,204,799 | 625 | 4 | 9,854,995,000 | 93.749997% |
+| 10 | 5,255,999 | 312.5 | 5 | 10,183,495,000 | 96.874999% |
+| 20 | 10,511,999 | 9.765625 | 8 | 10,501,729,375 | 99.902344% |
+| End (year 79 opens at 0) | 40,996,800 | 0.00000000 | — | 10,511,994,999.863344 | 100% |
+
+By the end of year 4 three quarters of the new supply exists. By year 10
+it is 96.87%. Year 20 is 99.90%. The first era alone, still at today’s
+5,000 XFER, is half the lifetime.
+
+```mermaid
+xychart-beta
+    title "Supply under the two-year clock, billion XFER, before burn"
+    x-axis "chain year" [0, 2, 4, 6, 8, 10, 20]
+    y-axis "billion XFER" 0 --> 11
+    line "gross supply" [0, 5.256, 7.884, 9.198, 9.855, 10.183, 10.502]
+```
+
+## The 10% pot
+
+Each winner’s share of the subsidy is `S` xferons. A verified winner is
+paid `S`. For an unverified winner:
+
+- paid now = `floor(S / 4)` (25%)
+- snow = `floor(S / 10)` (10%, truncation toward zero)
+- burned = `S − paid now − snow` (65%, plus any xferons the two floors dropped)
+
+The burned amount is never created. It is not sent to an address.
+
+**Same block.** If this block has one or more verified winners, the snow
+from this block’s unverified winners is paid to those verified winners.
+It does not wait.
+
+**Roll.** If this block has no verified winner, that snow is not paid.
+It is added to a pot. The next block reads the pot. If that block also
+has no verified winner, its own snow is added too. This repeats, block
+after block. The first later block that has a verified winner pays out
+the **whole** accumulated pot (everything that was waiting, plus that
+block’s own snow). The pot is then zero.
+
+**Several verified winners.** They split that whole amount evenly, in
+xferons. The remainder xferons go to the earliest verified winners in
+draw order, the same remainder rule as `SplitReward`
+(`src/lottery.cpp:1421`). One verified winner receives the whole amount.
+
+**Where the balance lives, so every node agrees.** The coinbase of each
+block commits `pot_out` as an integer count of xferons, inside the same
+seed-signed commitment as the seat-list root (below). The parent block’s
+`pot_out` is this block’s `pot_in`. There is no side file and no balance
+kept only on the seed.
+
+For the switch-on block, the parent has no pot field. `pot_in` is 0.
+
+Let `snow_block` be the sum of `floor(S / 10)` over this block’s
+unverified winners (0 if there are none).
 
 ```
-124,869 × 5,000 = 624,345,000 XFER
+pot_available = pot_in + snow_block
 ```
 
-That is **11.88%** of the new 5,255,994,999.931672 lifetime, and about
-3.0% of the code’s 21 billion lifetime. About **400,731** blocks remain
-before height 525,600 (about 278 days). The next 400,730 paid blocks are
-still 5,000 XFER. Height 525,600 is the first 2,500 XFER block, and only
-if the fork is active by then.
+- If the block has at least one verified winner: those winners are paid
+  `pot_available` on top of their own shares, split as above, and
+  `pot_out = 0`.
+- If the block has none: nobody is paid the pot, each unverified winner
+  is still paid `floor(S / 4)`, and `pot_out = pot_available`.
 
-If the producer started late, the live height is lower and fewer coins
-exist. This note did not read a tip.
+A block whose committed `pot_out` or whose payouts disagree with this and
+with the parent’s `pot_out` is invalid. Any node that has the parent block
+can check it. An all-unverified block still pays 25% now, still burns 65%,
+and still rolls each 10%. The pot does not pay an unverified winner.
 
-## Winners, seats, and the dust floor
+If a minute produces no block, there is no new pot field. The next block
+that does exist uses the last block’s `pot_out` as its `pot_in`.
 
-Year N asks for N winners. Three ceilings already exist, and a fourth is
-proposed.
-
-| Ceiling | What it is | Where |
-| --- | --- | --- |
-| Eligible accounts | The draw cannot return more winners than accounts in the list. Today, if the list is smaller than the winner count, **everyone wins and they split the whole subsidy** | `src/lottery.cpp:1394`, `src/lottery.cpp:1421` |
-| Seats in the block | The committed list cannot exceed **1,024** accounts | `src/lottery.cpp:1498` |
-| Winner-count clamp in the code | `halvings` is clamped at 1,023, so the count stops at **1,024** | `src/lottery.cpp:1357` |
-| One account, one win | Today’s sample does not put an id back, so one payout script wins at most once. Keep that. “Each seat drawn on its own” means the verified/unverified mix can differ across seats. It does not mean one account is paid twice | `src/lottery.cpp:1394` |
-
-The even split is integer xferons. `total / winners` each, and the remainder
-xferons go to the first winners (`src/lottery.cpp:1421`). That remainder is
-the dust floor in the code: **1 xferon**. It is not 1 XFER.
-
-With one more winner every year and no other cap:
-
-| Year | Block subsidy | Winners | Each, xferons | Each, XFER |
-| --- | ---: | ---: | ---: | ---: |
-| 5 | 312.5 XFER | 5 | 6,250,000,000 exactly | 62.5 |
-| 8 | 39.0625 XFER | 8 | 488,281,250 exactly | 4.8828125 |
-| 9 | 19.53125 XFER | 9 | 217,013,888, plus 8 xferons on the first seats | 2.17013888 |
-| 10 | 9.765625 XFER | 10 | 97,656,250 exactly | **0.9765625, under 1 XFER** |
-| 35 | 29 xferons | 35 | 0, remainder 29 | 29 seats get 1 xferon, 6 seats get nothing |
-
-**Proposed cap: 8 winners in a block.**
-
-`winnerCount = min(year number, 8, eligible accounts)`.
-
-Year 8 is the last year where an unverified winner’s 25% is still at least
-1 XFER: 4.8828125 × 0.25 = **1.220703125 XFER**. Year 9’s unverified 25%
-is 0.54253472 XFER. Year 10’s full share is already under 1 XFER, so adding
-a 9th and 10th winner is slicing dust. Eight is also far inside the 1,024
-seat list, so the encoding cap is not what binds.
-
-The cap does not change how many coins the block creates. It changes how
-many ways the block prize is cut. After year 8 the prize keeps halving and
-the count stays at 8, so a verified share in year 10 is 9.765625 / 8 =
-**1.220703125 XFER**, and in year 11 it falls to **0.6103515625 XFER**.
-That later drop is the halving doing its job. The cap’s job is to stop the
-winner count from growing into it.
-
-Two scarcity rules that the code does not do today, both proposed with the
-fork:
-
-- If fewer than `winnerCount` distinct accounts are eligible, the empty
-  seats are not folded onto the accounts that showed up. Those shares are
-  destroyed. Today’s code pays the whole subsidy to however many winners it
-  found, so a one-account minute pays the whole block.
-- A share that rounds to 0 xferons is destroyed. With the cap of 8 that
-  does not happen until the block subsidy itself is under 8 xferons (year
-  37, subsidy 7 xferons).
-
-## How a mixed block is paid
-
-The subsidy is split into `winnerCount` equal shares first. Then each share
-is paid from the class of the account that won that seat.
-
-Verified weight 10, unverified weight 1, drawn **without replacement** so
-the “at most once” rule holds. The class of seat 2 does not have to match
-seat 1.
-
-| Unverified share of seats won | Created (paid now or held for a verified winner) | Paid to unverified now | Held for verified winners | Destroyed |
-| --- | ---: | ---: | ---: | ---: |
-| 0% | 100% | 0 | 0 (verified winners take their own shares) | 0 |
-| 25% | 83.75% | 6.25% of the block | 10% of the unverified shares, i.e. 2.5% of the block | 16.25% |
-| 50% | 67.5% | 12.5% of the block | 5% of the block | 32.5% |
-
-Created fraction = `1 − 0.65 × (unverified win rate)`. The held 10% is
-still created. It is paid to verified winners, so it stays in the supply.
-Only the 65% is gone.
-
-Same-block rule, as decided: if this block has one or more verified
-winners, they split the 10% from this block’s unverified seats, evenly, in
-xferons, remainder to the earliest verified seats in draw order. If it has
-none, each unverified seat still pays 25% now, each 10% is added to a pot
-written in the coinbase, and the next block that has verified winners
-splits that pot across them. An all-unverified block does not pay the pot
-to those unverified winners.
-
-Fees stay on the first winner, which is the code today
-(`src/lottery.cpp:1543`). The 25/10/65 cut applies to the subsidy share.
-Fees are not new supply and are not in the tables. **Unverified:** fee
-volume was not measured. If fees ever rival the subsidy, put the same cut
-on the fee when the first winner is unverified. That would be part of the
-same fork.
-
-Worked year-5 block, subsidy 312.5, five seats, three verified and two
-unverified:
+Worked era-1 block, subsidy 2,500 XFER, two winners, one verified and one
+unverified. Each share `S` = 1,250 XFER = 125,000,000,000 xferons.
 
 | | XFER |
 | --- | ---: |
-| Each seat’s share | 62.5 |
-| Each verified winner, own share | 62.5 |
-| Each unverified winner, paid now | 15.625 |
-| 10% of the two unverified shares, split across the three verified winners | 12.5 total, 4.1666… each |
-| Destroyed | 81.25 |
-| Created | 231.25 |
+| Verified winner, own share | 1,250 |
+| Unverified winner, paid now | 312.5 |
+| Snow, paid to the one verified winner in this block | 125 |
+| Burned | 812.5 |
+| Pot out | 0 |
 
-231.25 / 312.5 = 0.74, which is `1 − 0.65 × 2/5`.
+If both winners are unverified and the pot coming in was 0: each is paid
+312.5, snow carried forward is 250, burned is 1,625, and `pot_out` is 250
+XFER. The next block that has a verified winner adds that 250 to whatever
+snow that block itself produces, and its verified winners split the total.
 
-If all five seats are unverified: each is paid 15.625 (78.125 total), 31.25
-is held for a later verified winner, and 203.125 is destroyed.
+Fees stay on the first winner (`src/lottery.cpp:1543`). The 25/10/65 cut
+applies to the subsidy share. Fees are not new supply and are not in the
+tables. **Unverified:** fee volume was not measured.
 
-A constant unverified rate does **not** change the inflation percentage.
-It scales this year’s new coins and last year’s pile by the same factor.
-The percentage falls because the block prize halves every year. The burn
-decides how large the pile is inside the 5.26 billion gross. The annual
-halving is what makes the pile stop growing quickly. That is the scarcity
-decision. The burn is the bot tax on top of it.
+A constant unverified win rate scales the pile. It does not change the
+percents in the table above, because this year’s new coins and last year’s
+pile shrink by the same factor. The two-year cut is what makes the percent
+of supply already out climb so fast. The burn is the bot tax inside the
+10.512 billion gross.
 
-If the quarter-seat cap is full and verified accounts fill the other three
-quarters, a seat’s chance of being unverified is
-`0.25 / (0.75×10 + 0.25) = 1/31`, about **3.23%**, not 25% or 50%. The
-25% and 50% columns below are the cases where that cap does not bind
-(unverified accounts are numerous, but not held to a quarter of the list).
-With the cap binding, expected supply is about **97.9%** of gross, near
-**5.15 billion** XFER (`1 − 0.65/31` times the lifetime). Scarcity in the
-recommended operating case comes from the one-year clock.
+Created fraction = `1 − 0.65 × (unverified share of winner seats)`. The
+rolled 10% is still created. It is paid to a verified winner later. Only
+the 65% is gone.
 
-## Supply by year
-
-Supply is coins created from height 1 through the last block of that chain
-year. Inflation is coins created during the year divided by coins that
-existed at the start of the year. Year 1 has no percentage. The burn
-columns assume that unverified win rate on every seat from the first paid
-block. They are `gross × 0.8375` and `gross × 0.675`.
-
-| Year | Last height | Subsidy | Winners | Each | Created this year | Supply, 0% unverified | Inflation | Supply, 25% unverified | Supply, 50% unverified |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 525,599 | 5,000 | 1 | 5,000 | 2,627,995,000 | 2,627,995,000 | — | 2,200,945,812.5 | 1,773,896,625 |
-| 2 | 1,051,199 | 2,500 | 2 | 1,250 | 1,314,000,000 | 3,941,995,000 | 50.00% | 3,301,420,812.5 | 2,660,846,625 |
-| 3 | 1,576,799 | 1,250 | 3 | 416.66666666 | 657,000,000 | 4,598,995,000 | 16.67% | 3,851,658,312.5 | 3,104,321,625 |
-| 4 | 2,102,399 | 625 | 4 | 156.25 | 328,500,000 | 4,927,495,000 | 7.14% | 4,126,777,062.5 | 3,326,059,125 |
-| 5 | 2,627,999 | 312.5 | 5 | 62.5 | 164,250,000 | 5,091,745,000 | 3.33% | 4,264,336,437.5 | 3,436,927,875 |
-| 6 | 3,153,599 | 156.25 | 6 | 26.04166667 | 82,125,000 | 5,173,870,000 | 1.61% | 4,333,116,125 | 3,492,362,250 |
-| 7 | 3,679,199 | 78.125 | 7 | 11.16071429 | 41,062,500 | 5,214,932,500 | 0.79% | 4,367,505,968.75 | 3,520,079,437.5 |
-| 8 | 4,204,799 | 39.0625 | 8 | 4.8828125 | 20,531,250 | 5,235,463,750 | 0.39% | 4,384,700,890.625 | 3,533,938,031.25 |
-| 9 | 4,730,399 | 19.53125 | 9 | 2.17013889 | 10,265,625 | 5,245,729,375 | 0.20% | 4,393,298,351.5625 | 3,540,867,328.125 |
-| 10 | 5,255,999 | 9.765625 | 10 | 0.9765625 | 5,132,812.5 | 5,250,862,187.5 | 0.10% | 4,397,597,082.03125 | 3,544,331,976.5625 |
-| End | 20,498,400 | 0 | — | — | — | 5,255,994,999.931672 | — | 4,401,895,812.442776 | 3,547,796,624.953879 |
-
-By the end of year 5 the gross pile is **5.092 billion** of the **5.256
-billion** lifetime. Almost all of the new supply is minted in the first
-five years. That is the scarcity shape: a large first year, then a prize
-that is already 312.5 XFER in year 5 and keeps halving.
-
-The same heights on the code’s 2,100,000 clock, for scale:
-
-| Through height | This plan, 0% unverified | Code today |
-| ---: | ---: | ---: |
-| 525,599 (end of year 1) | 2,627,995,000 | 2,627,995,000 |
-| 2,102,399 (end of year 4) | 4,927,495,000 | 10,505,995,000 |
-| 2,627,999 (end of year 5) | 5,091,745,000 | 11,819,995,000 |
-| Lifetime | 5,255,994,999.931672 | 20,999,994,999.727 |
-
-```mermaid
-xychart-beta
-    title "Supply under the one-year clock, billion XFER"
-    x-axis "chain year" [0, 1, 2, 3, 4, 5, 8, 10, 20]
-    y-axis "billion XFER" 0 --> 6
-    line "0% unverified wins" [0, 2.628, 3.942, 4.599, 4.927, 5.092, 5.235, 5.251, 5.256]
-    line "25% unverified wins" [0, 2.201, 3.301, 3.852, 4.127, 4.264, 4.385, 4.398, 4.402]
-    line "50% unverified wins" [0, 1.774, 2.661, 3.104, 3.326, 3.437, 3.534, 3.544, 3.548]
-```
-
-```mermaid
-xychart-beta
-    title "Yearly inflation percent on the one-year clock"
-    x-axis "chain year" [2, 3, 4, 5, 6, 7, 8, 10]
-    y-axis "percent" 0 --> 50
-    line "one-year clock" [50.00, 16.67, 7.14, 3.33, 1.61, 0.79, 0.39, 0.10]
-```
-
-The inflation chart is the same at 0%, 25%, and 50% unverified wins. Those
-rates change the height of the supply chart, not this percentage.
-
-Destroyed over the whole life, if the rate holds from the first paid block:
-
-| Unverified wins | Created | Destroyed |
+| Unverified share of winner seats | Lifetime created (XFER) | Lifetime burned (XFER) |
 | --- | ---: | ---: |
-| 0% | 5,255,994,999.931672 | 0 |
-| 25% | 4,401,895,812.442776 | 854,099,187.488896 |
-| 50% | 3,547,796,624.953879 | 1,708,198,374.977794 |
-| About 3.23% (quarter-seat cap full, verified weight 10 on the other seats) | about 5,145,788,653 | about 110,206,347 |
+| 0% | 10,511,994,999.863344 | 0 |
+| 25% | 8,803,795,812.385551 | 1,708,199,187.477793 |
+| 50% | 7,095,596,624.907758 | 3,416,398,374.955587 |
+| 3.2258% (the seat rule below, when the unverified quarter is full and verified weight is 10) | 10,291,582,201.479113 | 220,412,798.384231 |
 
-Coins already created (the 624,345,000 estimate) were paid at 100%. A
-from-the-first-block burn column pretends a slice of them was destroyed.
-It was not. The gap is at most `0.65 × unverified rate × 624,345,000`
-XFER, about 101 million at 25% unverified and about 203 million at 50%.
-Small next to the billions still ahead, and only if the burn is imagined
-backward onto coins that are already out.
+The 25% and 50% rows are what the burn does **if** that many winner seats
+are unverified. They are not the expected case once both guards below are
+on. Unverified seats are at most one quarter of the seats, and a verified
+account is drawn at weight 10. When the quarter is full, a seat’s chance
+of being unverified is `0.25 / (0.75×10 + 0.25×1) = 1/31`, about
+**3.23%**. About **2.10%** of gross subsidy is burned. Lifetime created
+supply stays near **10.292 billion**. Coins already created (the
+624,400,000 estimate) were paid at 100%. The table pretends the burn
+applied to them too. It did not. The gap is at most
+`0.65 × rate × 624,400,000` XFER.
 
-## Bot guards
+## Seats
 
-Unchanged from the previous decision, restated against this clock.
+Verified accounts are not capped. Every online verified account is seated.
+Unverified seated accounts are at most **one quarter of the seated total**:
+`unverified_seated × 4 ≤ total_seated`. If no verified account is seated,
+that inequality allows no unverified seat either.
 
-A bot cannot write mainnet or testnet blocks. Only the seed does
-(`src/lottery.cpp:672`). What a bot can take is seats and the prize.
+The old wording that limited unverified seats to one third of the verified
+count, and to 256 of a 1,024 list, is withdrawn. It capped verified
+accounts along with everyone else.
 
-| Guard | Rule | Where it lives | Fork? |
-| --- | --- | --- | --- |
-| 10× weight | A verified account is drawn ten times as often as an unverified one. Each seat is its own draw, without replacement | Consensus. The class has to be in the stamp, or peers cannot replay the draw. Today the stamp signs id and handle only (`src/lottery.cpp:495`) | **Yes.** Same activation height |
-| One account, one seat | Already true in memory for a live handle (`src/lottery.cpp:1104`). Add the same check on the handles committed in the block, and do not pay one account twice | Memory today. Consensus after activation. The numeric user id is sent as 0 (`src/lottery.cpp:1014`), so this is one handle, not one human | **Yes** for the consensus check |
-| Unverified ≤ 1/4 of seats | Verified accounts are seated first. Unverified seats ≤ verified seats / 3, so they stay at or under a quarter of the committed list, and never over 256 of the 1,024 | Consensus, so a bad seed cannot skip it | **Yes** |
-| 30 days and 10 followers | The seed refuses to stamp a younger or smaller unverified account. A starting bar. Bought aged accounts still pass | Seed only. Today’s lookup asks for `verified,verified_type` and nothing else (`src/xlookup.cpp:236`) | **No** |
-| 25 / 10 / 65 | The pay rule above. Today any payout under the full subsidy is invalid (`src/lottery.cpp:1652`) | Consensus | **Yes** |
-| Pot in the coinbase | The waiting 10% is an amount every node can recompute | Consensus | **Yes** |
-| Winner cap of 8 | `min(year, 8, eligible accounts)` | Consensus. The code’s clamp is 1,024, which is too high for an annual winner step | **Yes** |
+### Why 1,024 cannot stay
 
-Age and follower minimums can be raised later without a fork. The pay math,
-the 525,600 interval, the winner cap, the weight, the seat cap, and the
-unique-handle check cannot.
+`ParseActiveSetCommitment` rejects a list longer than 1,024
+(`src/lottery.cpp:1498`). A full list at that cap is
+`8 + 1,024 × 20 = 20,488` bytes of ids, before stamps. A script push is
+limited to **520** bytes (`src/script/script.h:26`), which is about **25**
+ids in one push. Consensus block checking does not call `HasValidOps`
+today, so a large coinbase push is not rejected by that 520-byte check,
+but one push cannot be the way a large verified set is carried. Block
+weight is 8,000,000 (`src/consensus/consensus.h:19`). Non-witness bytes
+count four times (`WITNESS_SCALE_FACTOR` is 4,
+`src/consensus/consensus.h:29`), so the whole block is about 2 MB of
+ordinary bytes, or up to 8 MB if the bulk is witness.
 
-Opening the list without this fork pays ordinary accounts the full 5,000,
-because peers accept any list the seed signed
-(`src/lottery.cpp:1611`). Wallet policy also refuses to heartbeat when the
-session is not verified (`src/lottery.cpp:1166`,
-`src/net_processing.cpp:3008`). Both have to change at the activation
-height, not before.
+A fixed higher cap (4,096, 8,192, and so on) still blocks a verified
+account the day the count passes it. That fails the rule.
 
-## What has to be a fork, and in what order
+### Mechanism: Merkle root in the coinbase, leaves in the witness
 
-One activation height, and the new rules apply to that block and every
-block after it:
+This upgrade replaces the 1,024 id blob. It does not replace it with a
+bigger hard cap.
 
-- `halvings = floor(height / 525,600)` instead of `floor(height / 2,100,000)`
-- winner count = `min(year number, 8, eligible accounts)`, with empty seats
-  burned rather than paid to the others
-- coinbase may create less than the gross subsidy; the missing amount is
-  the 65% burn plus any pot still waiting
-- the stamp carries a class; peers check the weight, the even split, the
-  25/10/65 amounts, unique handles, the quarter-seat cap, and the pot
-- before that height, today’s checks stay as they are, including “outputs
-  cover the full subsidy”
+1. Delete the `n > 1024` rejects (`src/lottery.cpp:843`,
+   `src/lottery.cpp:879`, `src/lottery.cpp:919`, `src/lottery.cpp:1498`).
+2. Coinbase `OP_RETURN`, magic `XHB2`, small enough to stay in one push:
+   the 32-byte Merkle root of the ordered leaf list, the counts (verified
+   seated, unverified seated, queued), and `pot_out`. The seed signature
+   covers that root, the counts, the pot, the height, and the previous
+   block hash, the way `XSD1` covers the id list today.
+3. The leaves themselves ride in the **coinbase witness**, in pushes of
+   at most 520 bytes. A leaf is the payout id (20 bytes), the handle, a
+   class byte, a status byte (seated or queued), `seated_at_height`
+   (4 bytes), `line_pos` (4 bytes), and the 65-byte class stamp. About
+   **120 bytes** a leaf.
+4. In the same fork, raise max block weight from 8,000,000 to
+   **32,000,000**. Witness bytes weigh 1, so a 120-byte leaf costs 120
+   weight. After leaving about 1,000,000 weight for ordinary transactions,
+   the witness holds on the order of **200,000** leaves (seated plus
+   queued).
 
-The code’s 2,100,000 halving does not get to fire if this activation is
-before 525,600. After activation, height 2,100,000 is just another year-4
-block.
+There is no count cap on verified accounts. A block that omits a verified
+account in order to stay under a count is not a valid construction. The
+weight ceiling is physical, not a turn-taking rule for verified accounts.
+If a block cannot fit every verified leaf and still pay its transactions,
+that block is invalid. It does not become valid by dropping verified
+people. 200,000 leaves is far above any online set this design is aimed
+at. If that ceiling is ever approached, the next change is another weight
+increase, and that increase is its own explicit go. It is not a license
+to drop verified accounts in the meantime.
+
+**Cost.** Every node hashes the Merkle tree once, `O(n)`, and checks one
+stamp signature per leaf. Ten thousand accounts is about 1.2 MB of witness
+and a few thousand signatures a minute, which is cheap next to verifying
+ordinary transactions. Two hundred thousand accounts is about 24 MB every
+minute. Bandwidth, not CPU, is the cost that matters. The draw is
+recomputed from the leaves, so a node does not have to have seen the
+heartbeats. A Merkle root without the leaves would not allow that
+recompute, and is not the proposal.
+
+The producer’s rule, which the chain can check on the bytes it is given:
+every leaf has a valid stamp, no id is repeated, no verified account is
+marked queued, and `unverified_seated × 4 ≤ total_seated`. The chain
+cannot see a verified account the seed never included. Inclusion of every
+online verified account is mandatory for the producer. Removing the 1,024
+cap is what makes a long verified list valid. Detecting a seed that hides
+one still depends on the seed’s signature being the attestation peers
+already trust.
+
+## The unverified line
+
+Unverified seats, and only those, rotate when they are full.
+
+A leaf that is queued is not a seat. It is not drawn. It does not count
+toward the quarter. It is in the witness so every node sees the order.
+`line_pos` and `seated_at_height` are inside the leaf, under the Merkle
+root and the seed signature. They are not a private queue on the seed.
+
+Checks against the parent block’s leaves. All of them are consensus:
+
+1. One id, one leaf.
+2. A verified leaf is seated, never queued. A verified account is not
+   rotated off to make room for an unverified one. `seated_at_height` for
+   a verified id that was already seated stays the parent’s value.
+3. `unverified_seated × 4 ≤ total_seated`.
+4. While unverified seats are **not** full, free seats are filled from
+   the front of the line (lowest `line_pos`), then by new arrivals. Nobody
+   is displaced.
+5. When unverified seats **are** full, at most one occupied unverified
+   seat changes hands in the block. It changes hands only if that
+   occupant’s `nHeight − seated_at_height` is at least **60**, and no
+   other seated unverified account in the parent has an earlier
+   `seated_at_height`. A tie on height is broken by the smaller id. That
+   is the one seated longest. A seat younger than 60 blocks cannot be
+   taken.
+6. The account that receives the seat is the one at the front of the line.
+   If the line is empty, it is the new eligible account. If several new
+   accounts arrive in the same block and the line is empty, the smallest
+   id is seated and the others join the line in id order. The displaced
+   account is placed at the **back** of the line (`line_pos` = one more
+   than the highest `line_pos` after those arrivals), not removed.
+7. A new id that was in neither the parent seats nor the parent line is
+   appended at the back. It does not jump the line.
+8. An id that stays seated keeps the parent’s `seated_at_height`. An id
+   that sits down this block has `seated_at_height = nHeight`.
+
+Sixty blocks is about an hour only while blocks are one minute apart. The
+rule is the block count, so a catch-up streak does not shorten it in
+height terms.
+
+The 30-day age and the 10-follower minimum stay on the seed, before it
+will stamp an unverified account. The lookup the code performs today asks
+only for `verified,verified_type` (`src/xlookup.cpp:236`). Those two
+fields would be new. **Unverified:** whether the seed’s X API access
+returns account age and follower count was not checked. The chain checks
+the stamp, not X.
+
+Draw weight stays 10 for a verified seat and 1 for an unverified seat,
+without replacement, so one account wins at most once. Each seat is its
+own draw, which is how one block can mix verified and unverified winners.
+
+## What has to be a fork, and the order
+
+One switch-on height. The new rules apply to that block and every block
+after it. None of this ships until the owner explicitly says to build it.
+
+- Interval 1,051,200 instead of 2,100,000. The current 5,000 XFER is
+  unchanged on every earlier block.
+- `winners = min(1 + halvings, 8, eligible)`, even split.
+- Coinbase may create less than the gross subsidy. The missing amount is
+  the burn. The pot is carried, not burned.
+- `XHB2` Merkle root, counts, and `pot_out`, seed-signed. Leaves in the
+  witness. The 1,024 cap is removed. Block weight ceiling 32,000,000.
+- Seat rules: every committed verified account is seated, unverified seats
+  at most one quarter, the rotation and the 60-block minimum, one id once.
+- Class byte in the leaf so peers can replay the weighted draw and the
+  25/10/65 amounts.
+- Before the switch-on height, today’s checks stay, including “outputs
+  cover the full subsidy” (`src/lottery.cpp:1652`).
+
+Age and follower minimums can be raised later without a fork. The pay
+math, the interval, the winner cap, the weight, the seat rules, the pot,
+and the weight ceiling cannot.
 
 Order:
 
 1. This note. No parameter changes.
-2. Implement later. Regtest’s interval is 150 (`src/chainparams.cpp:526`),
-   which is where a halving and the mixed payout can be watched in tests.
-   Testnet still has interval 2,100,000 (`src/chainparams.cpp:305`). Give
-   testnet its own low activation height so it does not have to wait out
-   525,600 mainnet blocks to see the rule.
-3. Ship wallets that enforce the new rules only at and after the activation
-   height.
-4. Pick the mainnet height after testnet looks right. Floor: 20,160 blocks
-   after the release. Ceiling: **525,599**, so block 525,600 is already
-   under the new rule. On the 8 December estimate the tip is 124,869, so
-   the window is open and it closes at the anniversary.
-5. At that same height, and not before, the seed starts stamping ordinary
-   accounts that pass the age and follower bar, and labels verified accounts
-   in the new stamp.
+2. The owner’s explicit go, separately, before implementation.
+3. Testnet first, with a low switch-on height so a halving and a pot
+   payout can be watched. Regtest’s interval is 150
+   (`src/chainparams.cpp:526`), which is where the arithmetic is tested.
+   Testnet’s interval in the code is still 2,100,000
+   (`src/chainparams.cpp:305`).
+4. Ship wallets that enforce the new rules only at and after the
+   switch-on height.
+5. Announce the mainnet height at least 20,160 blocks ahead. It has to
+   be **before 1,051,200**. On the 8 December estimate the tip is
+   124,880, so the window is open. It closes on the schedule date
+   2028-09-11.
+6. At that height, and not before, the seed stamps ordinary accounts that
+   pass the age and follower bar. Stamping them earlier pays them the
+   full subsidy, because peers accept a list the seed signed
+   (`src/lottery.cpp:1611`).
 
 ## What could not be verified
 
-- The live tip. **624,345,000 XFER at height 124,869** is the schedule at
-  2026-12-08 00:25:00 UTC if no slot was missed. No explorer was queried
-  and the seed was not contacted.
-- Whether the seed’s X API access can read account age and follower counts.
-  The code only requests `verified,verified_type`.
-- How many verified accounts will run a node, and what share of seats
-  unverified accounts will actually win. The 0%, 25%, and 50% columns are
-  assumptions. The 3.23% figure is what the weights and the quarter-seat
-  cap imply when that cap is full, not a measurement.
-- A price or a hosting cost. This note does not claim that farming is
-  unprofitable in money. At a 5,000 XFER block, one unverified win pays
-  1,250 XFER. After the first halving that immediate pay is 312.5 XFER per
-  unverified seat (25% of 1,250). In year 5 it is 15.625 XFER.
+- The live tip. **624,400,000 XFER at height 124,880** is the schedule at
+  2026-12-08 00:36:00 UTC if no slot was missed.
+- Whether the seed’s X API access can read account age and follower
+  counts.
+- How many verified accounts will be online. The 200,000-leaf weight
+  budget is an engineering ceiling, not a forecast.
+- The 0%, 25%, and 50% burn rows are assumptions about winner seats. The
+  3.23% row is what the quarter-seat rule and the 10× weight imply when
+  the quarter is full. It is not a measurement.
+- Fee volume, and any price or hosting cost. This note does not claim
+  farming is unprofitable in money. An unverified win today would pay
+  1,250 XFER (25% of 5,000). After the first cut it pays 312.5 XFER (25%
+  of a 1,250 share).
