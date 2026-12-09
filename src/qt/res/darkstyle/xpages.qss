@@ -23,13 +23,13 @@ QCheckBox#xcheck { color: @muted@; font-size: 13px; spacing: 8px; }
 QCheckBox#xcheck:hover { color: @text@; }
 QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid @ghostBorder@; background: @bg@; }
 QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: @strong@; }
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: @field@; color: @text@; border: 1px solid @borderMid@; border-radius: 10px; padding: 10px 12px; min-height: 22px; selection-background-color: @fill@; selection-color: @textOn@; }
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: @field@; color: @text@; border: 1px solid @borderMid@; border-radius: 10px; padding: 10px 12px; min-height: 22px; selection-background-color: @select@; selection-color: @selectText@; }
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: @strong@; }
 QComboBox::drop-down { border: none; width: 22px; background: @panel@; }
-QComboBox QAbstractItemView { background: @bg@; color: @text@; selection-background-color: @fill@; selection-color: @textOn@; border: 1px solid @strong@; outline: 0; }
+QComboBox QAbstractItemView { background: @bg@; color: @text@; selection-background-color: @select@; selection-color: @selectText@; border: 1px solid @strong@; outline: 0; }
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 6px 12px; }
 QTableWidget { background: @bg@; color: @text@; gridline-color: @cardBorder@; border: 1px solid @cardBorder@; }
-QTableWidget::item:selected { background: @fill@; color: @textOn@; }
+QTableWidget::item:selected { background: @select@; color: @selectText@; }
 QHeaderView::section { background: @panel@; color: @muted@; border: none; padding: 8px; font-weight: 700; }
 QGroupBox { color: @text@; border: 1px solid @cardBorder@; border-radius: 12px; margin-top: 16px; padding: 12px 8px 8px 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 6px; color: @muted@; font-weight: 700; letter-spacing: 1px; }

@@ -8,6 +8,7 @@
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QRadialGradient>
 #include <QPalette>
 #include <QSettings>
 #include <QWidget>
@@ -68,6 +69,8 @@ struct XTheme {
     const char* assetCard;
     const char* assetBorder;
     const char* negative;
+    const char* select;
+    const char* selectText;
     const char* pending;
     const char* txLine;
     const char* accent;
@@ -116,6 +119,8 @@ const CssField kCss[] = {
     {"assetCard", &XTheme::assetCard},
     {"assetBorder", &XTheme::assetBorder},
     {"negative", &XTheme::negative},
+    {"select", &XTheme::select},
+    {"selectText", &XTheme::selectText},
     {"pending", &XTheme::pending},
     {"txLine", &XTheme::txLine},
     {"accent", &XTheme::accent},
@@ -158,8 +163,8 @@ XTheme ThemeDefault()
     t.borderMid = "#3f3f46";
     t.ghostBorder = "#52525b";
     t.strong = "#ffffff";
-    t.fill = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #d4d4d8)";
-    t.hoverFill = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #e4e4e7)";
+    t.fill = "#ffffff";
+    t.hoverFill = "#e4e4e7";
     t.pressed = "#d0d0d0";
     t.disabledFill = "#27272a";
     t.error = "#fca5a5";
@@ -170,12 +175,14 @@ XTheme ThemeDefault()
     t.field = "#0a0a0a";
     t.fieldFocus = "#a1a1aa";
     t.handle = "#3f3f46";
-    t.btnBg = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #d4d4d8)";
+    t.btnBg = "#fafafa";
     t.btnFg = "#18181b";
-    t.btnHover = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #e4e4e7)";
+    t.btnHover = "#e4e4e7";
     t.assetCard = "#161616";
     t.assetBorder = "#2e2e2e";
     t.negative = "#f87171";
+    t.select = "#ffffff";
+    t.selectText = "#000000";
     t.pending = "#d4d4d8";
     t.txLine = "#27272a";
     t.accent = "#ffffff";
@@ -237,6 +244,8 @@ XTheme ThemeNifty()
     t.assetCard = "#1C2023";
     t.assetBorder = "#08D4F9";
     t.negative = "#E6B325";
+    t.select = "#08D4F9";
+    t.selectText = "#041208";
     t.pending = "#9adff0";
     t.txLine = "#2A3136";
     t.accent = "#83E700";
@@ -298,6 +307,8 @@ XTheme ThemeRedBlack()
     t.assetCard = "#1A0C0C";
     t.assetBorder = "#E01B24";
     t.negative = "#ff8a8a";
+    t.select = "#E01B24";
+    t.selectText = "#ffffff";
     t.pending = "#e0b0b0";
     t.txLine = "#3A1010";
     t.accent = "#E01B24";
@@ -359,6 +370,8 @@ XTheme ThemeLight()
     t.assetCard = "#FFFFFF";
     t.assetBorder = "#C5CEDA";
     t.negative = "#B91C1C";
+    t.select = "#1D4ED8";
+    t.selectText = "#ffffff";
     t.pending = "#5C6775";
     t.txLine = "#E2E8F0";
     t.accent = "#1D4ED8";
@@ -419,7 +432,9 @@ XTheme ThemeDracula()
     t.btnHover = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #C9A6FF, stop:1 #FF92D0)";
     t.assetCard = "#343746";
     t.assetBorder = "#BD93F9";
-    t.negative = "#FF5555";
+    t.negative = "#FFB4B4";
+    t.select = "#BD93F9";
+    t.selectText = "#282A36";
     t.pending = "#FFB86C";
     t.txLine = "#44475A";
     t.accent = "#BD93F9";
@@ -480,7 +495,9 @@ XTheme ThemeNord()
     t.btnHover = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #A3D0CF, stop:1 #9FCBDB)";
     t.assetCard = "#3B4252";
     t.assetBorder = "#88C0D0";
-    t.negative = "#BF616A";
+    t.negative = "#FFB4B4";
+    t.select = "#88C0D0";
+    t.selectText = "#2E3440";
     t.pending = "#EBCB8B";
     t.txLine = "#4C566A";
     t.accent = "#88C0D0";
@@ -541,7 +558,9 @@ XTheme ThemeSolarized()
     t.btnHover = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #35C4B8, stop:1 #9BB800)";
     t.assetCard = "#073642";
     t.assetBorder = "#2AA198";
-    t.negative = "#DC322F";
+    t.negative = "#FFB4B4";
+    t.select = "#2AA198";
+    t.selectText = "#002B36";
     t.pending = "#B58900";
     t.txLine = "#094652";
     t.accent = "#2AA198";
@@ -602,7 +621,9 @@ XTheme ThemeGruvbox()
     t.btnHover = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #FF9A3C, stop:1 #FFD15A)";
     t.assetCard = "#3C3836";
     t.assetBorder = "#FE8019";
-    t.negative = "#FB4934";
+    t.negative = "#FFB4B4";
+    t.select = "#FE8019";
+    t.selectText = "#282828";
     t.pending = "#FABD2F";
     t.txLine = "#504945";
     t.accent = "#FE8019";
@@ -664,6 +685,8 @@ XTheme ThemeOcean()
     t.assetCard = "#0E2438";
     t.assetBorder = "#3D8BFF";
     t.negative = "#FF8A5B";
+    t.select = "#1565C0";
+    t.selectText = "#ffffff";
     t.pending = "#5CC8FF";
     t.txLine = "#16324C";
     t.accent = "#3D8BFF";
@@ -846,17 +869,22 @@ QColor XThemeColor(const char* name)
 
 QString XAppStyleSheet()
 {
-    QFile file(QStringLiteral(":/darkstyle/qss"));
+    const bool base = XThemeId() == QLatin1String("default");
+    QFile file(base ? QStringLiteral(":/darkstyle/baseqss") : QStringLiteral(":/darkstyle/qss"));
     if (!file.open(QFile::ReadOnly))
         return QString();
-    return Substitute(QString::fromUtf8(file.readAll()));
+    const QString raw = QString::fromUtf8(file.readAll());
+    return base ? raw : Substitute(raw);
 }
 
 QString XPageStyleSheet()
 {
-    QFile file(QStringLiteral(":/darkstyle/xpages"));
-    if (file.open(QFile::ReadOnly))
-        return Substitute(QString::fromUtf8(file.readAll()));
+    const bool base = XThemeId() == QLatin1String("default");
+    QFile file(base ? QStringLiteral(":/darkstyle/basexpages") : QStringLiteral(":/darkstyle/xpages"));
+    if (file.open(QFile::ReadOnly)) {
+        const QString raw = QString::fromUtf8(file.readAll());
+        return base ? raw : Substitute(raw);
+    }
     return Substitute(QString::fromLatin1(
         "QWidget { background: @bg@; color: @text@; }"
         "QPushButton#xprimary { background: @fill@; color: @textOn@; border: none; padding: 10px 22px; font-weight: 700; }"
@@ -871,6 +899,16 @@ void ApplyXPageTheme(QWidget* widget)
 
 QString XNavStyleSheet()
 {
+    if (XThemeId() == QLatin1String("default")) {
+        return QString::fromLatin1(
+            "QWidget#xnavWrap { background: #000000; }"
+            "QTreeWidget#xnav { background: #000000; color: #ffffff; border: none; outline: none; font-size: 13px; }"
+            "QTreeWidget#xnav::item { padding: 7px 10px; }"
+            "QTreeWidget#xnav::item:hover { background: #111111; }"
+            "QTreeWidget#xnav::item:selected { background: #ffffff; color: #000000; }"
+            "QTreeWidget#xnav::branch { background: #000000; }"
+            "QLabel#xnavBrand { background: transparent; }");
+    }
     return QString::fromLatin1(
         "QWidget#xnavWrap { background: %1; }"
         "QTreeWidget#xnav { background: %1; color: %2; border: none; outline: none; font-size: 13px; }"
@@ -918,48 +956,56 @@ QPixmap XBrandLogoPixmap()
     if (XThemeId() == QLatin1String("nifty")) {
         return QPixmap(XBrandLogoPath()).scaled(88, 88, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
+    if (XThemeId() == QLatin1String("default"))
+        return QPixmap(QStringLiteral(":/icons/xcointext"));
     const QImage marked = XMarkFromPlate(QImage(QStringLiteral(":/icons/xcointext")), XThemeColor("ink"), 8, 48);
     return QPixmap::fromImage(marked).scaledToWidth(200, Qt::SmoothTransformation);
 }
 
-static QImage XKeepCore(const QImage& src)
+static int XSmoothByte(int lum, int lo, int hi)
 {
-    const int w = src.width();
-    const int h = src.height();
-    std::vector<char> keep(static_cast<size_t>(w * h), 0);
-    std::vector<int> stack;
-    const auto consider = [&](int x, int y) {
-        if (x < 0 || y < 0 || x >= w || y >= h)
-            return;
-        const int index = y * w + x;
-        if (keep[static_cast<size_t>(index)])
-            return;
-        if (qAlpha(src.pixel(x, y)) < 100)
-            return;
-        keep[static_cast<size_t>(index)] = 1;
-        stack.push_back(index);
-    };
-    consider(w / 2, h / 2);
-    while (!stack.empty()) {
-        const int index = stack.back();
-        stack.pop_back();
-        const int x = index % w;
-        const int y = index / w;
-        consider(x + 1, y);
-        consider(x - 1, y);
-        consider(x, y + 1);
-        consider(x, y - 1);
-    }
-    QImage out = src;
-    for (int y = 0; y < h; ++y) {
-        QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
-        for (int x = 0; x < w; ++x) {
-            if (keep[static_cast<size_t>(y * w + x)])
-                continue;
+    if (lum <= lo)
+        return 0;
+    if (lum >= hi)
+        return 255;
+    const double t = double(lum - lo) / double(hi - lo);
+    const double s = t * t * (3.0 - 2.0 * t);
+    return int(s * 255.0 + 0.5);
+}
+
+/** Keep the metal's shading and glow. The dark plate becomes transparent with a smooth edge. */
+static QImage XLumaMatte(const QImage& source)
+{
+    QImage img = source.convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
             const QRgb pixel = line[x];
-            line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), 0);
+            const int lum = int(0.2126 * qRed(pixel) + 0.7152 * qGreen(pixel) + 0.0722 * qBlue(pixel) + 0.5);
+            const int vis = XSmoothByte(lum, 18, 70);
+            const int alpha = vis * qAlpha(pixel) / 255;
+            line[x] = qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), alpha);
         }
     }
+    return img;
+}
+
+static QImage XOnDarkDisc(const QImage& mark)
+{
+    QImage out(mark.size(), QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const QPointF center(mark.width() / 2.0, mark.height() / 2.0 + 6.0);
+    const qreal radius = 168.0;
+    QRadialGradient disc(center, radius);
+    disc.setColorAt(0.0, QColor(8, 10, 14, 200));
+    disc.setColorAt(0.72, QColor(8, 10, 14, 80));
+    disc.setColorAt(1.0, QColor(8, 10, 14, 0));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(disc);
+    painter.drawEllipse(center, radius, radius);
+    painter.drawImage(0, 0, mark);
     return out;
 }
 
@@ -967,8 +1013,13 @@ QPixmap XHeroLogoPixmap()
 {
     if (XThemeId() == QLatin1String("nifty"))
         return QPixmap(XHeroLogoPath());
-    const QImage marked = XKeepCore(XMarkFromPlate(QImage(QStringLiteral(":/icons/xferlogo")), XThemeColor("ink"), 36, 96));
-    return QPixmap::fromImage(marked);
+    const QImage source(QStringLiteral(":/icons/xferlogo"));
+    if (XThemeId() == QLatin1String("default"))
+        return QPixmap::fromImage(source);
+    const QImage matted = XLumaMatte(source);
+    if (XThemeId() == QLatin1String("light"))
+        return QPixmap::fromImage(XOnDarkDisc(matted));
+    return QPixmap::fromImage(matted);
 }
 
 QString XSavedNavPage(bool walletEnabled)

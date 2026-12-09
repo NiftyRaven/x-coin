@@ -1260,6 +1260,59 @@ void ClickableProgressBar::mouseReleaseEvent(QMouseEvent *event)
     Q_EMIT clicked(event->pos());
 }
 
+static int CssPx(const QString& css, const QString& selector, const QString& prop)
+{
+    const int start = css.indexOf(selector);
+    if (start < 0)
+        return 0;
+    const int end = css.indexOf(QLatin1Char('}'), start);
+    const QString block = css.mid(start, (end < 0 ? css.size() : end) - start);
+    const QString key = prop + QLatin1String(":");
+    int at = 0;
+    while ((at = block.indexOf(key, at)) >= 0) {
+        int i = at + key.size();
+        while (i < block.size() && block.at(i).isSpace())
+            ++i;
+        int n = 0;
+        bool any = false;
+        while (i < block.size() && block.at(i).isDigit()) {
+            any = true;
+            n = n * 10 + block.at(i).digitValue();
+            ++i;
+        }
+        if (any)
+            return n;
+        at += key.size();
+    }
+    return 0;
+}
+
+int ProgressTextSplit(int minimum, int maximum, int value, int width, int border, int padding, int margin)
+{
+    if (width <= 0)
+        return 0;
+    const double span = double(maximum) - double(minimum);
+    double ratio = 0.0;
+    if (span > 0.0)
+        ratio = (double(value) - double(minimum)) / span;
+    if (ratio < 0.0)
+        ratio = 0.0;
+    if (ratio > 1.0)
+        ratio = 1.0;
+    const int inner = width - 2 * (border + padding);
+    if (inner <= 0)
+        return 0;
+    const int chunk = int(double(inner) * ratio);
+    if (chunk <= margin)
+        return 0;
+    const int split = border + padding + chunk - margin;
+    if (split < 0)
+        return 0;
+    if (split > width)
+        return width;
+    return split;
+}
+
 void ClickableProgressBar::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
@@ -1272,8 +1325,11 @@ void ClickableProgressBar::paintEvent(QPaintEvent *)
     if (!showText)
         return;
 
-    const int span = maximum() - minimum();
-    const int filled = span > 0 ? (value() - minimum()) * width() / span : 0;
+    const QString css = styleSheet();
+    const int border = CssPx(css, QStringLiteral("QProgressBar {"), QStringLiteral("border"));
+    const int padding = CssPx(css, QStringLiteral("QProgressBar {"), QStringLiteral("padding"));
+    const int margin = CssPx(css, QStringLiteral("QProgressBar::chunk"), QStringLiteral("margin"));
+    const int split = ProgressTextSplit(minimum(), maximum(), value(), width(), border, padding, margin);
     const QRect box = rect().adjusted(6, 0, -6, 0);
     painter.setFont(font());
     const auto draw = [&](const QRect& clip, const QColor& color) {
@@ -1283,8 +1339,8 @@ void ClickableProgressBar::paintEvent(QPaintEvent *)
         painter.drawText(box, Qt::AlignCenter, label);
         painter.restore();
     };
-    draw(QRect(0, 0, qBound(0, filled, width()), height()), XThemeColor("textOn"));
-    draw(QRect(filled, 0, width() - filled, height()), XThemeColor("text"));
+    draw(QRect(0, 0, split, height()), XThemeColor("textOn"));
+    draw(QRect(split, 0, width() - split, height()), XThemeColor("text"));
 }
 
 void concatenate(QPainter* painter, QString& catString, int static_width, int left_side, int right_size)

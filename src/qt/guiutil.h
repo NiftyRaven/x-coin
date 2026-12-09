@@ -259,6 +259,12 @@ namespace GUIUtil
     typedef ClickableProgressBar ProgressBar;
 #endif
 
+    /** First unfilled pixel of a horizontal progress chunk.
+     *  Uses a double ratio so value * width does not overflow when maximum is 1e9.
+     *  border, padding, and margin are the chunk's box inset, in pixels.
+     */
+    int ProgressTextSplit(int minimum, int maximum, int value, int width, int border, int padding, int margin);
+
     /**
      * Returns the start-moment of the day in local time.
      *

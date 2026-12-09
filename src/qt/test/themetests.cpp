@@ -4,6 +4,7 @@
 
 #include "themetests.h"
 
+#include "guiutil.h"
 #include "xtheme.h"
 
 #include <QColor>
@@ -142,8 +143,10 @@ void ThemeTests::palettesAndStyles()
     QCOMPARE(XThemeCss("page"), QStringLiteral("#000000"));
     QCOMPARE(XThemeCss("overviewCard"), QStringLiteral("#111111"));
     QCOMPARE(XThemeCss("ink"), QStringLiteral("#fafafa"));
-    QVERIFY(XThemeCss("btnBg").contains(QStringLiteral("#ffffff")));
+    QCOMPARE(XThemeCss("btnBg"), QStringLiteral("#fafafa"));
     QCOMPARE(XThemeCss("btnFg"), QStringLiteral("#18181b"));
+    QVERIFY(!XThemeCss("fill").contains(QStringLiteral("qlineargradient")));
+    QVERIFY(!XThemeCss("btnBg").contains(QStringLiteral("qlineargradient")));
     QCOMPARE(XThemeCss("assetCard"), QStringLiteral("#161616"));
 
     const QString app = XAppStyleSheet();
@@ -156,11 +159,16 @@ void ThemeTests::palettesAndStyles()
     QVERIFY(app.contains(QStringLiteral("#ffffff")));
     QVERIFY(app.contains(QStringLiteral("#0a0a0a")));
     QVERIFY(app.contains(QStringLiteral("#d0d0d0")));
-    QVERIFY(app.contains(QStringLiteral("qlineargradient")));
+    QVERIFY(!app.contains(QStringLiteral("qlineargradient")));
+    QVERIFY(app.contains(QStringLiteral("border-radius: 0px")));
+    QVERIFY(!app.contains(QStringLiteral("border-radius: 8px")));
+    QVERIFY(app.contains(QStringLiteral("selection-background-color: #ffffff")));
     QVERIFY(!app.contains(QStringLiteral("#83E700")));
     QVERIFY(!app.contains(QStringLiteral("#C70EA4")));
     QVERIFY(!app.contains(QStringLiteral("#E01B24")));
-    QVERIFY(pages.contains(QStringLiteral("qlineargradient")));
+    QVERIFY(!pages.contains(QStringLiteral("qlineargradient")));
+    QVERIFY(!pages.contains(QStringLiteral("border-radius")));
+    QVERIFY(!XNavStyleSheet().contains(QStringLiteral("border-radius")));
     QVERIFY(pages.contains(QStringLiteral("color: #000000")));
 
     XThemeUse(QStringLiteral("nifty"));
@@ -215,8 +223,14 @@ void ThemeTests::logos()
     XThemeUse(QStringLiteral("default"));
     QCOMPARE(XBrandLogoPath(), QStringLiteral(":/icons/xcointext"));
     QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/xferlogo"));
-    QVERIFY(!QPixmap(XBrandLogoPath()).isNull());
-    QVERIFY(!QPixmap(XHeroLogoPath()).isNull());
+    const QPixmap baseWord(QStringLiteral(":/icons/xcointext"));
+    const QPixmap baseHero(QStringLiteral(":/icons/xferlogo"));
+    QVERIFY(!baseWord.isNull());
+    QVERIFY(!baseHero.isNull());
+    QCOMPARE(XBrandLogoPixmap().size(), baseWord.size());
+    QCOMPARE(XHeroLogoPixmap().size(), baseHero.size());
+    QCOMPARE(XHeroLogoPixmap().toImage().pixelColor(baseHero.width() / 2, baseHero.height() / 2),
+             baseHero.toImage().pixelColor(baseHero.width() / 2, baseHero.height() / 2));
 
     XThemeUse(QStringLiteral("redblack"));
     QCOMPARE(XBrandLogoPath(), QStringLiteral(":/icons/xcointext"));
@@ -233,21 +247,65 @@ void ThemeTests::logos()
     QVERIFY(brand.height() <= 88);
     QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/nifty_logo"));
 
-    const char* plateThemes[] = {"default", "light", "dracula", "nord", "solarized", "gruvbox", "ocean", "redblack"};
+    const char* plateThemes[] = {"light", "dracula", "nord", "solarized", "gruvbox", "ocean", "redblack"};
     for (const char* id : plateThemes) {
         XThemeUse(QLatin1String(id));
         const QImage word = XBrandLogoPixmap().toImage();
         QVERIFY2(word.width() <= 210, id);
+        QVERIFY2(word.width() > 80, id);
         QVERIFY2(word.pixelColor(1, 1).alpha() == 0, id);
         const QImage hero = XHeroLogoPixmap().toImage();
         QVERIFY2(hero.pixelColor(1, 1).alpha() == 0, id);
         QVERIFY2(hero.pixelColor(hero.width() / 2, hero.height() / 2).alpha() > 200, id);
+        int minRed = 255;
+        int maxRed = 0;
+        int opaque = 0;
+        for (int y = hero.height() / 2 - 40; y <= hero.height() / 2 + 40; y += 8) {
+            for (int x = hero.width() / 2 - 40; x <= hero.width() / 2 + 40; x += 8) {
+                const QColor pixel = hero.pixelColor(x, y);
+                if (pixel.alpha() < 200)
+                    continue;
+                ++opaque;
+                minRed = qMin(minRed, pixel.red());
+                maxRed = qMax(maxRed, pixel.red());
+            }
+        }
+        QVERIFY2(opaque > 8, id);
+        QVERIFY2(maxRed - minRed > 30, id);
     }
+}
+
+void ThemeTests::progressFill()
+{
+    const int maximum = 1000000000;
+    const int width = 420;
+    const int forty = int(qint64(maximum) * 4 / 10);
+    const int ninety = int(qint64(maximum) * 9 / 10);
+    const int samples[] = {0, 1, maximum / 10, forty, maximum / 2, ninety, maximum - 1, maximum};
+    const int borders[][3] = {{1, 1, 0}, {1, 1, 1}, {1, 0, 1}};
+    for (int b = 0; b < 3; ++b) {
+        const int border = borders[b][0];
+        const int padding = borders[b][1];
+        const int margin = borders[b][2];
+        const int inner = width - 2 * (border + padding);
+        for (int value : samples) {
+            const int split = GUIUtil::ProgressTextSplit(0, maximum, value, width, border, padding, margin);
+            QVERIFY(split >= 0);
+            QVERIFY(split <= width);
+            const double ratio = double(value) / double(maximum);
+            const int chunk = int(double(inner) * ratio);
+            const int expect = chunk <= margin ? 0 : border + padding + chunk - margin;
+            QCOMPARE(split, expect);
+        }
+    }
+    QCOMPARE(GUIUtil::ProgressTextSplit(0, maximum, maximum / 2, width, 0, 0, 0), width / 2);
+    QCOMPARE(GUIUtil::ProgressTextSplit(0, maximum, forty, 420, 1, 1, 1), 167);
 }
 
 void ThemeTests::readableContrast()
 {
     ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
     const QRegularExpression hex(QStringLiteral("#[0-9A-Fa-f]{6}"));
     QVERIFY(XThemeCount() >= 9);
     for (int i = 0; i < XThemeCount(); ++i) {
@@ -279,6 +337,29 @@ void ThemeTests::readableContrast()
         EXPECT_READABLE(palette.color(QPalette::Text), palette.color(QPalette::Base));
         EXPECT_READABLE(palette.color(QPalette::HighlightedText), palette.color(QPalette::Highlight));
         EXPECT_READABLE(palette.color(QPalette::Link), palette.color(QPalette::Window));
+
+        const QColor select = XThemeColor("select");
+        const QColor selectText = XThemeColor("selectText");
+        QVERIFY2(select.isValid() && selectText.isValid(), "selection colors must be solid");
+        EXPECT_READABLE(selectText, select);
+        const QString app = XAppStyleSheet();
+        const QString pages = XPageStyleSheet();
+        const QString sel = QStringLiteral("selection-background-color: ") + XThemeCss("select");
+        QVERIFY2(app.contains(sel), qPrintable(XThemeId() + QLatin1Char(' ') + sel));
+        QVERIFY2(pages.contains(sel), qPrintable(XThemeId() + QLatin1Char(' ') + sel));
+        QVERIFY(!app.contains(QStringLiteral("selection-background-color: qlineargradient")));
+        QVERIFY(!pages.contains(QStringLiteral("selection-background-color: qlineargradient")));
+
+        const QColor negative = XThemeColor("negative");
+        QVERIFY(negative.isValid());
+        const QString cards[] = {XThemeCss("overviewCard"), XThemeCss("alt"), XThemeCss("assetCard")};
+        for (const QString& card : cards) {
+            QRegularExpressionMatchIterator stops = hex.globalMatch(card);
+            QVERIFY2(stops.hasNext(), "card background has no color");
+            while (stops.hasNext())
+                EXPECT_READABLE(negative, QColor(stops.next().captured()));
+        }
+        EXPECT_READABLE(negative, palette.color(QPalette::AlternateBase));
     }
 }
 

@@ -1,8 +1,8 @@
 QWidget {
   background-color: @bg@;
   color: @text@;
-  selection-background-color: @fill@;
-  selection-color: @textOn@;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
 }
 QToolTip {
   color: @textOn@;
@@ -78,8 +78,8 @@ QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDate
   border-radius: 8px;
   padding: 6px 10px;
   min-height: 22px;
-  selection-background-color: @fill@;
-  selection-color: @textOn@;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
 }
 QComboBox::drop-down {
   border: none;
@@ -89,8 +89,8 @@ QComboBox::drop-down {
 QComboBox QAbstractItemView {
   background-color: @bg@;
   color: @text@;
-  selection-background-color: @fill@;
-  selection-color: @textOn@;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
   border: 1px solid @strong@;
   outline: 0;
 }
@@ -156,8 +156,8 @@ QTableView, QTreeView, QListView {
   outline: 0;
 }
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {
-  background: @fill@;
-  color: @textOn@;
+  background: @select@;
+  color: @selectText@;
 }
 QScrollBar:vertical {
   background: @bg@;

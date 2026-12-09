@@ -16,6 +16,7 @@ private Q_SLOTS:
     void palettesAndStyles();
     void logos();
     void readableContrast();
+    void progressFill();
     void restoresNavPage();
 };
 

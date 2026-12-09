@@ -255,10 +255,16 @@ RavenGUI::RavenGUI(const PlatformStyle *_platformStyle, const NetworkStyle *netw
     progressBar = new GUIUtil::ProgressBar();
     progressBar->setAlignment(Qt::AlignCenter);
     progressBar->setVisible(false);
-    progressBar->setStyleSheet(QStringLiteral(
-        "QProgressBar { background: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 1px; text-align: center; }"
-        "QProgressBar::chunk { background: %4; border-radius: 6px; margin: 1px; }")
-        .arg(XThemeCss("bg"), XThemeCss("text"), XThemeCss("border"), XThemeCss("fill")));
+    if (XThemeId() == QLatin1String("default")) {
+        progressBar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background-color: #000000; color: #ffffff; border: 1px solid #ffffff; padding: 1px; text-align: center; }"
+            "QProgressBar::chunk { background: #ffffff; margin: 0px; }"));
+    } else {
+        progressBar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 1px; text-align: center; }"
+            "QProgressBar::chunk { background: %4; border-radius: 6px; margin: 1px; }")
+            .arg(XThemeCss("bg"), XThemeCss("text"), XThemeCss("border"), XThemeCss("fill")));
+    }
 
     statusBar()->addWidget(progressBarLabel);
     statusBar()->addWidget(progressBar);
