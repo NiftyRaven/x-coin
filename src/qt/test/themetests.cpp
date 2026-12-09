@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QCoreApplication>
 #include <QPalette>
+#include <QTreeWidget>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QString>
@@ -397,4 +398,38 @@ void ThemeTests::restoresNavPage()
     QVERIFY(XConsumeNavRestore(restored, true));
     QVERIFY(restored);
     QVERIFY(!XConsumeNavRestore(restored, true));
+}
+
+void ThemeTests::navSectionsStartExpanded()
+{
+    QTreeWidget tree;
+    tree.setAnimated(true);
+    const char* names[] = {"WALLET", "ASSETS", "REWARDS", "NODE", "ADVANCED"};
+    for (const char* name : names) {
+        QTreeWidgetItem* section = new QTreeWidgetItem(&tree, QStringList(QString::fromLatin1(name)));
+        new QTreeWidgetItem(section, QStringList(QStringLiteral("leaf")));
+        section->setExpanded(qstrcmp(name, "WALLET") == 0);
+    }
+    tree.setAnimated(false);
+    for (int i = 0; i < tree.topLevelItemCount(); ++i)
+        tree.topLevelItem(i)->setExpanded(true);
+    tree.setAnimated(true);
+    QCOMPARE(tree.topLevelItemCount(), 5);
+    for (int i = 0; i < tree.topLevelItemCount(); ++i)
+        QVERIFY(tree.topLevelItem(i)->isExpanded());
+    tree.setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    QCOMPARE(tree.verticalScrollBarPolicy(), Qt::ScrollBarAsNeeded);
+
+    Q_INIT_RESOURCE(raven);
+    XThemeUse(QStringLiteral("default"));
+    const QString base = XAppStyleSheet();
+    QVERIFY(base.contains(QStringLiteral("QScrollBar::handle:vertical")));
+    QVERIFY(base.contains(QStringLiteral("QScrollBar::add-page:vertical")));
+    QVERIFY(base.contains(QStringLiteral("background: #ffffff")));
+    XThemeUse(QStringLiteral("nord"));
+    const QString nord = XAppStyleSheet();
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::handle:vertical")));
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::add-page:vertical")));
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::sub-page:vertical")));
+    QVERIFY(XThemeColor("scroll") != XThemeColor("bg"));
 }

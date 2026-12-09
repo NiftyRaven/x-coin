@@ -749,6 +749,7 @@ void RavenGUI::createToolBars()
         navTree->setColumnCount(1);
         navTree->setFocusPolicy(Qt::NoFocus);
         navTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navTree->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         if (IconsOnly)
             navTree->setMaximumWidth(56);
         else {
@@ -783,13 +784,20 @@ void RavenGUI::createToolBars()
         QTreeWidgetItem* node = new QTreeWidgetItem(navTree, QStringList() << tr("NODE"));
         node->setFlags(node->flags() & ~Qt::ItemIsSelectable);
         addNavLeaf(node, tr("My node"), "node");
-        node->setExpanded(false);
+        node->setExpanded(true);
 
         QTreeWidgetItem* advanced = new QTreeWidgetItem(navTree, QStringList() << tr("ADVANCED"));
         advanced->setFlags(advanced->flags() & ~Qt::ItemIsSelectable);
         addNavLeaf(advanced, tr("Balances (legacy)"), "balances");
         addNavLeaf(advanced, tr("RPC console"), "rpc");
-        advanced->setExpanded(false);
+        advanced->setExpanded(true);
+
+        // Animation drops an expand done before the tree is shown, which left
+        // every section but WALLET collapsed. Expand once, then allow collapsing.
+        navTree->setAnimated(false);
+        for (int i = 0; i < navTree->topLevelItemCount(); ++i)
+            navTree->topLevelItem(i)->setExpanded(true);
+        navTree->setAnimated(true);
 
         connect(navTree, SIGNAL(itemClicked(QTreeWidgetItem*,int)), this, SLOT(onNavItemClicked(QTreeWidgetItem*,int)));
         overviewAction->setChecked(true);
@@ -797,9 +805,8 @@ void RavenGUI::createToolBars()
 
         QVBoxLayout* ravenLabelLayout = new QVBoxLayout(toolbarWidget);
         ravenLabelLayout->addWidget(labelToolbar);
-        ravenLabelLayout->addWidget(navTree);
+        ravenLabelLayout->addWidget(navTree, 1);
         ravenLabelLayout->setDirection(QBoxLayout::TopToBottom);
-        ravenLabelLayout->addStretch(1);
 
         QString mainWalletWidgetStyle = QString(".QWidget{background-color: %1}").arg(platformStyle->MainBackGroundColor().name());
         QWidget* mainWalletWidget = new QWidget();
