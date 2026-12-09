@@ -745,11 +745,9 @@ void RavenGUI::createToolBars()
         navTree->setHeaderHidden(true);
         navTree->setRootIsDecorated(true);
         navTree->setIndentation(12);
-        navTree->setAnimated(true);
         navTree->setColumnCount(1);
         navTree->setFocusPolicy(Qt::NoFocus);
         navTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        navTree->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         if (IconsOnly)
             navTree->setMaximumWidth(56);
         else {
@@ -791,12 +789,6 @@ void RavenGUI::createToolBars()
         addNavLeaf(advanced, tr("Balances (legacy)"), "balances");
         addNavLeaf(advanced, tr("RPC console"), "rpc");
         advanced->setExpanded(true);
-
-        // Animation drops an expand done before the tree is shown, which left
-        // every section but WALLET collapsed. Expand once, then allow collapsing.
-        navTree->setAnimated(false);
-        for (int i = 0; i < navTree->topLevelItemCount(); ++i)
-            navTree->topLevelItem(i)->setExpanded(true);
         navTree->setAnimated(true);
 
         connect(navTree, SIGNAL(itemClicked(QTreeWidgetItem*,int)), this, SLOT(onNavItemClicked(QTreeWidgetItem*,int)));

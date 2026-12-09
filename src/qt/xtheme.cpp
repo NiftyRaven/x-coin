@@ -375,7 +375,7 @@ XTheme ThemeLight()
     t.pending = "#5C6775";
     t.txLine = "#E2E8F0";
     t.accent = "#1D4ED8";
-    t.scroll = "#94A3B8";
+    t.scroll = "#64748B";
     return t;
 }
 
