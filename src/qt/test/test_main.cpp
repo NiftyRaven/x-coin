@@ -13,6 +13,7 @@
 #include "uritests.h"
 #include "compattests.h"
 #include "shortcuttests.h"
+#include "themetests.h"
 
 #ifdef ENABLE_WALLET
 #include "paymentservertests.h"
@@ -64,6 +65,9 @@ int main(int argc, char *argv[])
         QApplication shortcutApp(shortcut_argc, const_cast<char**>(&shortcut_argv));
         ShortcutTests shortcutTests;
         if (QTest::qExec(&shortcutTests) != 0)
+            return 1;
+        ThemeTests themeTests;
+        if (QTest::qExec(&themeTests) != 0)
             return 1;
     }
 

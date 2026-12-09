@@ -941,13 +941,13 @@ void AssetsDialog::assetControlChangeEdited(const QString& text)
                 else
                 {
                     ui->lineEditAssetControlChange->setText("");
-                    ui->labelAssetControlChangeLabel->setStyleSheet("QLabel{color:black;}");
+                    ui->labelAssetControlChangeLabel->setStyleSheet(LabelColorCss());
                     ui->labelAssetControlChangeLabel->setText("");
                 }
             }
             else // Known change address
             {
-                ui->labelAssetControlChangeLabel->setStyleSheet("QLabel{color:black;}");
+                ui->labelAssetControlChangeLabel->setStyleSheet(LabelColorCss());
 
                 // Query label
                 QString associatedLabel = model->getAddressTableModel()->labelForAddress(text);

@@ -255,16 +255,22 @@ RavenGUI::RavenGUI(const PlatformStyle *_platformStyle, const NetworkStyle *netw
     progressBar = new GUIUtil::ProgressBar();
     progressBar->setAlignment(Qt::AlignCenter);
     progressBar->setVisible(false);
-    progressBar->setStyleSheet(
-        "QProgressBar { background-color: #000000; color: #ffffff; border: 1px solid #ffffff; padding: 1px; text-align: center; }"
-        "QProgressBar::chunk { background: #ffffff; margin: 0px; }");
+    if (XThemeId() == QLatin1String("default")) {
+        progressBar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background-color: #000000; color: #ffffff; border: 1px solid #ffffff; padding: 1px; text-align: center; }"
+            "QProgressBar::chunk { background: #ffffff; margin: 0px; }"));
+    } else {
+        progressBar->setStyleSheet(QStringLiteral(
+            "QProgressBar { background: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 1px; text-align: center; }"
+            "QProgressBar::chunk { background: %4; border-radius: 6px; margin: 1px; }")
+            .arg(XThemeCss("bg"), XThemeCss("text"), XThemeCss("border"), XThemeCss("fill")));
+    }
 
     statusBar()->addWidget(progressBarLabel);
     statusBar()->addWidget(progressBar);
     statusBar()->addPermanentWidget(frameBlocks);
 
-    if(darkModeEnabled)
-        statusBar()->setStyleSheet(QString(".QStatusBar{background-color: %1; border-top: 1px solid %2;}").arg(platformStyle->TopWidgetBackGroundColor().name(), platformStyle->TextColor().name()));
+    statusBar()->setStyleSheet(QString(".QStatusBar{background-color: %1; color: %2; border-top: 1px solid %3;}").arg(XThemeCss("bg"), XThemeCss("text"), XThemeCss("strong")));
 
     // Install event filter to be able to catch status tip events (QEvent::StatusTip)
     this->installEventFilter(this);
@@ -285,6 +291,7 @@ RavenGUI::RavenGUI(const PlatformStyle *_platformStyle, const NetworkStyle *netw
         connect(progressBar, SIGNAL(clicked(QPoint)), this, SLOT(showModalOverlay()));
     }
 #endif
+    persistNav = true;
 }
 
 RavenGUI::~RavenGUI()
@@ -722,12 +729,7 @@ void RavenGUI::createToolBars()
         labelToolbar->setContentsMargins(0,0,0,50);
         labelToolbar->setAlignment(Qt::AlignLeft);
 
-        if(IconsOnly) {
-            labelToolbar->setPixmap(QPixmap::fromImage(QImage(":/icons/xcointext")));
-        }
-        else {
-            labelToolbar->setPixmap(QPixmap::fromImage(QImage(":/icons/xcointext")));
-        }
+        labelToolbar->setPixmap(XBrandLogoPixmap());
         labelToolbar->setStyleSheet(".QLabel{background-color: transparent;}");
 
         /** XCOIN END */
@@ -749,8 +751,10 @@ void RavenGUI::createToolBars()
         navTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         if (IconsOnly)
             navTree->setMaximumWidth(56);
-        else
+        else {
             navTree->setMinimumWidth(200);
+            navTree->setMaximumWidth(280);
+        }
 
         QTreeWidgetItem* wallet = new QTreeWidgetItem(navTree, QStringList() << tr("WALLET"));
         wallet->setFlags(wallet->flags() & ~Qt::ItemIsSelectable);
@@ -787,7 +791,7 @@ void RavenGUI::createToolBars()
 
         connect(navTree, SIGNAL(itemClicked(QTreeWidgetItem*,int)), this, SLOT(onNavItemClicked(QTreeWidgetItem*,int)));
         overviewAction->setChecked(true);
-        selectNav("home");
+        selectNav(XSavedNavPage(enableWallet));
 
         QVBoxLayout* ravenLabelLayout = new QVBoxLayout(toolbarWidget);
         ravenLabelLayout->addWidget(labelToolbar);
@@ -834,10 +838,9 @@ void RavenGUI::createToolBars()
         labelCurrentMarket->setFont(currentMarketFont);
         labelCurrentMarket->setText(tr("Lottery"));
 
-        QString currentPriceStyleSheet = ".QLabel{color: %1;}";
         labelCurrentPrice->setContentsMargins(25,0,0,0);
         labelCurrentPrice->setAlignment(Qt::AlignVCenter);
-        labelCurrentPrice->setStyleSheet(currentPriceStyleSheet.arg(COLOR_LABELS.name()));
+        labelCurrentPrice->setStyleSheet(QStringLiteral(".QLabel{color: %1;}").arg(XThemeCss("ink")));
         labelCurrentPrice->setFont(currentMarketFont);
 
         comboRvnUnit = new QComboBox(headerWidget);
@@ -894,7 +897,7 @@ void RavenGUI::createToolBars()
 void RavenGUI::updateIconsOnlyToolbar(bool IconsOnly)
 {
     if (labelToolbar)
-        labelToolbar->setPixmap(QPixmap::fromImage(QImage(":/icons/xcointext")));
+        labelToolbar->setPixmap(XBrandLogoPixmap());
     if (!navTree)
         return;
     if (IconsOnly) {
@@ -929,6 +932,8 @@ void RavenGUI::selectNav(const QString& id)
         ++it;
     }
     navTree->blockSignals(false);
+    if (persistNav)
+        XRememberNavPage(id);
 }
 
 #ifdef ENABLE_WALLET
@@ -940,32 +945,37 @@ void RavenGUI::onNavItemClicked(QTreeWidgetItem* item, int column)
     const QString id = item->data(0, Qt::UserRole).toString();
     if (id.isEmpty())
         return;
-    if (id == "home")
-        gotoOverviewPage();
-    else if (id == "receive")
+    gotoNavId(id);
+}
+
+void RavenGUI::gotoNavId(const QString& id)
+{
+    if (id == QLatin1String("receive"))
         gotoReceiveCoinsPage();
-    else if (id == "send")
+    else if (id == QLatin1String("send"))
         gotoSendCoinsPage();
-    else if (id == "activity")
+    else if (id == QLatin1String("activity"))
         gotoHistoryPage();
-    else if (id == "create")
+    else if (id == QLatin1String("create"))
         gotoCreateAssetsPage();
-    else if (id == "transfer")
+    else if (id == QLatin1String("transfer"))
         gotoAssetsPage();
-    else if (id == "manage")
+    else if (id == QLatin1String("manage"))
         gotoManageAssetsPage();
-    else if (id == "lotteryshare")
+    else if (id == QLatin1String("lotteryshare"))
         gotoLotterySharePage();
-    else if (id == "dividends")
+    else if (id == QLatin1String("dividends"))
         gotoAssetDividendPage();
-    else if (id == "node")
+    else if (id == QLatin1String("node"))
         gotoMyNodePage();
-    else if (id == "swap")
+    else if (id == QLatin1String("swap"))
         gotoSwapPage();
-    else if (id == "balances")
+    else if (id == QLatin1String("balances"))
         gotoBalancesPage();
-    else if (id == "rpc")
+    else if (id == QLatin1String("rpc"))
         showDebugWindowActivateConsole();
+    else
+        gotoOverviewPage();
 }
 #endif // ENABLE_WALLET
 void RavenGUI::setClientModel(ClientModel *_clientModel)
@@ -1048,7 +1058,15 @@ bool RavenGUI::addWallet(const QString& name, WalletModel *walletModel)
     if(!walletFrame)
         return false;
     setWalletActionsEnabled(true);
-    return walletFrame->addWallet(name, walletModel);
+    const bool added = walletFrame->addWallet(name, walletModel);
+    if (XConsumeNavRestore(restoredNav, added))
+        openSavedNavPage();
+    return added;
+}
+
+void RavenGUI::openSavedNavPage()
+{
+    gotoNavId(XSavedNavPage(enableWallet));
 }
 
 bool RavenGUI::setCurrentWallet(const QString& name)

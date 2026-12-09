@@ -24,6 +24,7 @@
 #include "xcoinsend.h"
 #include "walletview.h"
 #include "xidentity.h"
+#include "xtheme.h"
 #include "wallet/sweep.h"
 
 #include <QAbstractItemDelegate>
@@ -85,12 +86,11 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        const bool dark = darkModeEnabled;
-        const QColor text = dark ? QColor("#fafafa") : QColor("#18181b");
-        const QColor muted = dark ? QColor("#a1a1aa") : QColor("#71717a");
-        const QColor line = dark ? QColor("#27272a") : QColor("#e4e4e7");
-        const QColor negative = dark ? QColor("#f87171") : QColor("#b91c1c");
-        const QColor pending = dark ? QColor("#d4d4d8") : QColor("#52525b");
+        const QColor text = XThemeColor("ink");
+        const QColor muted = XThemeColor("muted");
+        const QColor line = XThemeColor("txLine");
+        const QColor negative = XThemeColor("negative");
+        const QColor pending = XThemeColor("pending");
 
         QRect row = option.rect.adjusted(4, 2, -8, -2);
         painter->setPen(QPen(line, 1));
@@ -176,11 +176,10 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
 
-        const bool dark = darkModeEnabled;
-        const QColor card = dark ? QColor("#161616") : QColor("#fafafa");
-        const QColor border = dark ? QColor("#2e2e2e") : QColor("#e4e4e7");
-        const QColor text = dark ? QColor("#fafafa") : QColor("#18181b");
-        const QColor muted = dark ? QColor("#a1a1aa") : QColor("#71717a");
+        const QColor card = XThemeColor("assetCard");
+        const QColor border = XThemeColor("assetBorder");
+        const QColor text = XThemeColor("ink");
+        const QColor muted = XThemeColor("muted");
 
         QRect cardRect = option.rect.adjusted(2, 4, -10, -4);
         QPainterPath path;
@@ -780,16 +779,17 @@ void OverviewPage::showEvent(QShowEvent* event)
 
 void OverviewPage::applyChrome()
 {
-    const bool dark = darkModeEnabled;
-    const QString page = dark ? QStringLiteral("#000000") : QStringLiteral("#f4f4f5");
-    const QString card = dark ? QStringLiteral("#111111") : QStringLiteral("#ffffff");
-    const QString border = dark ? QStringLiteral("#2a2a2a") : QStringLiteral("#e4e4e7");
-    const QString text = dark ? QStringLiteral("#fafafa") : QStringLiteral("#18181b");
-    const QString muted = dark ? QStringLiteral("#a1a1aa") : QStringLiteral("#71717a");
-    const QString field = dark ? QStringLiteral("#0a0a0a") : QStringLiteral("#ffffff");
-    const QString handle = dark ? QStringLiteral("#3f3f46") : QStringLiteral("#d4d4d8");
-    const QString btnBg = dark ? QStringLiteral("#fafafa") : QStringLiteral("#18181b");
-    const QString btnFg = dark ? QStringLiteral("#18181b") : QStringLiteral("#fafafa");
+    const QString page = XThemeCss("page");
+    const QString card = XThemeCss("overviewCard");
+    const QString border = XThemeCss("overviewBorder");
+    const QString text = XThemeCss("ink");
+    const QString muted = XThemeCss("muted");
+    const QString field = XThemeCss("field");
+    const QString handle = XThemeCss("handle");
+    const QString btnBg = XThemeCss("btnBg");
+    const QString btnFg = XThemeCss("btnFg");
+    const QString btnHover = XThemeCss("btnHover");
+    const QString fieldFocus = XThemeCss("fieldFocus");
 
     setStyleSheet(QStringLiteral("QWidget#OverviewPage { background-color: %1; }").arg(page));
 
@@ -939,7 +939,7 @@ void OverviewPage::applyChrome()
     const QString editCss = QStringLiteral(
         "QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 8px 10px; }"
         "QLineEdit:focus { border: 1px solid %4; }")
-        .arg(field, text, border, muted);
+        .arg(field, text, border, fieldFocus);
     ui->assetSearch->setStyleSheet(editCss);
     // The form caps this at 30px. A larger font or 125%+ scale then clips the text.
     ui->assetSearch->setMaximumHeight(QWIDGETSIZE_MAX);
@@ -978,8 +978,8 @@ void OverviewPage::applyChrome()
     if (QPushButton* sendBtn = findChild<QPushButton*>(QStringLiteral("balanceSendBtn"))) {
         sendBtn->setStyleSheet(QStringLiteral(
             "QPushButton#balanceSendBtn { background: %1; color: %2; border: none; border-radius: 8px; padding: 10px 14px; }"
-            "QPushButton#balanceSendBtn:hover { background: %3; }")
-            .arg(btnBg, btnFg, muted));
+            "QPushButton#balanceSendBtn:hover { background: %3; color: %2; }")
+            .arg(btnBg, btnFg, btnHover));
     }
     if (coinSummary)
         coinSummary->setStyleSheet(quiet);

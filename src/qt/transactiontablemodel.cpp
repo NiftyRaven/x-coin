@@ -7,6 +7,7 @@
 
 #include "addresstablemodel.h"
 #include "guiconstants.h"
+#include "xtheme.h"
 #include "guiutil.h"
 #include "optionsmodel.h"
 #include "platformstyle.h"
@@ -643,7 +644,7 @@ QVariant TransactionTableModel::data(const QModelIndex &index, int role) const
         if(index.column() == Amount && (rec->credit+rec->debit) < 0)
         {
             /* White (COLOR_NEGATIVE) is invisible on the legacy light activity list. */
-            return darkModeEnabled ? QColor("#f87171") : QColor("#b91c1c");
+            return XThemeColor("negative");
         }
         if(index.column() == ToAddress)
         {

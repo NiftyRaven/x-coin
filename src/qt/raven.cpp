@@ -44,6 +44,7 @@
 
 #include <boost/thread.hpp>
 #include "darkstyle.h"
+#include "xtheme.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -752,12 +753,8 @@ int main(int argc, char *argv[])
     // Load GUI settings from QSettings
     app.createOptionsModel(gArgs.IsArgSet("-resetguisettings"));
 
-    if (app.getOptionsModel()->getDarkModeEnabled()) {
-        app.setStyle(new DarkStyle);
-        darkModeEnabled = true;
-    } else {
-        app.setStyle("");
-    }
+    XThemeUse(app.getOptionsModel()->getTheme());
+    app.setStyle(new DarkStyle);
 
     // Subscribe to global signals from core
     uiInterface.InitMessage.connect(InitMessage);

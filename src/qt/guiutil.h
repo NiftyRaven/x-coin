@@ -242,6 +242,7 @@ namespace GUIUtil
         void clicked(const QPoint& point);
     protected:
         void mouseReleaseEvent(QMouseEvent *event);
+        void paintEvent(QPaintEvent *event);
     };
 
 #if defined(Q_OS_MAC) && QT_VERSION >= 0x050000
@@ -257,6 +258,12 @@ namespace GUIUtil
 #else
     typedef ClickableProgressBar ProgressBar;
 #endif
+
+    /** First unfilled pixel of a horizontal progress chunk.
+     *  Uses a double ratio so value * width does not overflow when maximum is 1e9.
+     *  border, padding, and margin are the chunk's box inset, in pixels.
+     */
+    int ProgressTextSplit(int minimum, int maximum, int value, int width, int border, int padding, int margin);
 
     /**
      * Returns the start-moment of the day in local time.

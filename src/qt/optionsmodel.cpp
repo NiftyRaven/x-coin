@@ -20,6 +20,7 @@
 #include "intro.h"
 #include "platformstyle.h"
 #include "guiconstants.h" // for DEFAULT_IPFS_VIEWER and DEFAULT_THIRD_PARTY_BROWSERS
+#include "xtheme.h"
 
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
@@ -107,9 +108,7 @@ void OptionsModel::Init(bool resetSettings)
         settings.setValue("fCustomFeeFeatures", false);
     fCustomFeeFeatures = settings.value("fCustomFeeFeatures", false).toBool();
 
-    if (!settings.contains("fDarkModeEnabled"))
-        settings.setValue("fDarkModeEnabled", true);
-    fDarkModeEnabled = settings.value("fDarkModeEnabled", true).toBool();
+    strTheme = XThemeLoad(settings);
 
     if (!settings.contains("fLotteryWinNotice"))
         settings.setValue("fLotteryWinNotice", settings.value("xui/celebrateWins", true).toBool());
@@ -311,8 +310,8 @@ QVariant OptionsModel::data(const QModelIndex & index, int role) const
             return settings.value("fListen");
         case CustomFeeFeatures:
             return fCustomFeeFeatures;
-        case DarkModeEnabled:
-            return fDarkModeEnabled;
+        case Theme:
+            return strTheme;
         case LotteryWinNotice:
             return fLotteryWinNotice;
         default:
@@ -485,11 +484,12 @@ bool OptionsModel::setData(const QModelIndex & index, const QVariant & value, in
                 settings.setValue("fCustomFeeFeatures", fCustomFeeFeatures);
                 Q_EMIT customFeeFeaturesChanged(fCustomFeeFeatures);
                 break;
-        case DarkModeEnabled:
-            if (settings.value("fDarkModeEnabled", true).toBool() != value.toBool())
+        case Theme:
+            if (strTheme != value.toString()) {
+                XThemeSave(settings, value.toString());
+                strTheme = settings.value(QStringLiteral("strTheme")).toString();
                 setRestartRequired(true);
-            fDarkModeEnabled = value.toBool();
-            settings.setValue("fDarkModeEnabled", fDarkModeEnabled);
+            }
             break;
         case LotteryWinNotice:
             fLotteryWinNotice = value.toBool();

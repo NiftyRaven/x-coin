@@ -1,24 +1,24 @@
 QWidget {
-  background-color: #000000;
-  color: #ffffff;
-  selection-background-color: #ffffff;
-  selection-color: #000000;
+  background-color: @bg@;
+  color: @text@;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
 }
 QToolTip {
-  color: #000000;
-  background-color: #ffffff;
-  border: 1px solid #ffffff;
+  color: @textOn@;
+  background-color: @fill@;
+  border: 1px solid @strong@;
   border-radius: 0px;
 }
 QStatusBar {
-  background-color: #000000;
-  color: #b0b0b0;
-  border-top: 1px solid #ffffff;
+  background-color: @bg@;
+  color: @status@;
+  border-top: 1px solid @strong@;
 }
 QMenuBar {
-  background-color: #000000;
-  border-bottom: 1px solid #ffffff;
-  color: #ffffff;
+  background-color: @bg@;
+  border-bottom: 1px solid @strong@;
+  color: @text@;
 }
 QMenuBar::item {
   spacing: 4px;
@@ -26,17 +26,17 @@ QMenuBar::item {
   background: transparent;
 }
 QMenuBar::item:selected {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: @fill@;
+  color: @textOn@;
 }
 QMenuBar::item:pressed {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: @fill@;
+  color: @textOn@;
 }
 QMenu {
-  background-color: #000000;
-  border: 1px solid #ffffff;
-  color: #ffffff;
+  background-color: @bg@;
+  border: 1px solid @strong@;
+  color: @text@;
   padding: 4px 0;
 }
 QMenu::item {
@@ -50,48 +50,48 @@ QMenu::icon {
   height: 16px;
 }
 QMenu::item:disabled {
-  color: #666666;
+  color: @disabled@;
 }
 QMenu::item:selected {
-  background: #ffffff;
-  color: #000000;
+  background: @fill@;
+  color: @textOn@;
 }
 QMenu::separator {
   height: 1px;
-  background: #ffffff;
+  background: @strong@;
   margin: 4px 8px;
 }
 QToolBar {
-  background-color: #000000;
+  background-color: @bg@;
   border: none;
   spacing: 0px;
 }
 QMainWindow::separator {
   width: 1px;
   height: 1px;
-  background: #ffffff;
+  background: @strong@;
 }
 QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit {
-  background-color: #0a0a0a;
-  color: #ffffff;
-  border: 1px solid #555555;
-  border-radius: 0px;
+  background-color: @panel@;
+  color: @text@;
+  border: 1px solid @border@;
+  border-radius: 8px;
   padding: 6px 10px;
   min-height: 22px;
-  selection-background-color: #ffffff;
-  selection-color: #000000;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
 }
 QComboBox::drop-down {
   border: none;
   width: 22px;
-  background: #0a0a0a;
+  background: @panel@;
 }
 QComboBox QAbstractItemView {
-  background-color: #000000;
-  color: #ffffff;
-  selection-background-color: #ffffff;
-  selection-color: #000000;
-  border: 1px solid #ffffff;
+  background-color: @bg@;
+  color: @text@;
+  selection-background-color: @select@;
+  selection-color: @selectText@;
+  border: 1px solid @strong@;
   outline: 0;
 }
 QComboBox QAbstractItemView::item {
@@ -99,97 +99,105 @@ QComboBox QAbstractItemView::item {
   padding: 6px 12px;
 }
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {
-  border: 1px solid #ffffff;
+  border: 1px solid @strong@;
 }
 QPushButton {
-  background-color: #000000;
-  color: #ffffff;
-  border: 1px solid #ffffff;
-  border-radius: 0px;
+  background-color: @bg@;
+  color: @text@;
+  border: 1px solid @strong@;
+  border-radius: 8px;
   padding: 6px 14px;
   min-height: 18px;
 }
 QPushButton:hover {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: @fill@;
+  color: @textOn@;
 }
 QPushButton:pressed {
-  background-color: #d0d0d0;
-  color: #000000;
+  background-color: @pressed@;
+  color: @textOn@;
 }
 QPushButton:disabled {
-  color: #666666;
-  border-color: #333333;
+  color: @disabled@;
+  border-color: @borderSoft@;
+}
+QPushButton:flat, QPushButton:flat:hover, QPushButton:flat:pressed {
+  background: transparent;
+  border: none;
+  color: @text@;
 }
 QTabBar::tab {
-  background: #000000;
-  color: #8a8a8a;
-  border: 1px solid #333333;
+  background: @panel@;
+  color: @tabMuted@;
+  border: 1px solid @borderSoft@;
+  border-radius: 8px 8px 0 0;
   padding: 8px 16px;
 }
 QTabBar::tab:selected {
-  background: #000000;
-  color: #ffffff;
-  border-bottom: 2px solid #ffffff;
+  background: @bg@;
+  color: @text@;
+  border-bottom: 2px solid @strong@;
 }
 QTabWidget::pane {
-  border: 1px solid #333333;
+  border: 1px solid @borderSoft@;
 }
 QHeaderView::section {
-  background-color: #000000;
-  color: #ffffff;
+  background-color: @bg@;
+  color: @text@;
   border: none;
-  border-bottom: 1px solid #ffffff;
+  border-bottom: 1px solid @strong@;
   padding: 6px;
 }
 QTableView, QTreeView, QListView {
-  background-color: #000000;
-  alternate-background-color: #111111;
-  color: #ffffff;
+  background-color: @bg@;
+  alternate-background-color: @alt@;
+  color: @text@;
   border: none;
   outline: 0;
 }
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {
-  background: #ffffff;
-  color: #000000;
+  background: @select@;
+  color: @selectText@;
 }
 QScrollBar:vertical {
-  background: #000000;
+  background: @bg@;
   width: 10px;
   margin: 0;
 }
 QScrollBar::handle:vertical {
-  background: #ffffff;
-  min-height: 20px;
+  background: @scroll@;
+  min-height: 24px;
+  border-radius: 4px;
 }
 QScrollBar:horizontal {
-  background: #000000;
+  background: @bg@;
   height: 10px;
 }
 QScrollBar::handle:horizontal {
-  background: #ffffff;
-  min-width: 20px;
+  background: @scroll@;
+  min-width: 24px;
+  border-radius: 4px;
 }
 QScrollBar::add-line, QScrollBar::sub-line {
   height: 0;
   width: 0;
 }
 QCheckBox, QRadioButton {
-  color: #ffffff;
+  color: @text@;
   spacing: 8px;
 }
 QRadioButton::indicator, QCheckBox::indicator {
   width: 16px;
   height: 16px;
-  border: 2px solid #ffffff;
-  background: #000000;
+  border: 2px solid @strong@;
+  background: @bg@;
 }
 QRadioButton::indicator {
   border-radius: 9px;
 }
 QRadioButton::indicator:checked {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: @fill@;
+  border-color: @strong@;
 }
 QCheckBox::indicator:unchecked {
   image: url(:/darkstyle/checkbox-unchecked);
@@ -198,25 +206,28 @@ QCheckBox::indicator:checked {
   image: url(:/darkstyle/checkbox-checked);
 }
 QGroupBox {
-  border: 1px solid #333333;
+  border: 1px solid @borderSoft@;
   margin-top: 12px;
-  color: #ffffff;
+  color: @text@;
 }
 QGroupBox::title {
   subcontrol-origin: margin;
   left: 8px;
   padding: 0 4px;
-  color: #ffffff;
+  color: @text@;
 }
 QProgressBar {
-  border: 1px solid #ffffff;
-  background: #000000;
-  color: #ffffff;
+  border: 1px solid @border@;
+  border-radius: 7px;
+  background: @bg@;
+  color: @text@;
   text-align: center;
 }
 QProgressBar::chunk {
-  background: #ffffff;
+  background: @fill@;
+  border-radius: 6px;
+  margin: 1px;
 }
 QLabel {
-  color: #ffffff;
+  color: @text@;
 }

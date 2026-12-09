@@ -164,7 +164,7 @@ XHome::XHome(WalletView* walletViewIn, QWidget* parent)
     QScrollArea* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setStyleSheet("QScrollArea { background: #000000; border: none; }");
+    scroll->setStyleSheet(QStringLiteral("QScrollArea { background: %1; border: none; }").arg(XThemeCss("bg")));
 
     QWidget* inner = new QWidget;
     inner->setObjectName("xhomeInner");
@@ -175,7 +175,7 @@ XHome::XHome(WalletView* walletViewIn, QWidget* parent)
     heroTitle = new QLabel;
     heroTitle->setObjectName("xhero");
     heroTitle->setAlignment(Qt::AlignHCenter);
-    const QPixmap mark(QStringLiteral(":/icons/xferlogo"));
+    const QPixmap mark = XHeroLogoPixmap();
     if (!mark.isNull()) {
         heroTitle->setPixmap(mark.scaledToHeight(156, Qt::SmoothTransformation));
         heroTitle->setStyleSheet(QStringLiteral(
