@@ -753,7 +753,9 @@ void RavenGUI::createToolBars()
             navTree->setMaximumWidth(56);
         else {
             navTree->setMinimumWidth(200);
-            navTree->setMaximumWidth(280);
+            // Default keeps the base sidebar, which has no maximum width.
+            if (XThemeId() != QLatin1String("default"))
+                navTree->setMaximumWidth(280);
         }
 
         QTreeWidgetItem* wallet = new QTreeWidgetItem(navTree, QStringList() << tr("WALLET"));
