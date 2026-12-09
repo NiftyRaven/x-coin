@@ -168,6 +168,10 @@ QScrollBar::handle:vertical {
   background: @scroll@;
   min-height: 24px;
   border-radius: 4px;
+  margin: 2px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+  background: @bg@;
 }
 QScrollBar:horizontal {
   background: @bg@;
@@ -177,6 +181,9 @@ QScrollBar::handle:horizontal {
   background: @scroll@;
   min-width: 24px;
   border-radius: 4px;
+}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+  background: @bg@;
 }
 QScrollBar::add-line, QScrollBar::sub-line {
   height: 0;

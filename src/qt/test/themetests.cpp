@@ -398,3 +398,30 @@ void ThemeTests::restoresNavPage()
     QVERIFY(restored);
     QVERIFY(!XConsumeNavRestore(restored, true));
 }
+
+void ThemeTests::navSectionsStartExpanded()
+{
+    ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
+    XThemeUse(QStringLiteral("default"));
+    const QString base = XAppStyleSheet();
+    QVERIFY(base.contains(QStringLiteral("QScrollBar::handle:vertical")));
+    QVERIFY(base.contains(QStringLiteral("min-height: 20px")));
+    QVERIFY(base.contains(QStringLiteral("min-width: 20px")));
+    QVERIFY(!base.contains(QStringLiteral("margin: 2px")));
+    XThemeUse(QStringLiteral("nord"));
+    const QString nord = XAppStyleSheet();
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::handle:vertical")));
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::add-page:vertical")));
+    QVERIFY(nord.contains(QStringLiteral("QScrollBar::sub-page:vertical")));
+    for (int i = 0; i < XThemeCount(); ++i) {
+        XThemeUse(XThemeIdAt(i));
+        const QColor handle = XThemeColor("scroll");
+        const QColor track = XThemeColor("bg");
+        QVERIFY2(handle.isValid() && track.isValid(), "scrollbar colors did not parse");
+        if (Contrast(handle, track) < 3.0)
+            QFAIL(qPrintable(QStringLiteral("%1 scrollbar %2 on %3 contrast %4")
+                                 .arg(XThemeId(), handle.name(), track.name())
+                                 .arg(Contrast(handle, track))));
+    }
+}

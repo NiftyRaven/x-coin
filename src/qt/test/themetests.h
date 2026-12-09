@@ -18,6 +18,7 @@ private Q_SLOTS:
     void readableContrast();
     void progressFill();
     void restoresNavPage();
+    void navSectionsStartExpanded();
 };
 
 #endif
