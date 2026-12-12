@@ -4363,15 +4363,19 @@ static bool ContextualCheckBlock(const CBlock& block, CValidationState& state, c
         }
     }
 
-    // After the coinbase witness nonce and commitment are verified,
-    // we can check if the block weight passes (before we've checked the
-    // coinbase witness, it would be possible for the weight to be too
-    // large by filling up the coinbase witness, which doesn't change
-    // the block hash, so we couldn't mark the block as permanently
-    // failed).
-    const unsigned int maxWeight = lottery::OpenLotteryActive(nHeight, consensusParams.nOpenLotteryActivationHeight)
-                                       ? MAX_BLOCK_WEIGHT_OPEN_LOTTERY
-                                       : GetMaxBlockWeight();
+    // Seat chunks are not covered by the block hash. Bind them to the XHB2
+    // root before the weight check, or a padded witness permanently fails
+    // the real block. Once the body matches, extra weight is in committed
+    // data and a weight failure stays permanent.
+    const bool openLotteryBlock = lottery::OpenLotteryActive(nHeight, consensusParams.nOpenLotteryActivationHeight);
+    if (openLotteryBlock) {
+        lottery::OpenState body;
+        if (lottery::ReadOpenBody(block, body) == 2)
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-commit", true,
+                             "open-lottery seat witness does not match commitment");
+    }
+
+    const unsigned int maxWeight = openLotteryBlock ? MAX_BLOCK_WEIGHT_OPEN_LOTTERY : GetMaxBlockWeight();
     if (GetBlockWeight(block) > maxWeight) {
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-weight", false, strprintf("%s : weight limit failed", __func__));
     }

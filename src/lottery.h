@@ -317,7 +317,8 @@ void OpenRewardSplit(const std::vector<bool>& verified, CAmount subsidy, CAmount
 bool PassesOpenEligibility(int64_t createdAt, int64_t followers, int64_t now);
 
 bool ParseOpenState(const CBlock& block, OpenState& state);
-CAmount BlockOpenPot(const CBlock& block);
+/** 0 = no XHB2 output, 1 = witness body matches the root, 2 = XHB2 is present but the witness does not. */
+int ReadOpenBody(const CBlock& block, OpenState& state);
 
 struct Draw {
     int nHeight;

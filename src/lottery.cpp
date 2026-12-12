@@ -1964,7 +1964,7 @@ static bool ParseOpenCommitment(const CScript& script, uint256& root, CAmount& p
 }
 
 // 0 = no XHB2 output, 1 = body matches the root, 2 = XHB2 is present but the witness does not.
-static int ReadOpenBody(const CBlock& block, OpenState& state)
+int ReadOpenBody(const CBlock& block, OpenState& state)
 {
     state = OpenState();
     if (block.vtx.empty())
@@ -1996,14 +1996,6 @@ static int ReadOpenBody(const CBlock& block, OpenState& state)
 bool ParseOpenState(const CBlock& block, OpenState& state)
 {
     return ReadOpenBody(block, state) == 1;
-}
-
-CAmount BlockOpenPot(const CBlock& block)
-{
-    OpenState state;
-    if (!ParseOpenState(block, state))
-        return 0;
-    return state.pot;
 }
 
 enum ParentLoad { PARENT_OK, PARENT_MISSING, PARENT_BAD };
@@ -2139,10 +2131,15 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
     for (const auto& s : parent.line)
         takenHandles.insert(s.handle);
     std::map<uint160, bool> wasVerified;
-    for (const auto& s : parent.seats)
+    std::map<uint160, std::string> parentHandle;
+    for (const auto& s : parent.seats) {
         wasVerified[s.id] = s.verified;
-    for (const auto& s : parent.line)
+        parentHandle[s.id] = s.handle;
+    }
+    for (const auto& s : parent.line) {
         wasVerified[s.id] = false;
+        parentHandle[s.id] = s.handle;
+    }
     std::vector<OpenAccount> admitted;
     for (const auto& a : LiveOpenAccounts()) {
         auto known = wasVerified.find(a.id);
@@ -2152,7 +2149,7 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
             admitted.push_back(a);
             continue;
         }
-        if (a.verified && !known->second)
+        if (a.verified && !known->second && parentHandle[a.id] == a.handle)
             admitted.push_back(a);
     }
     if (!BuildOpenState(parent, nHeight, admitted, out.state)) {

@@ -4,6 +4,7 @@
 
 #include <lottery.h>
 #include <chainparams.h>
+#include <consensus/consensus.h>
 #include <consensus/merkle.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
@@ -11,6 +12,7 @@
 #include <miner.h>
 #include <pow.h>
 #include <script/standard.h>
+#include <utiltime.h>
 #include <validation.h>
 
 #include <test/test_raven.h>
@@ -493,6 +495,56 @@ BOOST_AUTO_TEST_CASE(mutated_seat_witness_does_not_burn_the_block)
         LOCK(cs_main);
         BOOST_CHECK(chainActive.Tip()->GetBlockHash() == good.GetHash());
     }
+
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+    CBlock honest = NextBlock(params, script);
+    Retarget(honest, params);
+    CBlock padded = honest;
+    CMutableTransaction padTx(*padded.vtx[0]);
+    const std::vector<unsigned char> chunk(520, 0xab);
+    const int extra = (int)(MAX_BLOCK_WEIGHT_OPEN_LOTTERY / 520) + 8;
+    for (int i = 0; i < extra; i++)
+        padTx.vin[0].scriptWitness.stack.push_back(chunk);
+    padded.vtx[0] = MakeTransactionRef(std::move(padTx));
+    BOOST_REQUIRE(GetBlockWeight(padded) > MAX_BLOCK_WEIGHT_OPEN_LOTTERY);
+    BOOST_CHECK(padded.GetHash() == honest.GetHash());
+    fNew = false;
+    BOOST_CHECK(!ProcessNewBlock(params, std::make_shared<const CBlock>(padded), true, &fNew));
+    {
+        LOCK(cs_main);
+        BlockMap::iterator it = mapBlockIndex.find(honest.GetHash());
+        BOOST_REQUIRE(it != mapBlockIndex.end());
+        BOOST_CHECK((it->second->nStatus & BLOCK_FAILED_VALID) == 0);
+    }
+    fNew = false;
+    BOOST_CHECK(ProcessNewBlock(params, std::make_shared<const CBlock>(honest), true, &fNew));
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == honest.GetHash());
+    }
+}
+
+BOOST_AUTO_TEST_CASE(renamed_handle_does_not_stop_block_production)
+{
+    const CChainParams& params = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    while (chainActive.Height() < activation) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, script), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    const int64_t later = GetTime() + lottery::HEARTBEAT_TTL_SECONDS + 5;
+    SetMockTime(later);
+    const bool renamed = lottery::GetRegistry().Heartbeat(script, later, "renamed", 0, true);
+    SetMockTime(0);
+    BOOST_REQUIRE(renamed);
+    bool built = false;
+    Submit(params, NextBlock(params, script), built);
+    BOOST_CHECK(built);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
