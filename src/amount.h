@@ -19,7 +19,8 @@ static const CAmount CENT = 1000000;
  *
  * Note that this constant is *not* the total money supply. Spendable lifetime
  * subsidy (height ≥ 1, integer `>>=` halvings, height 0 unpaid) is
- * 20,999,994,999.727 XFER. This cap is a sanity check used by consensus-critical
+ * 10,511,994,999.863344 XFER once the open-lottery interval of 1,051,200
+ * is in force. This cap is a sanity check used by consensus-critical
  * validation code; the exact value of MAX_MONEY is consensus critical.
  * */
 static const CAmount MAX_MONEY = 21000000000 * COIN;

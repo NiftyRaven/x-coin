@@ -3005,7 +3005,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             Misbehaving(pfrom->GetId(), 10);
             return false;
         }
-        if (!xVerified) {
+        if (!xVerified && !lottery::OpenLotteryRulesActive()) {
             LogPrint(BCLog::NET, "lottery xhb ignored (not X Verified) handle=%s peer=%d\n",
                      xHandle, pfrom->GetId());
             return true;

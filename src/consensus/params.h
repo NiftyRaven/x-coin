@@ -50,6 +50,11 @@ struct BIP9Deployment {
 struct Params {
     uint256 hashGenesisBlock;
     int nSubsidyHalvingInterval;
+    /** Height at which the open-lottery seat, burn, and halving rules begin.
+     *  0 leaves the pre-activation rules in force at every height. */
+    int nOpenLotteryActivationHeight = 0;
+    /** Halving interval used at and after nOpenLotteryActivationHeight. 0 keeps the legacy interval. */
+    int nOpenLotteryHalvingInterval = 0;
     /** Block height and hash at which BIP34 becomes active */
     bool nBIP34Enabled;
     bool nBIP65Enabled;

@@ -4,6 +4,7 @@
 
 #include "xlookup.h"
 
+#include "lottery.h"
 #include "sync.h"
 #include "util.h"
 #include "utiltime.h"
@@ -22,11 +23,21 @@ namespace xlookup {
 struct CacheRow {
     Status status;
     int64_t expiresAt;
+    int64_t createdAt;
+    int64_t followers;
+    bool full;
+};
+
+struct MockRow {
+    Status status;
+    int64_t createdAt;
+    int64_t followers;
+    bool full;
 };
 
 static CCriticalSection cs_lookup;
 static std::map<std::string, CacheRow> g_cache;
-static std::map<std::string, Status> g_mock;
+static std::map<std::string, MockRow> g_mock;
 
 static std::string AsciiLower(const std::string& in)
 {
@@ -67,9 +78,19 @@ bool LookupEnabled()
 
 void SetLookupMock(const std::string& handle, Status status)
 {
+    SetLookupMockProfile(handle, status, 0, -1);
+}
+
+void SetLookupMockProfile(const std::string& handle, Status status, int64_t createdAt, int64_t followers)
+{
     std::string norm = AsciiLower(handle);
     LOCK(cs_lookup);
-    g_mock[norm] = status;
+    MockRow row;
+    row.status = status;
+    row.createdAt = createdAt;
+    row.followers = followers;
+    row.full = true;
+    g_mock[norm] = row;
     g_cache.erase(norm);
 }
 
@@ -205,66 +226,92 @@ static bool HttpsGetTwitter(const std::string& path, const std::string& bearer,
     return true;
 }
 
-Status LookupHandle(const std::string& handle, std::string& err)
+Profile LookupProfile(const std::string& handle, std::string& err)
 {
     err.clear();
+    Profile out;
     const std::string norm = AsciiLower(handle);
     if (!HandleUrlSafe(norm)) {
         err = "bad handle";
-        return NOT_VERIFIED;
+        out.status = NOT_VERIFIED;
+        return out;
     }
 
+    const bool wantFull = lottery::OpenLotteryRulesActive();
     const int64_t now = GetTime();
     {
         LOCK(cs_lookup);
         auto mit = g_mock.find(norm);
-        if (mit != g_mock.end())
-            return mit->second;
+        if (mit != g_mock.end()) {
+            out.status = mit->second.status;
+            if (mit->second.full) {
+                out.createdAt = mit->second.createdAt;
+                out.followers = mit->second.followers;
+            }
+            return out;
+        }
         auto cit = g_cache.find(norm);
-        if (cit != g_cache.end() && cit->second.expiresAt > now)
-            return cit->second.status;
+        if (cit != g_cache.end() && cit->second.expiresAt > now && (!wantFull || cit->second.full)) {
+            out.status = cit->second.status;
+            out.createdAt = cit->second.createdAt;
+            out.followers = cit->second.followers;
+            return out;
+        }
     }
 
     const std::string bearer = BearerToken();
     if (bearer.empty()) {
         err = "no -xlookupbearer / XCOIN_X_BEARER";
-        return LOOKUP_FAILED;
+        out.status = LOOKUP_FAILED;
+        return out;
     }
 
     int httpStatus = 0;
     std::string body;
-    const std::string path = "/2/users/by/username/" + norm +
-                             "?user.fields=verified,verified_type";
-    if (!HttpsGetTwitter(path, bearer, httpStatus, body, err))
-        return LOOKUP_FAILED;
+    std::string path = "/2/users/by/username/" + norm + "?user.fields=verified,verified_type";
+    if (wantFull)
+        path += ",created_at,public_metrics";
+    if (!HttpsGetTwitter(path, bearer, httpStatus, body, err)) {
+        out.status = LOOKUP_FAILED;
+        return out;
+    }
 
     if (httpStatus == 404) {
         LOCK(cs_lookup);
-        g_cache[norm] = {NOT_VERIFIED, now + 600};
-        return NOT_VERIFIED;
+        g_cache[norm] = {NOT_VERIFIED, now + 600, 0, -1, wantFull};
+        out.status = NOT_VERIFIED;
+        return out;
     }
     if (httpStatus == 429 || httpStatus >= 500 || httpStatus == 401 || httpStatus == 403) {
         err = strprintf("x lookup http %d", httpStatus);
-        return LOOKUP_FAILED;
+        out.status = LOOKUP_FAILED;
+        return out;
     }
     if (httpStatus != 200) {
         LOCK(cs_lookup);
-        g_cache[norm] = {NOT_VERIFIED, now + 600};
-        return NOT_VERIFIED;
+        g_cache[norm] = {NOT_VERIFIED, now + 600, 0, -1, wantFull};
+        out.status = NOT_VERIFIED;
+        return out;
     }
 
     xsession::UsersMe me;
     std::string perr;
     if (!xsession::ParseUsersMe(body, me, perr)) {
         err = perr.empty() ? "parse users/by" : perr;
-        return LOOKUP_FAILED;
+        out.status = LOOKUP_FAILED;
+        return out;
     }
-    const Status st = xsession::IsOfficialXVerified(me.verified, me.verifiedType)
-                          ? VERIFIED
-                          : NOT_VERIFIED;
+    out.status = xsession::IsOfficialXVerified(me.verified, me.verifiedType) ? VERIFIED : NOT_VERIFIED;
+    out.createdAt = me.createdAt;
+    out.followers = me.followers;
     LOCK(cs_lookup);
-    g_cache[norm] = {st, now + (st == VERIFIED ? 3600 : 600)};
-    return st;
+    g_cache[norm] = {out.status, now + (out.status == VERIFIED ? 3600 : 600), out.createdAt, out.followers, wantFull};
+    return out;
+}
+
+Status LookupHandle(const std::string& handle, std::string& err)
+{
+    return LookupProfile(handle, err).status;
 }
 
 } // namespace xlookup

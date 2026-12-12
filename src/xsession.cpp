@@ -302,6 +302,29 @@ static bool ParseVerifiedField(const UniValue& data, bool& verified, std::string
     return true;
 }
 
+static int64_t YmdToUnix(int year, int month, int day, int hour, int minute, int second)
+{
+    year -= month <= 2;
+    const int era = (year >= 0 ? year : year - 399) / 400;
+    const unsigned yoe = (unsigned)(year - era * 400);
+    const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468;
+    return days * 86400 + hour * 3600 + minute * 60 + second;
+}
+
+static bool ParseCreatedAt(const std::string& text, int64_t& out)
+{
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    if (sscanf(text.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6)
+        return false;
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60)
+        return false;
+    out = YmdToUnix(year, month, day, hour, minute, second);
+    return out > 0;
+}
+
 bool ParseUsersMe(const std::string& json, UsersMe& out, std::string& err)
 {
     out = UsersMe();
@@ -324,6 +347,16 @@ bool ParseUsersMe(const std::string& json, UsersMe& out, std::string& err)
     if (!lottery::NormalizeXHandle(rawName, out.username, err))
         return false;
     ParseVerifiedField(data, out.verified, out.verifiedType);
+    if (data.exists("created_at") && data["created_at"].isStr()) {
+        int64_t created = 0;
+        if (ParseCreatedAt(data["created_at"].get_str(), created))
+            out.createdAt = created;
+    }
+    if (data.exists("public_metrics") && data["public_metrics"].isObject()) {
+        const UniValue metrics = data["public_metrics"];
+        if (metrics.exists("followers_count") && metrics["followers_count"].isNum())
+            out.followers = metrics["followers_count"].get_int64();
+    }
     return true;
 }
 

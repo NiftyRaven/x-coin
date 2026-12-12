@@ -74,9 +74,13 @@ UniValue getlotteryinfo(const JSONRPCRequest& request)
     const int64_t now = GetTime();
     lottery::GetRegistry().HeartbeatLocal(now);
     CAmount subsidy = GetBlockSubsidy(nextHeight, consensus);
+    const int interval = lottery::HalvingIntervalForHeight(nextHeight,
+                                                          consensus.nSubsidyHalvingInterval,
+                                                          consensus.nOpenLotteryHalvingInterval,
+                                                          consensus.nOpenLotteryActivationHeight);
     lottery::Draw draw = lottery::ComputeDraw(nextHeight, prev,
                                               params.GenesisBlock().nTime,
-                                              consensus.nSubsidyHalvingInterval,
+                                              interval,
                                               subsidy, now);
     const lottery::XAccount localX = lottery::GetRegistry().LocalXAccount();
 
@@ -93,7 +97,10 @@ UniValue getlotteryinfo(const JSONRPCRequest& request)
     ret.push_back(Pair("slot", draw.slot));
     ret.push_back(Pair("slot_seconds", (int64_t)lottery::SLOT_SECONDS));
     ret.push_back(Pair("winner_count", draw.winnerCount));
-    ret.push_back(Pair("halving_interval", consensus.nSubsidyHalvingInterval));
+    ret.push_back(Pair("halving_interval", interval));
+    ret.push_back(Pair("subsidy", subsidy));
+    ret.push_back(Pair("open_lottery", lottery::OpenLotteryActive(nextHeight, consensus.nOpenLotteryActivationHeight)));
+    ret.push_back(Pair("activation_height", consensus.nOpenLotteryActivationHeight));
     ret.push_back(Pair("active_nodes", (int)lottery::CountAttestedActive(now)));
     ret.push_back(Pair("local_id", lottery::GetRegistry().LocalId().GetHex()));
     ret.push_back(Pair("local_xaccount", localX.handle));
@@ -121,6 +128,102 @@ UniValue getlotteryinfo(const JSONRPCRequest& request)
     ret.push_back(Pair("stamped_handles", stamped));
     ret.push_back(Pair("currency", std::string("XFER")));
     ret.push_back(Pair("subunit", std::string("xferon")));
+
+    lottery::OpenState tipState;
+    const bool tipActive = tip && lottery::OpenLotteryActive(tip->nHeight, consensus.nOpenLotteryActivationHeight);
+    if (tipActive) {
+        CBlock tipBlock;
+        if (ReadBlockFromDisk(tipBlock, tip, consensus))
+            lottery::ParseOpenState(tipBlock, tipState);
+    }
+    auto seatsJson = [](const std::vector<lottery::OpenSeat>& seats) {
+        UniValue arr(UniValue::VARR);
+        for (const auto& s : seats) {
+            UniValue o(UniValue::VOBJ);
+            o.push_back(Pair("id", s.id.GetHex()));
+            o.push_back(Pair("handle", s.handle));
+            o.push_back(Pair("verified", s.verified));
+            o.push_back(Pair("seated_at", (int)s.seatedAt));
+            arr.push_back(o);
+        }
+        return arr;
+    };
+    ret.push_back(Pair("tip_pot", tipState.pot));
+    ret.push_back(Pair("tip_seats", seatsJson(tipState.seats)));
+    ret.push_back(Pair("tip_line", seatsJson(tipState.line)));
+    return ret;
+}
+
+static CScript ParsePayoutArg(const std::string& s);
+
+UniValue getlotteryblock(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 1)
+        throw std::runtime_error(
+            "getlotteryblock \"hash\"\n"
+            "\nReturn the open-lottery seat record committed in a block.\n"
+            "Before the activation height the seat list is empty and open_lottery is false.\n");
+    LOCK(cs_main);
+    const uint256 hash = uint256S(request.params[0].get_str());
+    BlockMap::iterator it = mapBlockIndex.find(hash);
+    if (it == mapBlockIndex.end() || !it->second)
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
+    const CBlockIndex* pindex = it->second;
+    const Consensus::Params& consensus = GetParams().GetConsensus();
+    const bool active = lottery::OpenLotteryActive(pindex->nHeight, consensus.nOpenLotteryActivationHeight);
+    lottery::OpenState state;
+    if (active) {
+        CBlock block;
+        if (!ReadBlockFromDisk(block, pindex, consensus) || !lottery::ParseOpenState(block, state))
+            throw JSONRPCError(RPC_MISC_ERROR, "Block has no open-lottery seat record");
+    }
+    UniValue seats(UniValue::VARR);
+    for (const auto& s : state.seats) {
+        UniValue o(UniValue::VOBJ);
+        o.push_back(Pair("id", s.id.GetHex()));
+        o.push_back(Pair("handle", s.handle));
+        o.push_back(Pair("verified", s.verified));
+        o.push_back(Pair("seated_at", (int)s.seatedAt));
+        seats.push_back(o);
+    }
+    UniValue line(UniValue::VARR);
+    for (const auto& s : state.line) {
+        UniValue o(UniValue::VOBJ);
+        o.push_back(Pair("id", s.id.GetHex()));
+        o.push_back(Pair("handle", s.handle));
+        line.push_back(o);
+    }
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("height", pindex->nHeight));
+    ret.push_back(Pair("open_lottery", active));
+    ret.push_back(Pair("pot", state.pot));
+    ret.push_back(Pair("seats", seats));
+    ret.push_back(Pair("line", line));
+    return ret;
+}
+
+UniValue mocklotteryseat(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
+        throw std::runtime_error(
+            "mocklotteryseat \"handle\" \"address\" ( verified )\n"
+            "\nREGTEST ONLY. Heartbeat a payout address as a verified or unverified seat candidate.\n");
+    if (!GetParams().MineBlocksOnDemand())
+        throw JSONRPCError(RPC_MISC_ERROR, "mocklotteryseat is only available on -regtest");
+    std::string handle;
+    std::string err;
+    if (!lottery::NormalizeXHandle(request.params[0].get_str(), handle, err))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, err);
+    const CScript script = ParsePayoutArg(request.params[1].get_str());
+    bool verified = true;
+    if (request.params.size() > 2 && !request.params[2].isNull())
+        verified = request.params[2].get_bool();
+    if (!lottery::GetRegistry().Heartbeat(script, GetTime(), handle, 0, verified))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "heartbeat rejected");
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("id", lottery::IdFromScript(script).GetHex()));
+    ret.push_back(Pair("handle", handle));
+    ret.push_back(Pair("verified", verified));
     return ret;
 }
 
@@ -618,6 +721,8 @@ UniValue enableassetindex(const JSONRPCRequest& request)
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
     { "lottery",            "getlotteryinfo",         &getlotteryinfo,         {} },
+    { "lottery",            "getlotteryblock",        &getlotteryblock,        {"hash"} },
+    { "lottery",            "mocklotteryseat",        &mocklotteryseat,        {"handle", "address", "verified"} },
     { "lottery",            "getactivenodes",         &getactivenodes,         {} },
     { "lottery",            "getxsession",            &getxsession,            {} },
     { "lottery",            "getreleasenotes",        &getreleasenotes,        {"json"} },
