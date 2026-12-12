@@ -306,7 +306,9 @@ public:
     CTestNetParams() {
         strNetworkID = "test";
         consensus.nSubsidyHalvingInterval = 2100000;  //~ 4 yrs at 1 min block time
-        consensus.nOpenLotteryActivationHeight = 1;
+        // No public testnet peer, seed, or checkpoint. 10080 is one week of
+        // 1-minute blocks above genesis, not height 1.
+        consensus.nOpenLotteryActivationHeight = 10080;
         consensus.nOpenLotteryHalvingInterval = 1051200;
         consensus.nBIP34Enabled = true;
         consensus.nBIP65Enabled = true; // 000000000000000004c2b624ed5d7756c508d90fd0da2c7c679febfa6c4735f0

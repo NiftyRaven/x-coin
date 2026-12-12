@@ -4,8 +4,12 @@
 
 #include <lottery.h>
 #include <chainparams.h>
+#include <consensus/merkle.h>
 #include <consensus/params.h>
+#include <consensus/validation.h>
 #include <key.h>
+#include <miner.h>
+#include <pow.h>
 #include <script/standard.h>
 #include <validation.h>
 
@@ -75,7 +79,7 @@ BOOST_AUTO_TEST_CASE(subsidy_does_not_increase_and_halves_on_the_new_interval)
     BOOST_CHECK_EQUAL(reg->GetConsensus().nOpenLotteryActivationHeight, 120);
     BOOST_CHECK_EQUAL(reg->GetConsensus().nOpenLotteryHalvingInterval, 150);
     const auto test = CreateChainParams(CBaseChainParams::TESTNET);
-    BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryActivationHeight, 1);
+    BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryActivationHeight, 10080);
     BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryHalvingInterval, 1051200);
 }
 
@@ -214,6 +218,48 @@ BOOST_AUTO_TEST_CASE(replacement_tie_goes_to_the_smaller_id)
     BOOST_CHECK_EQUAL(next.line.back().handle, "ub");
 }
 
+BOOST_AUTO_TEST_CASE(unverified_account_can_be_promoted_to_verified)
+{
+    lottery::OpenState parent;
+    lottery::OpenSeat vera;
+    vera.id = Account(1, "vera", true).id;
+    vera.handle = "vera";
+    vera.verified = true;
+    vera.seatedAt = 5;
+    lottery::OpenSeat waiting = vera;
+    waiting.id = Account(2, "una", false).id;
+    waiting.handle = "una";
+    waiting.verified = false;
+    waiting.seatedAt = 0;
+    parent.seats.push_back(vera);
+    parent.line.push_back(waiting);
+
+    lottery::OpenState promoted;
+    BOOST_CHECK(lottery::BuildOpenState(parent, 40, {Account(2, "una", true)}, promoted));
+    BOOST_REQUIRE(FindSeat(promoted, 2));
+    BOOST_CHECK(FindSeat(promoted, 2)->verified);
+    BOOST_CHECK_EQUAL(FindSeat(promoted, 2)->seatedAt, 40);
+    BOOST_CHECK(promoted.line.empty());
+    BOOST_CHECK(lottery::OpenStateMatches(parent, 40, promoted));
+
+    lottery::OpenSeat seatedU = waiting;
+    seatedU.seatedAt = 8;
+    lottery::OpenSeat verb = vera;
+    verb.id = Account(3, "verb", true).id;
+    verb.handle = "verb";
+    lottery::OpenSeat verc = vera;
+    verc.id = Account(4, "verc", true).id;
+    verc.handle = "verc";
+    parent.line.clear();
+    parent.seats = {vera, verb, verc, seatedU};
+    lottery::OpenState fromSeat;
+    BOOST_CHECK(lottery::BuildOpenState(parent, 40, {Account(2, "una", true)}, fromSeat));
+    BOOST_REQUIRE(FindSeat(fromSeat, 2));
+    BOOST_CHECK(FindSeat(fromSeat, 2)->verified);
+    BOOST_CHECK_EQUAL(FindSeat(fromSeat, 2)->seatedAt, 40);
+    BOOST_CHECK(lottery::OpenStateMatches(parent, 40, fromSeat));
+}
+
 BOOST_AUTO_TEST_CASE(eligibility_requires_thirty_days_and_ten_followers)
 {
     const int64_t now = 1'700'000'000;
@@ -238,6 +284,215 @@ BOOST_AUTO_TEST_CASE(legacy_active_set_cap_stays)
     std::sort(ids.begin(), ids.end());
     BOOST_CHECK(lottery::ParseActiveSetCommitment(lottery::MakeActiveSetCommitment(ids), parsed));
     BOOST_CHECK_EQUAL(parsed.size(), 2U);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+struct OpenLotteryChainSetup : public TestingSetup {
+    OpenLotteryChainSetup() : TestingSetup(CBaseChainParams::REGTEST)
+    {
+        passetsdb = new CAssetsDB(1 << 20, true);
+    }
+    ~OpenLotteryChainSetup()
+    {
+        lottery::GetRegistry().Reset();
+        delete passetsdb;
+        passetsdb = nullptr;
+    }
+};
+
+static CScript PayoutScript(const CKey& key)
+{
+    return GetScriptForDestination(CKeyID(key.GetPubKey().GetID()));
+}
+
+static void Retarget(CBlock& block, const CChainParams& params)
+{
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    block.nNonce = 0;
+    while (!CheckProofOfWork(block.GetHash(), block.nBits, params.GetConsensus()))
+        ++block.nNonce;
+}
+
+static CBlock NextBlock(const CChainParams& params, const CScript& coinbase)
+{
+    std::unique_ptr<CBlockTemplate> tmpl;
+    {
+        LOCK(cs_main);
+        tmpl = BlockAssembler(params).CreateNewBlock(coinbase);
+    }
+    BOOST_REQUIRE(tmpl);
+    return tmpl->block;
+}
+
+static uint256 Submit(const CChainParams& params, CBlock block, bool& onTip)
+{
+    Retarget(block, params);
+    bool fNew = false;
+    ProcessNewBlock(params, std::make_shared<const CBlock>(block), true, &fNew);
+    const uint256 hash = block.GetHash();
+    LOCK(cs_main);
+    BlockMap::iterator it = mapBlockIndex.find(hash);
+    onTip = it != mapBlockIndex.end() && chainActive.Contains(it->second);
+    return hash;
+}
+
+static CScript FakePot(CAmount pot)
+{
+    std::vector<unsigned char> data;
+    data.push_back('X');
+    data.push_back('H');
+    data.push_back('B');
+    data.push_back('2');
+    data.insert(data.end(), 32, 0);
+    for (int i = 0; i < 8; i++)
+        data.push_back((pot >> (8 * i)) & 0xff);
+    return CScript() << OP_RETURN << data;
+}
+
+BOOST_FIXTURE_TEST_SUITE(lottery_open_chain_tests, OpenLotteryChainSetup)
+
+BOOST_AUTO_TEST_CASE(burn_and_pot_cannot_be_minted_and_preactivation_pot_is_ignored)
+{
+    const CChainParams& params = GetParams();
+    BOOST_REQUIRE_EQUAL(params.GetConsensus().nOpenLotteryActivationHeight, 120);
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    const CAmount fakePot = 50 * COIN;
+
+    for (int h = 1; h <= 118; h++) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, script), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), 118);
+    }
+
+    CBlock parent = NextBlock(params, script);
+    CMutableTransaction parentTx(*parent.vtx[0]);
+    parentTx.vout.push_back(CTxOut(0, FakePot(fakePot)));
+    parent.vtx[0] = MakeTransactionRef(std::move(parentTx));
+    bool onTip = false;
+    Submit(params, parent, onTip);
+    BOOST_REQUIRE(onTip);
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), 119);
+    }
+
+    CBlock activation = NextBlock(params, script);
+    CBlock overInherited = activation;
+    CMutableTransaction overTx(*overInherited.vtx[0]);
+    overTx.vout[0].nValue += fakePot;
+    overInherited.vtx[0] = MakeTransactionRef(std::move(overTx));
+    uint256 rejected = Submit(params, overInherited, onTip);
+    BOOST_CHECK(!onTip);
+    {
+        LOCK(cs_main);
+        BOOST_CHECK_EQUAL(chainActive.Height(), 119);
+        BlockMap::iterator it = mapBlockIndex.find(rejected);
+        BOOST_REQUIRE(it != mapBlockIndex.end());
+        BOOST_CHECK(it->second->nStatus & BLOCK_FAILED_VALID);
+    }
+    Submit(params, activation, onTip);
+    BOOST_REQUIRE(onTip);
+
+    CBlock honest = NextBlock(params, script);
+    CBlock overpay = honest;
+    CMutableTransaction payTx(*overpay.vtx[0]);
+    payTx.vout[0].nValue += COIN;
+    overpay.vtx[0] = MakeTransactionRef(std::move(payTx));
+    rejected = Submit(params, overpay, onTip);
+    BOOST_CHECK(!onTip);
+    {
+        LOCK(cs_main);
+        BlockMap::iterator it = mapBlockIndex.find(rejected);
+        BOOST_REQUIRE(it != mapBlockIndex.end());
+        BOOST_CHECK(it->second->nStatus & BLOCK_FAILED_VALID);
+    }
+    Submit(params, honest, onTip);
+    BOOST_REQUIRE(onTip);
+
+    CKey bob, carol, dave;
+    bob.MakeNewKey(true);
+    carol.MakeNewKey(true);
+    dave.MakeNewKey(true);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(bob), GetTime(), "bob", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(carol), GetTime(), "carol", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(dave), GetTime(), "dave", 0, false));
+
+    bool sawRolledPot = false;
+    for (int i = 0; i < 40 && !sawRolledPot; i++) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        CBlock block = NextBlock(params, script);
+        lottery::OpenState state;
+        BOOST_REQUIRE(lottery::ParseOpenState(block, state));
+        if (state.pot > 0) {
+            CBlock both = block;
+            CMutableTransaction tx(*both.vtx[0]);
+            tx.vout[0].nValue += state.pot;
+            both.vtx[0] = MakeTransactionRef(std::move(tx));
+            bool paidAndCarried = true;
+            uint256 hash = Submit(params, both, paidAndCarried);
+            BOOST_CHECK(!paidAndCarried);
+            {
+                LOCK(cs_main);
+                BlockMap::iterator it = mapBlockIndex.find(hash);
+                BOOST_REQUIRE(it != mapBlockIndex.end());
+                BOOST_CHECK(it->second->nStatus & BLOCK_FAILED_VALID);
+            }
+            sawRolledPot = true;
+            break;
+        }
+        bool extended = false;
+        Submit(params, block, extended);
+        BOOST_REQUIRE(extended);
+    }
+    BOOST_CHECK(sawRolledPot);
+}
+
+BOOST_AUTO_TEST_CASE(mutated_seat_witness_does_not_burn_the_block)
+{
+    const CChainParams& params = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    while (chainActive.Height() < activation) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, script), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+    CBlock good = NextBlock(params, script);
+    Retarget(good, params);
+    CBlock bad = good;
+    CMutableTransaction tx(*bad.vtx[0]);
+    BOOST_REQUIRE(tx.vin[0].scriptWitness.stack.size() > 1);
+    BOOST_REQUIRE(!tx.vin[0].scriptWitness.stack[1].empty());
+    tx.vin[0].scriptWitness.stack[1][0] ^= 0x01;
+    bad.vtx[0] = MakeTransactionRef(std::move(tx));
+    BOOST_CHECK(bad.GetHash() == good.GetHash());
+    bool fNew = false;
+    BOOST_CHECK(!ProcessNewBlock(params, std::make_shared<const CBlock>(bad), true, &fNew));
+    {
+        LOCK(cs_main);
+        BlockMap::iterator it = mapBlockIndex.find(good.GetHash());
+        BOOST_REQUIRE(it != mapBlockIndex.end());
+        BOOST_CHECK((it->second->nStatus & BLOCK_FAILED_VALID) == 0);
+    }
+    fNew = false;
+    BOOST_CHECK(ProcessNewBlock(params, std::make_shared<const CBlock>(good), true, &fNew));
+    {
+        LOCK(cs_main);
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == good.GetHash());
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

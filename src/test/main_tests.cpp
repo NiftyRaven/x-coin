@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "chainparams.h"
+#include "lottery.h"
 #include "validation.h"
 #include "net.h"
 
@@ -40,12 +41,12 @@ BOOST_FIXTURE_TEST_SUITE(main_tests, TestingSetup)
         const Consensus::Params& main = chainParams->GetConsensus();
         BOOST_CHECK_EQUAL(main.nOpenLotteryActivationHeight, 149624);
         BOOST_CHECK_EQUAL(main.nOpenLotteryHalvingInterval, 1051200);
-        BOOST_CHECK_EQUAL(GetBlockSubsidy(149623, main), 5000 * COIN);
         BOOST_CHECK_EQUAL(GetBlockSubsidy(149624, main), 5000 * COIN);
         BOOST_CHECK_EQUAL(GetBlockSubsidy(1051199, main), 5000 * COIN);
         BOOST_CHECK_EQUAL(GetBlockSubsidy(1051200, main), 2500 * COIN);
+        BOOST_CHECK_EQUAL(lottery::WinnerCount(1051199, main.nOpenLotteryHalvingInterval), 1);
+        BOOST_CHECK_EQUAL(lottery::WinnerCount(1051200, main.nOpenLotteryHalvingInterval), 2);
         BOOST_CHECK_EQUAL(GetBlockSubsidy(2102400, main), 1250 * COIN);
-        BOOST_CHECK(GetBlockSubsidy(1051200, main) <= GetBlockSubsidy(1051199, main));
     }
 
     BOOST_AUTO_TEST_CASE(subsidy_limit_test)

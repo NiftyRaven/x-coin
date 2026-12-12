@@ -99,7 +99,7 @@ class OpenLotteryTest(RavenTestFramework):
         assert_equal(len(verified), 3)
         assert_equal(len(unverified), 1)
         assert_equal(len(state["line"]), 1)
-        assert unverified[0]["seated_at"] == state["height"] or unverified[0]["seated_at"] > 0
+        assert_equal(unverified[0]["seated_at"], state["height"])
         seated_at = unverified[0]["seated_at"]
         seated_id = unverified[0]["id"]
         waiting_id = state["line"][0]["id"]
@@ -141,10 +141,11 @@ class OpenLotteryTest(RavenTestFramework):
 
         while node.getblockcount() < seated_at + 60:
             nxt = node.getblockcount() + 1
-            if nxt in (150, 300):
-                assert_equal(node.getlotteryinfo()["subsidy"], subsidy_at(nxt))
-                assert_equal(node.getlotteryinfo()["winner_count"], winner_count_at(nxt))
-                assert_equal(node.getlotteryinfo()["halving_interval"], 150)
+            if nxt == 150:
+                info = node.getlotteryinfo()
+                assert_equal(info["height"], 150)
+                assert_equal(info["subsidy"], 2500 * COIN)
+                assert_equal(info["winner_count"], 2)
             node.generate(1)
         replaced = node.getlotteryblock(node.getbestblockhash())
         unverified = [s for s in replaced["seats"] if not s["verified"]]
@@ -153,16 +154,15 @@ class OpenLotteryTest(RavenTestFramework):
         assert seated_id not in [s["id"] for s in replaced["seats"]]
         assert_equal(replaced["line"][-1]["id"], seated_id)
 
-        while node.getblockcount() < 299:
+        while node.getblockcount() < 300:
             nxt = node.getblockcount() + 1
             if nxt == 300:
-                assert_equal(node.getlotteryinfo()["subsidy"], subsidy_at(300))
-                assert_equal(node.getlotteryinfo()["winner_count"], winner_count_at(300))
+                info = node.getlotteryinfo()
+                assert_equal(info["height"], 300)
+                assert_equal(info["subsidy"], 1250 * COIN)
+                assert_equal(info["winner_count"], 3)
             node.generate(1)
-        assert_equal(subsidy_at(150), 2500 * COIN)
-        assert_equal(subsidy_at(300), (5000 * COIN) >> 2)
-        assert_equal(winner_count_at(300), 3)
-        assert_equal(winner_count_at(149), 1)
+        assert_equal(node.getblockcount(), 300)
 
 
 if __name__ == "__main__":

@@ -2805,15 +2805,20 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
     LogPrint(BCLog::BENCH, "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs (%.2fms/blk)]\n", (unsigned)block.vtx.size(), MILLI * (nTime3 - nTime2), MILLI * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : MILLI * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * MICRO, nTimeConnect * MILLI / nBlocksTotal);
 
     CAmount blockReward = nFees + GetBlockSubsidy(pindex->nHeight, chainparams.GetConsensus());
-    if (lottery::OpenLotteryActive(pindex->nHeight, chainparams.GetConsensus().nOpenLotteryActivationHeight) &&
-        pindex->pprev) {
-        CBlock parentBlock;
-        if (!ReadBlockFromDisk(parentBlock, pindex->pprev, chainparams.GetConsensus()))
-            return state.DoS(100, error("ConnectBlock(): failed to read parent for lottery pot"),
-                             REJECT_INVALID, "bad-cb-lottery-parent");
-        const CAmount potIn = lottery::BlockOpenPot(parentBlock);
-        if (potIn > 0 && blockReward <= MAX_MONEY - potIn)
-            blockReward += potIn;
+    if (lottery::OpenLotteryActive(pindex->nHeight, chainparams.GetConsensus().nOpenLotteryActivationHeight)) {
+        const uint256 prevHash = pindex->pprev ? pindex->pprev->GetBlockHash() : uint256();
+        const CAmount subsidy = GetBlockSubsidy(pindex->nHeight, chainparams.GetConsensus());
+        if (!lottery::CheckLotteryCoinbase(block, pindex->nHeight, prevHash,
+                                           chainparams.GenesisBlock().nTime,
+                                           chainparams.GetConsensus().nSubsidyHalvingInterval,
+                                           subsidy, state, nFees))
+            return error("ConnectBlock(): lottery coinbase: %s", FormatStateMessage(state));
+        CAmount baseSum = 0;
+        if (!lottery::OpenLotteryBaseSum(block, pindex->nHeight, prevHash,
+                                         chainparams.GenesisBlock().nTime, subsidy, baseSum))
+            return state.DoS(100, error("ConnectBlock(): open lottery payout"),
+                             REJECT_INVALID, "bad-cb-lottery");
+        blockReward = nFees + baseSum;
     }
     if (block.vtx[0]->GetValueOut(AreEnforcedValuesDeployed()) > blockReward)
         return state.DoS(100,

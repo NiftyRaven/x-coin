@@ -1576,7 +1576,48 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
         std::string err;
         if (!NormalizeXHandle(a.handle, norm, err) || norm != a.handle)
             return false;
-        if (a.id.IsNull() || seated.count(a.id) || onLine.count(a.id) || byHandle.count(a.handle))
+        if (a.id.IsNull())
+            return false;
+        if (seated.count(a.id) || onLine.count(a.id)) {
+            if (!a.verified)
+                return false;
+            OpenSeat prior;
+            bool have = false;
+            auto sit = seated.find(a.id);
+            if (sit != seated.end()) {
+                if (sit->second.verified || sit->second.handle != a.handle)
+                    return false;
+                prior = sit->second;
+                have = true;
+                seated.erase(sit);
+            }
+            if (onLine.count(a.id)) {
+                for (size_t i = 0; i < line.size(); i++) {
+                    if (line[i].id != a.id)
+                        continue;
+                    if (line[i].handle != a.handle)
+                        return false;
+                    prior = line[i];
+                    have = true;
+                    line.erase(line.begin() + i);
+                    onLine.erase(a.id);
+                    break;
+                }
+            }
+            if (!have)
+                return false;
+            if (!a.script.empty()) {
+                if (a.script.size() > 520 || IdFromScript(a.script) != a.id)
+                    return false;
+                prior.script = a.script;
+            }
+            prior.verified = true;
+            prior.seatedAt = nHeight;
+            seated[prior.id] = prior;
+            byHandle[prior.handle] = prior.id;
+            continue;
+        }
+        if (byHandle.count(a.handle))
             return false;
         byHandle[a.handle] = a.id;
         if (!a.script.empty() && (a.script.size() > 520 || IdFromScript(a.script) != a.id))
@@ -1662,9 +1703,35 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
         parentIds.insert(s.id);
     std::vector<OpenAccount> admitted;
     std::set<uint160> seen;
-    auto consider = [&](const OpenSeat& s) {
+    auto findUnverified = [&](const uint160& id, OpenSeat& out) {
+        for (const auto& s : parent.seats) {
+            if (s.id == id && !s.verified) {
+                out = s;
+                return true;
+            }
+        }
+        for (const auto& s : parent.line) {
+            if (s.id == id) {
+                out = s;
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const auto& s : child.seats) {
+        OpenSeat prior;
+        if (findUnverified(s.id, prior) && s.verified && !seen.count(s.id)) {
+            seen.insert(s.id);
+            OpenAccount a;
+            a.id = s.id;
+            a.handle = s.handle;
+            a.verified = true;
+            a.script = s.script;
+            admitted.push_back(a);
+            continue;
+        }
         if (parentIds.count(s.id) || seen.count(s.id))
-            return;
+            continue;
         seen.insert(s.id);
         OpenAccount a;
         a.id = s.id;
@@ -1672,11 +1739,18 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
         a.verified = s.verified;
         a.script = s.script;
         admitted.push_back(a);
-    };
-    for (const auto& s : child.seats)
-        consider(s);
-    for (const auto& s : child.line)
-        consider(s);
+    }
+    for (const auto& s : child.line) {
+        if (parentIds.count(s.id) || seen.count(s.id))
+            continue;
+        seen.insert(s.id);
+        OpenAccount a;
+        a.id = s.id;
+        a.handle = s.handle;
+        a.verified = s.verified;
+        a.script = s.script;
+        admitted.push_back(a);
+    }
     OpenState built;
     if (!BuildOpenState(parent, nHeight, admitted, built))
         return false;
@@ -1889,11 +1963,12 @@ static bool ParseOpenCommitment(const CScript& script, uint256& root, CAmount& p
     return true;
 }
 
-bool ParseOpenState(const CBlock& block, OpenState& state)
+// 0 = no XHB2 output, 1 = body matches the root, 2 = XHB2 is present but the witness does not.
+static int ReadOpenBody(const CBlock& block, OpenState& state)
 {
     state = OpenState();
     if (block.vtx.empty())
-        return false;
+        return 0;
     bool found = false;
     uint256 committedRoot;
     for (const auto& out : block.vtx[0]->vout) {
@@ -1901,21 +1976,26 @@ bool ParseOpenState(const CBlock& block, OpenState& state)
         CAmount pot = 0;
         if (ParseOpenCommitment(out.scriptPubKey, root, pot)) {
             if (found)
-                return false;
+                return 0;
             found = true;
             committedRoot = root;
             state.pot = pot;
         }
     }
     if (!found)
-        return false;
+        return 0;
     std::vector<unsigned char> raw;
     if (!WitnessSeatBytes(block, raw) || !ParseStateBody(raw, state))
-        return false;
+        return 2;
     uint256 root;
     if (!StateRoot(state, root) || root != committedRoot)
-        return false;
-    return true;
+        return 2;
+    return 1;
+}
+
+bool ParseOpenState(const CBlock& block, OpenState& state)
+{
+    return ReadOpenBody(block, state) == 1;
 }
 
 CAmount BlockOpenPot(const CBlock& block)
@@ -2053,21 +2133,27 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
         return false;
     }
     out.potIn = parent.pot;
-    std::set<uint160> already;
     std::set<std::string> takenHandles;
-    for (const auto& s : parent.seats) {
-        already.insert(s.id);
+    for (const auto& s : parent.seats)
         takenHandles.insert(s.handle);
-    }
-    for (const auto& s : parent.line) {
-        already.insert(s.id);
+    for (const auto& s : parent.line)
         takenHandles.insert(s.handle);
-    }
+    std::map<uint160, bool> wasVerified;
+    for (const auto& s : parent.seats)
+        wasVerified[s.id] = s.verified;
+    for (const auto& s : parent.line)
+        wasVerified[s.id] = false;
     std::vector<OpenAccount> admitted;
     for (const auto& a : LiveOpenAccounts()) {
-        if (already.count(a.id) || takenHandles.count(a.handle))
+        auto known = wasVerified.find(a.id);
+        if (known == wasVerified.end()) {
+            if (takenHandles.count(a.handle))
+                continue;
+            admitted.push_back(a);
             continue;
-        admitted.push_back(a);
+        }
+        if (a.verified && !known->second)
+            admitted.push_back(a);
     }
     if (!BuildOpenState(parent, nHeight, admitted, out.state)) {
         LogPrintf("lottery: seat transition rejected at height %d\n", nHeight);
@@ -2151,14 +2237,67 @@ static void ApplyOpenCoinbase(CBlock& block, int nHeight, const uint256& prevHas
     block.vtx[0] = MakeTransactionRef(std::move(tx));
 }
 
+static bool ExpectedOpenBase(int nHeight, const uint256& prevHash, int64_t genesisTime,
+                             CAmount subsidy, OpenState& committed, std::vector<CAmount>& base, CAmount& potOut)
+{
+    const Consensus::Params& params = GetParams().GetConsensus();
+    OpenState parent;
+    if (LoadParentOpenState(prevHash, nHeight, parent) != PARENT_OK)
+        return false;
+    const int interval = HalvingIntervalForHeight(nHeight, params.nSubsidyHalvingInterval,
+                                                  params.nOpenLotteryHalvingInterval,
+                                                  params.nOpenLotteryActivationHeight);
+    const int k = WinnerCount(nHeight, interval);
+    const int64_t slot = SlotFromHeight(nHeight, genesisTime);
+    const uint256 seed = Seed(prevHash, slot);
+    std::vector<uint160> ids;
+    std::map<uint160, bool> verifiedById;
+    for (const auto& s : committed.seats) {
+        ids.push_back(s.id);
+        verifiedById[s.id] = s.verified;
+    }
+    const std::vector<uint160> winners = SelectWinners(ids, seed, k);
+    if (winners.empty())
+        return false;
+    std::vector<bool> verified;
+    for (const auto& id : winners)
+        verified.push_back(verifiedById[id]);
+    CAmount burned = 0;
+    OpenRewardSplit(verified, subsidy, 0, parent.pot, base, potOut, burned);
+    return (int)base.size() == (int)winners.size();
+}
+
+bool OpenLotteryBaseSum(const CBlock& block, int nHeight, const uint256& prevHash, int64_t genesisTime,
+                        CAmount subsidy, CAmount& baseSum)
+{
+    baseSum = 0;
+    OpenState committed;
+    if (ReadOpenBody(block, committed) != 1)
+        return false;
+    std::vector<CAmount> base;
+    CAmount potOut = 0;
+    if (!ExpectedOpenBase(nHeight, prevHash, genesisTime, subsidy, committed, base, potOut))
+        return false;
+    for (CAmount part : base) {
+        if (part < 0 || baseSum > MAX_MONEY - part)
+            return false;
+        baseSum += part;
+    }
+    return true;
+}
+
 static bool CheckOpenCoinbase(const CBlock& block, int nHeight, const uint256& prevHash, int64_t genesisTime,
-                              CAmount subsidy, CValidationState& state)
+                              CAmount subsidy, CAmount nFees, CValidationState& state)
 {
     if (block.vtx.empty() || !block.vtx[0]->IsCoinBase())
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery", false, "missing coinbase");
 
     OpenState committed;
-    if (!ParseOpenState(block, committed))
+    const int body = ReadOpenBody(block, committed);
+    if (body == 2)
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-commit", true,
+                         "open-lottery seat witness does not match commitment");
+    if (body != 1)
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-commit", false,
                          "coinbase missing open-lottery seat commitment");
     OpenState parent;
@@ -2231,12 +2370,21 @@ static bool CheckOpenCoinbase(const CBlock& block, int nHeight, const uint256& p
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-count", false,
                          "winner output count mismatch");
     for (size_t i = 0; i < winners.size(); i++) {
-        if (pays[i].nValue < base[i] || !MoneyRange(pays[i].nValue))
+        if (!MoneyRange(pays[i].nValue))
             return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
                              "payout amount mismatch");
-        if (i > 0 && pays[i].nValue != base[i])
+        const CAmount expect = base[i] + (i == 0 ? nFees : 0);
+        if (nFees >= 0) {
+            if (pays[i].nValue != expect)
+                return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
+                                 "payout amount mismatch");
+        } else if (i > 0 && pays[i].nValue != base[i]) {
             return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
                              "payout amount mismatch");
+        } else if (i == 0 && pays[i].nValue < base[i]) {
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
+                             "payout amount mismatch");
+        }
         if (IdFromScript(pays[i].scriptPubKey) != winners[i])
             return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-winner", false,
                              "payout script does not match winner");
@@ -2393,12 +2541,13 @@ bool CheckLotteryCoinbase(const CBlock& block,
                           int64_t genesisTime,
                           int nSubsidyHalvingInterval,
                           CAmount subsidy,
-                          CValidationState& state)
+                          CValidationState& state,
+                          CAmount nFees)
 {
     if (nHeight < 1)
         return true;
     if (OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight))
-        return CheckOpenCoinbase(block, nHeight, prevBlockHash, genesisTime, subsidy, state);
+        return CheckOpenCoinbase(block, nHeight, prevBlockHash, genesisTime, subsidy, nFees, state);
     if (block.vtx.empty() || !block.vtx[0]->IsCoinBase())
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery", false, "missing coinbase");
 
@@ -2486,7 +2635,7 @@ bool CheckLotteryCoinbase(const CBlock& block,
     if (!MoneyRange(paid) || paid < subsidy)
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-amount", false,
                          "coinbase pays less than subsidy");
-    const CAmount nFees = paid - subsidy;
+    const CAmount inferredFees = paid - subsidy;
     std::vector<CAmount> parts = SplitReward(subsidy, (int)winners.size());
 
     if (pays.size() != winners.size())
@@ -2499,7 +2648,7 @@ bool CheckLotteryCoinbase(const CBlock& block,
                              strprintf("payout %u script does not match winner", (unsigned)i));
         CAmount expect = parts[i];
         if (i == 0)
-            expect += nFees;
+            expect += inferredFees;
         if (pays[i].nValue != expect)
             return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
                              strprintf("payout %u amount mismatch", (unsigned)i));

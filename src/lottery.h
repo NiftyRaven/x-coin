@@ -347,14 +347,21 @@ void ApplyCoinbasePayouts(CBlock& block,
                           CAmount nFees,
                           const CScript& producerScript);
 
-/** Enforce committed active set and multi-winner payouts (height >= 1). */
+/** Enforce committed active set and multi-winner payouts (height >= 1).
+ *  nFees < 0 skips the winner-0 fee equality (fees are not known yet).
+ *  nFees >= 0 requires winner 0 to be paid base + nFees and no more. */
 bool CheckLotteryCoinbase(const CBlock& block,
                           int nHeight,
                           const uint256& prevBlockHash,
                           int64_t genesisTime,
                           int nSubsidyHalvingInterval,
                           CAmount subsidy,
-                          CValidationState& state);
+                          CValidationState& state,
+                          CAmount nFees = -1);
+
+/** Sum of open-lottery winner pays before fees. Pot is 0 when the parent is pre-activation. */
+bool OpenLotteryBaseSum(const CBlock& block, int nHeight, const uint256& prevHash,
+                        int64_t genesisTime, CAmount subsidy, CAmount& baseSum);
 
 CScript MakeActiveSetCommitment(const std::vector<uint160>& sortedIds);
 bool ParseActiveSetCommitment(const CScript& script, std::vector<uint160>& ids);
