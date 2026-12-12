@@ -1358,15 +1358,19 @@ CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
     // (ConnectBlock skips genesis). Spendable subsidy starts at height 1.
     if (nHeight < 1)
         return 0;
-    if (consensusParams.nSubsidyHalvingInterval <= 0)
+    const int interval = lottery::HalvingIntervalForHeight(nHeight,
+                                                          consensusParams.nSubsidyHalvingInterval,
+                                                          consensusParams.nOpenLotteryHalvingInterval,
+                                                          consensusParams.nOpenLotteryActivationHeight);
+    if (interval <= 0)
         return 0;
-    int halvings = nHeight / consensusParams.nSubsidyHalvingInterval;
+    int halvings = nHeight / interval;
     // Force block reward to zero when right shift is undefined.
     if (halvings >= 64)
         return 0;
 
     CAmount nSubsidy = 5000 * COIN;
-    // Subsidy is cut in half every 2,100,000 blocks which will occur approximately every 4 years.
+    // Subsidy is cut in half every halving interval. It is never raised.
     nSubsidy >>= halvings;
     return nSubsidy;
 }
@@ -2801,6 +2805,16 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
     LogPrint(BCLog::BENCH, "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs (%.2fms/blk)]\n", (unsigned)block.vtx.size(), MILLI * (nTime3 - nTime2), MILLI * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : MILLI * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * MICRO, nTimeConnect * MILLI / nBlocksTotal);
 
     CAmount blockReward = nFees + GetBlockSubsidy(pindex->nHeight, chainparams.GetConsensus());
+    if (lottery::OpenLotteryActive(pindex->nHeight, chainparams.GetConsensus().nOpenLotteryActivationHeight) &&
+        pindex->pprev) {
+        CBlock parentBlock;
+        if (!ReadBlockFromDisk(parentBlock, pindex->pprev, chainparams.GetConsensus()))
+            return state.DoS(100, error("ConnectBlock(): failed to read parent for lottery pot"),
+                             REJECT_INVALID, "bad-cb-lottery-parent");
+        const CAmount potIn = lottery::BlockOpenPot(parentBlock);
+        if (potIn > 0 && blockReward <= MAX_MONEY - potIn)
+            blockReward += potIn;
+    }
     if (block.vtx[0]->GetValueOut(AreEnforcedValuesDeployed()) > blockReward)
         return state.DoS(100,
                          error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
@@ -4315,8 +4329,18 @@ static bool ContextualCheckBlock(const CBlock& block, CValidationState& state, c
 			// The malleation check is ignored; as the transaction tree itself
 			// already does not permit it, it is impossible to trigger in the
 			// witness tree.
-			if (block.vtx[0]->vin[0].scriptWitness.stack.size() != 1 || block.vtx[0]->vin[0].scriptWitness.stack[0].size() != 32) {
+			const auto& cbStack = block.vtx[0]->vin[0].scriptWitness.stack;
+			const bool openLottery = lottery::OpenLotteryActive(nHeight, consensusParams.nOpenLotteryActivationHeight);
+			if (cbStack.empty() || cbStack[0].size() != 32 || (!openLottery && cbStack.size() != 1)) {
 				return state.DoS(100, false, REJECT_INVALID, "bad-witness-nonce-size", true, strprintf("%s : invalid witness nonce size", __func__));
+			}
+			if (openLottery) {
+				for (size_t wi = 1; wi < cbStack.size(); wi++) {
+					if (cbStack[wi].empty() || cbStack[wi].size() > MAX_SCRIPT_ELEMENT_SIZE ||
+					    (wi + 1 < cbStack.size() && cbStack[wi].size() != MAX_SCRIPT_ELEMENT_SIZE))
+						return state.DoS(100, false, REJECT_INVALID, "bad-witness-seat", true,
+						                 strprintf("%s : invalid seat witness", __func__));
+				}
 			}
 			CHash256().Write(hashWitness.begin(), 32).Write(&block.vtx[0]->vin[0].scriptWitness.stack[0][0], 32).Finalize(hashWitness.begin());
 			if (memcmp(hashWitness.begin(), &block.vtx[0]->vout[commitpos].scriptPubKey[6], 32)) {
@@ -4340,7 +4364,10 @@ static bool ContextualCheckBlock(const CBlock& block, CValidationState& state, c
     // large by filling up the coinbase witness, which doesn't change
     // the block hash, so we couldn't mark the block as permanently
     // failed).
-    if (GetBlockWeight(block) > GetMaxBlockWeight()) {
+    const unsigned int maxWeight = lottery::OpenLotteryActive(nHeight, consensusParams.nOpenLotteryActivationHeight)
+                                       ? MAX_BLOCK_WEIGHT_OPEN_LOTTERY
+                                       : GetMaxBlockWeight();
+    if (GetBlockWeight(block) > maxWeight) {
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-weight", false, strprintf("%s : weight limit failed", __func__));
     }
 

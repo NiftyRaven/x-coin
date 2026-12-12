@@ -18,6 +18,9 @@ static const unsigned int MAX_BLOCK_WEIGHT = 4000000;
 /** The maximum allowed weight for a block, after RIP 2 (network rule) */
 static const unsigned int MAX_BLOCK_WEIGHT_RIP2 = 8000000;
 
+/** Block weight once the open lottery is active. Witness seat lists need the room. */
+static const unsigned int MAX_BLOCK_WEIGHT_OPEN_LOTTERY = 32000000;
+
 /** The maximum allowed size for a serialized block, in bytes after RIP 2(only for buffer size limits) */
 static const unsigned int MAX_BLOCK_SERIALIZED_SIZE_RIP2 = 8000000;
 

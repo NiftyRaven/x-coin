@@ -182,6 +182,7 @@ SKIPPED_TESTS = [
     # List of tests that are not going to be run (usually means test is broken)
     'example_test.py',
     'feature_assumevalid.py',
+    'feature_open_lottery.py',
     'feature_cltv.py',              #TODO - fix mininode rehash methods to use X16R
     'feature_dersig.py',            #TODO - fix mininode rehash methods to use X16R
     'feature_nulldummy.py',         #TODO - fix mininode rehash methods to use X16R

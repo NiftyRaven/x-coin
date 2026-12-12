@@ -40,6 +40,8 @@ struct UsersMe {
     std::string username;
     bool verified = false;
     std::string verifiedType;
+    int64_t createdAt = 0;  // unix seconds, 0 if absent
+    int64_t followers = -1; // -1 if absent
 };
 
 bool IsRegtest();
