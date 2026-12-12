@@ -9,6 +9,7 @@
 #include "chain.h"
 #include "chainparams.h"
 #include "chainparamsbase.h"
+#include "consensus/merkle.h"
 #include "consensus/validation.h"
 #include "fs.h"
 #include "hash.h"
@@ -43,11 +44,13 @@ class CWallet;
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <set>
 #include <ctime>
 #include <fstream>
 #include <sstream>
 
 namespace lottery {
+
 
 static Registry g_registry;
 static Allowlist g_allowlist;
@@ -61,6 +64,7 @@ static CCriticalSection cs_attest;
 struct AttestRow {
     std::string handle;
     std::vector<unsigned char> sig;
+    bool verified;
 };
 static std::map<uint160, AttestRow> g_attest;
 static std::atomic<int64_t> g_seedNotifyUntil{0};
@@ -635,7 +639,30 @@ void StoreAttestation(const uint160& id, const std::string& handle,
     AttestRow row;
     row.handle = norm;
     row.sig = sig;
+    row.verified = true;
+    auto it = g_attest.find(id);
+    if (it != g_attest.end())
+        row.verified = it->second.verified;
     g_attest[id] = row;
+}
+
+void NoteAttestationVerified(const uint160& id, bool verified)
+{
+    LOCK(cs_attest);
+    auto it = g_attest.find(id);
+    if (it == g_attest.end())
+        return;
+    it->second.verified = verified;
+}
+
+bool AttestationVerified(const uint160& id, bool& verified)
+{
+    LOCK(cs_attest);
+    auto it = g_attest.find(id);
+    if (it == g_attest.end())
+        return false;
+    verified = it->second.verified;
+    return true;
 }
 
 bool HasAttestation(const uint160& id)
@@ -773,17 +800,25 @@ bool LookupAndAttest(const CScript& script, const std::string& handle,
     if (!IsXLookupNode())
         return false;
     std::string lerr;
-    const xlookup::Status st = xlookup::LookupHandle(norm, lerr);
-    if (st != xlookup::VERIFIED) {
-        if (st == xlookup::NOT_VERIFIED)
-            LogPrintf("lottery: drop @%s — X says not blue-check\n", norm);
-        else
-            LogPrintf("lottery: X lookup error @%s: %s\n", norm, lerr);
+    const xlookup::Profile prof = xlookup::LookupProfile(norm, lerr);
+    const bool open = OpenLotteryRulesActive();
+    if (prof.status == xlookup::LOOKUP_FAILED) {
+        LogPrintf("lottery: X lookup error @%s: %s\n", norm, lerr);
+        return false;
+    }
+    if (open) {
+        if (!PassesOpenEligibility(prof.createdAt, prof.followers, GetTime())) {
+            LogPrintf("lottery: drop @%s — account is under 30 days or has fewer than 10 followers\n", norm);
+            return false;
+        }
+    } else if (prof.status != xlookup::VERIFIED) {
+        LogPrintf("lottery: drop @%s — X says not blue-check\n", norm);
         return false;
     }
     if (!SignAttestation(id, norm, sigOut))
         return false;
     StoreAttestation(id, norm, sigOut);
+    NoteAttestationVerified(id, prof.status == xlookup::VERIFIED);
     return true;
 }
 
@@ -1074,7 +1109,7 @@ bool Registry::LocalEligible() const
             return false;
         x = localX;
     }
-    if (!xsession::SessionIsXVerified())
+    if (!xsession::SessionIsXVerified() && !OpenLotteryRulesActive())
         return false;
     if (!WalletAllowsHeartbeat())
         return false;
@@ -1086,7 +1121,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
 {
     if (IsBakedSeed() && IdFromScript(script) == LocalId() && !LocalId().IsNull())
         return false; // printer stays out of the hat
-    if (!xVerified)
+    if (!xVerified && !OpenLotteryRulesActive())
         return false;
     if (script.empty() || script.size() > MAX_HEARTBEAT_SCRIPT)
         return false;
@@ -1126,7 +1161,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
     XAccount x;
     x.handle = norm;
     x.userId = xUserId;
-    nodes[id] = ActiveNode{id, script, now, joined, x};
+    nodes[id] = ActiveNode{id, script, now, joined, x, xVerified};
     byHandle[norm] = id;
     if (nodes.size() > MAX_ACTIVE_NODES) {
         auto oldest = nodes.begin();
@@ -1163,7 +1198,8 @@ bool Registry::HeartbeatLocal(int64_t now)
     }
     if (s.empty() || x.handle.empty())
         return false;
-    if (!xsession::SessionIsXVerified())
+    const bool verified = xsession::SessionIsXVerified();
+    if (!verified && !OpenLotteryRulesActive())
         return false;
     if (!WalletAllowsHeartbeat())
         return false;
@@ -1175,7 +1211,7 @@ bool Registry::HeartbeatLocal(int64_t now)
                 return false;
         }
     }
-    return Heartbeat(s, now, x.handle, x.userId, true);
+    return Heartbeat(s, now, x.handle, x.userId, verified);
 }
 
 std::vector<uint160> Registry::ActiveIds(int64_t now) const
@@ -1430,6 +1466,784 @@ std::vector<CAmount> SplitReward(CAmount total, int winners)
     return parts;
 }
 
+bool OpenLotteryRulesActive()
+{
+    TRY_LOCK(cs_main, lockMain);
+    if (!lockMain || !chainActive.Tip())
+        return false;
+    const int nextHeight = chainActive.Height() + 1;
+    return OpenLotteryActive(nextHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight);
+}
+
+bool PassesOpenEligibility(int64_t createdAt, int64_t followers, int64_t now)
+{
+    if (createdAt <= 0 || followers < OPEN_LOTTERY_MIN_FOLLOWERS)
+        return false;
+    if (now < createdAt)
+        return false;
+    return now - createdAt >= OPEN_LOTTERY_MIN_ACCOUNT_AGE;
+}
+
+static void AppendU32(std::vector<unsigned char>& v, uint32_t n)
+{
+    v.push_back(n & 0xff);
+    v.push_back((n >> 8) & 0xff);
+    v.push_back((n >> 16) & 0xff);
+    v.push_back((n >> 24) & 0xff);
+}
+
+static void AppendU64(std::vector<unsigned char>& v, uint64_t n)
+{
+    for (int i = 0; i < 8; i++)
+        v.push_back((n >> (8 * i)) & 0xff);
+}
+
+static uint32_t ReadU32(const std::vector<unsigned char>& v, size_t off)
+{
+    return (uint32_t)v[off] | ((uint32_t)v[off + 1] << 8) |
+           ((uint32_t)v[off + 2] << 16) | ((uint32_t)v[off + 3] << 24);
+}
+
+static uint64_t ReadU64(const std::vector<unsigned char>& v, size_t off)
+{
+    uint64_t n = 0;
+    for (int i = 0; i < 8; i++)
+        n |= (uint64_t)v[off + i] << (8 * i);
+    return n;
+}
+
+static void AppendScript(std::vector<unsigned char>& v, const CScript& script)
+{
+    const uint16_t n = (uint16_t)script.size();
+    v.push_back(n & 0xff);
+    v.push_back((n >> 8) & 0xff);
+    v.insert(v.end(), script.begin(), script.end());
+}
+
+static void SerializeOpenSeat(const OpenSeat& s, bool line, std::vector<unsigned char>& v)
+{
+    v.push_back(line ? 2 : 1);
+    v.insert(v.end(), s.id.begin(), s.id.end());
+    if (!line) {
+        v.push_back(s.verified ? 1 : 0);
+        AppendU32(v, (uint32_t)s.seatedAt);
+    }
+    v.push_back((unsigned char)s.handle.size());
+    v.insert(v.end(), s.handle.begin(), s.handle.end());
+    AppendScript(v, s.script);
+}
+
+static uint256 HashOpenEntry(const std::vector<unsigned char>& entry)
+{
+    uint256 h;
+    CHash256().Write(entry.data(), entry.size()).Finalize(h.begin());
+    return h;
+}
+
+static bool SeatsEqual(const OpenSeat& a, const OpenSeat& b)
+{
+    return a.id == b.id && a.handle == b.handle && a.verified == b.verified && a.seatedAt == b.seatedAt && a.script == b.script;
+}
+
+bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<OpenAccount>& admitted, OpenState& next)
+{
+    next = OpenState();
+    std::map<uint160, OpenSeat> seated;
+    std::map<std::string, uint160> byHandle;
+    for (const auto& s : parent.seats) {
+        if (seated.count(s.id) || byHandle.count(s.handle))
+            return false;
+        seated[s.id] = s;
+        byHandle[s.handle] = s.id;
+    }
+    std::vector<OpenSeat> line = parent.line;
+    std::set<uint160> onLine;
+    for (const auto& s : line) {
+        if (s.verified || seated.count(s.id) || onLine.count(s.id) || byHandle.count(s.handle))
+            return false;
+        onLine.insert(s.id);
+        byHandle[s.handle] = s.id;
+    }
+
+    std::vector<OpenAccount> add = admitted;
+    std::sort(add.begin(), add.end(), [](const OpenAccount& a, const OpenAccount& b) { return a.id < b.id; });
+    for (size_t i = 1; i < add.size(); i++) {
+        if (add[i].id == add[i - 1].id)
+            return false;
+    }
+    for (const auto& a : add) {
+        std::string norm;
+        std::string err;
+        if (!NormalizeXHandle(a.handle, norm, err) || norm != a.handle)
+            return false;
+        if (a.id.IsNull() || seated.count(a.id) || onLine.count(a.id) || byHandle.count(a.handle))
+            return false;
+        byHandle[a.handle] = a.id;
+        if (!a.script.empty() && (a.script.size() > 520 || IdFromScript(a.script) != a.id))
+            return false;
+        OpenSeat s;
+        s.id = a.id;
+        s.handle = a.handle;
+        s.verified = a.verified;
+        s.seatedAt = a.verified ? nHeight : 0;
+        s.script = a.script;
+        if (a.verified) {
+            seated[s.id] = s;
+        } else {
+            line.push_back(s);
+            onLine.insert(s.id);
+        }
+    }
+
+    int verifiedCount = 0;
+    int unverifiedCount = 0;
+    for (const auto& kv : seated) {
+        if (kv.second.verified)
+            verifiedCount++;
+        else
+            unverifiedCount++;
+    }
+    int total = verifiedCount + unverifiedCount;
+    bool seatedFromRoom = false;
+    while (!line.empty() && (int64_t)(unverifiedCount + 1) * 4 <= (int64_t)(total + 1)) {
+        OpenSeat s = line.front();
+        line.erase(line.begin());
+        onLine.erase(s.id);
+        s.verified = false;
+        s.seatedAt = nHeight;
+        seated[s.id] = s;
+        unverifiedCount++;
+        total++;
+        seatedFromRoom = true;
+    }
+    if (!seatedFromRoom && !line.empty()) {
+        const OpenSeat* victim = nullptr;
+        for (const auto& kv : seated) {
+            if (kv.second.verified)
+                continue;
+            if (nHeight - kv.second.seatedAt < OPEN_LOTTERY_MIN_HOLD)
+                continue;
+            if (!victim || kv.second.seatedAt < victim->seatedAt ||
+                (kv.second.seatedAt == victim->seatedAt && kv.second.id < victim->id))
+                victim = &kv.second;
+        }
+        if (victim) {
+            OpenSeat dropped = *victim;
+            seated.erase(dropped.id);
+            OpenSeat s = line.front();
+            line.erase(line.begin());
+            s.verified = false;
+            s.seatedAt = nHeight;
+            seated[s.id] = s;
+            dropped.verified = false;
+            dropped.seatedAt = 0;
+            line.push_back(dropped);
+        }
+    }
+
+    for (const auto& kv : seated)
+        next.seats.push_back(kv.second);
+    std::sort(next.seats.begin(), next.seats.end(), [](const OpenSeat& a, const OpenSeat& b) { return a.id < b.id; });
+    next.line = line;
+    int unverified = 0;
+    for (const auto& s : next.seats) {
+        if (!s.verified)
+            unverified++;
+    }
+    return (int64_t)unverified * 4 <= (int64_t)next.seats.size();
+}
+
+bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child)
+{
+    std::set<uint160> parentIds;
+    for (const auto& s : parent.seats)
+        parentIds.insert(s.id);
+    for (const auto& s : parent.line)
+        parentIds.insert(s.id);
+    std::vector<OpenAccount> admitted;
+    std::set<uint160> seen;
+    auto consider = [&](const OpenSeat& s) {
+        if (parentIds.count(s.id) || seen.count(s.id))
+            return;
+        seen.insert(s.id);
+        OpenAccount a;
+        a.id = s.id;
+        a.handle = s.handle;
+        a.verified = s.verified;
+        a.script = s.script;
+        admitted.push_back(a);
+    };
+    for (const auto& s : child.seats)
+        consider(s);
+    for (const auto& s : child.line)
+        consider(s);
+    OpenState built;
+    if (!BuildOpenState(parent, nHeight, admitted, built))
+        return false;
+    if (built.seats.size() != child.seats.size() || built.line.size() != child.line.size())
+        return false;
+    for (size_t i = 0; i < built.seats.size(); i++) {
+        if (!SeatsEqual(built.seats[i], child.seats[i]))
+            return false;
+    }
+    for (size_t i = 0; i < built.line.size(); i++) {
+        if (built.line[i].id != child.line[i].id || built.line[i].handle != child.line[i].handle ||
+            built.line[i].script != child.line[i].script ||
+            built.line[i].verified || child.line[i].verified || child.line[i].seatedAt != 0)
+            return false;
+    }
+    return true;
+}
+
+void OpenRewardSplit(const std::vector<bool>& verified, CAmount subsidy, CAmount fees, CAmount potIn,
+                     std::vector<CAmount>& pay, CAmount& potOut, CAmount& burned)
+{
+    const int n = (int)verified.size();
+    pay.assign(n, 0);
+    potOut = 0;
+    burned = 0;
+    if (n <= 0) {
+        potOut = potIn < 0 ? 0 : potIn;
+        return;
+    }
+    std::vector<CAmount> shares = SplitReward(subsidy, n);
+    if ((int)shares.size() != n)
+        shares.assign(n, 0);
+    CAmount ten = 0;
+    for (int i = 0; i < n; i++) {
+        const CAmount share = shares[i];
+        if (verified[i]) {
+            pay[i] = share;
+        } else {
+            const CAmount nowPay = share / 4;
+            const CAmount roll = share / 10;
+            pay[i] = nowPay;
+            ten += roll;
+            burned += share - nowPay - roll;
+        }
+    }
+    if (fees > 0)
+        pay[0] += fees;
+    const CAmount potAvail = (potIn < 0 ? 0 : potIn) + ten;
+    std::vector<int> verifiedWinners;
+    for (int i = 0; i < n; i++) {
+        if (verified[i])
+            verifiedWinners.push_back(i);
+    }
+    if (!verifiedWinners.empty()) {
+        const std::vector<CAmount> parts = SplitReward(potAvail, (int)verifiedWinners.size());
+        if ((int)parts.size() == (int)verifiedWinners.size()) {
+            for (size_t j = 0; j < verifiedWinners.size(); j++)
+                pay[verifiedWinners[j]] += parts[j];
+        }
+        potOut = 0;
+    } else {
+        potOut = potAvail;
+    }
+}
+
+static bool StateRoot(const OpenState& state, uint256& root)
+{
+    std::vector<uint256> leaves;
+    std::vector<unsigned char> buf;
+    auto push = [&](const OpenSeat& s, bool line) {
+        buf.clear();
+        SerializeOpenSeat(s, line, buf);
+        leaves.push_back(HashOpenEntry(buf));
+    };
+    for (const auto& s : state.seats)
+        push(s, false);
+    for (const auto& s : state.line)
+        push(s, true);
+    bool mutated = false;
+    root = ComputeMerkleRoot(leaves, &mutated);
+    return !mutated;
+}
+
+static void SerializeStateBody(const OpenState& state, std::vector<unsigned char>& raw)
+{
+    raw.clear();
+    std::vector<unsigned char> buf;
+    for (const auto& s : state.seats) {
+        buf.clear();
+        SerializeOpenSeat(s, false, buf);
+        raw.insert(raw.end(), buf.begin(), buf.end());
+    }
+    for (const auto& s : state.line) {
+        buf.clear();
+        SerializeOpenSeat(s, true, buf);
+        raw.insert(raw.end(), buf.begin(), buf.end());
+    }
+}
+
+static bool ParseStateBody(const std::vector<unsigned char>& raw, OpenState& state)
+{
+    state.seats.clear();
+    state.line.clear();
+    size_t off = 0;
+    while (off < raw.size()) {
+        const unsigned char tag = raw[off++];
+        if (tag != 1 && tag != 2)
+            return false;
+        if (off + 20 > raw.size())
+            return false;
+        OpenSeat s;
+        memcpy(s.id.begin(), &raw[off], 20);
+        off += 20;
+        if (tag == 1) {
+            if (off + 5 > raw.size())
+                return false;
+            if (raw[off] > 1)
+                return false;
+            s.verified = raw[off++] == 1;
+            s.seatedAt = (int32_t)ReadU32(raw, off);
+            off += 4;
+        } else {
+            s.verified = false;
+            s.seatedAt = 0;
+        }
+        if (off >= raw.size())
+            return false;
+        const unsigned hlen = raw[off++];
+        if (hlen < 1 || hlen > MAX_X_HANDLE || off + hlen > raw.size())
+            return false;
+        s.handle.assign(raw.begin() + off, raw.begin() + off + hlen);
+        off += hlen;
+        std::string norm;
+        std::string err;
+        if (!NormalizeXHandle(s.handle, norm, err) || norm != s.handle)
+            return false;
+        if (off + 2 > raw.size())
+            return false;
+        const unsigned slen = (unsigned)raw[off] | ((unsigned)raw[off + 1] << 8);
+        off += 2;
+        if (slen < 1 || slen > 520 || off + slen > raw.size())
+            return false;
+        s.script.assign(raw.begin() + off, raw.begin() + off + slen);
+        off += slen;
+        if (IdFromScript(s.script) != s.id)
+            return false;
+        if (tag == 1)
+            state.seats.push_back(s);
+        else
+            state.line.push_back(s);
+    }
+    for (size_t i = 1; i < state.seats.size(); i++) {
+        if (!(state.seats[i - 1].id < state.seats[i].id))
+            return false;
+    }
+    return true;
+}
+
+static bool WitnessSeatBytes(const CBlock& block, std::vector<unsigned char>& raw)
+{
+    raw.clear();
+    if (block.vtx.empty() || block.vtx[0]->vin.empty())
+        return false;
+    const auto& stack = block.vtx[0]->vin[0].scriptWitness.stack;
+    if (stack.empty())
+        return true;
+    if (stack[0].size() != 32)
+        return false;
+    for (size_t i = 1; i < stack.size(); i++) {
+        if (stack[i].empty() || stack[i].size() > 520)
+            return false;
+        if (i + 1 < stack.size() && stack[i].size() != 520)
+            return false;
+        raw.insert(raw.end(), stack[i].begin(), stack[i].end());
+    }
+    return true;
+}
+
+static CScript MakeOpenCommitment(const uint256& root, CAmount pot)
+{
+    std::vector<unsigned char> data;
+    data.push_back((unsigned char)COMMIT_MAGIC_V2[0]);
+    data.push_back((unsigned char)COMMIT_MAGIC_V2[1]);
+    data.push_back((unsigned char)COMMIT_MAGIC_V2[2]);
+    data.push_back((unsigned char)COMMIT_MAGIC_V2[3]);
+    data.insert(data.end(), root.begin(), root.end());
+    AppendU64(data, (uint64_t)pot);
+    return CScript() << OP_RETURN << data;
+}
+
+static bool ParseOpenCommitment(const CScript& script, uint256& root, CAmount& pot)
+{
+    if (script.empty() || script[0] != OP_RETURN)
+        return false;
+    CScript::const_iterator pc = script.begin() + 1;
+    std::vector<unsigned char> data;
+    opcodetype opcode;
+    if (!script.GetOp(pc, opcode, data) || data.size() != 4 + 32 + 8)
+        return false;
+    if (data[0] != (unsigned char)COMMIT_MAGIC_V2[0] ||
+        data[1] != (unsigned char)COMMIT_MAGIC_V2[1] ||
+        data[2] != (unsigned char)COMMIT_MAGIC_V2[2] ||
+        data[3] != (unsigned char)COMMIT_MAGIC_V2[3])
+        return false;
+    memcpy(root.begin(), &data[4], 32);
+    const uint64_t raw = ReadU64(data, 36);
+    if (raw > (uint64_t)MAX_MONEY)
+        return false;
+    pot = (CAmount)raw;
+    return true;
+}
+
+bool ParseOpenState(const CBlock& block, OpenState& state)
+{
+    state = OpenState();
+    if (block.vtx.empty())
+        return false;
+    bool found = false;
+    uint256 committedRoot;
+    for (const auto& out : block.vtx[0]->vout) {
+        uint256 root;
+        CAmount pot = 0;
+        if (ParseOpenCommitment(out.scriptPubKey, root, pot)) {
+            if (found)
+                return false;
+            found = true;
+            committedRoot = root;
+            state.pot = pot;
+        }
+    }
+    if (!found)
+        return false;
+    std::vector<unsigned char> raw;
+    if (!WitnessSeatBytes(block, raw) || !ParseStateBody(raw, state))
+        return false;
+    uint256 root;
+    if (!StateRoot(state, root) || root != committedRoot)
+        return false;
+    return true;
+}
+
+CAmount BlockOpenPot(const CBlock& block)
+{
+    OpenState state;
+    if (!ParseOpenState(block, state))
+        return 0;
+    return state.pot;
+}
+
+enum ParentLoad { PARENT_OK, PARENT_MISSING, PARENT_BAD };
+
+static ParentLoad LoadParentOpenState(const uint256& prevHash, int nHeight, OpenState& parent)
+{
+    parent = OpenState();
+    if (nHeight <= 1)
+        return PARENT_OK;
+    LOCK(cs_main);
+    BlockMap::iterator it = mapBlockIndex.find(prevHash);
+    if (it == mapBlockIndex.end() || !it->second)
+        return PARENT_MISSING;
+    if (it->second->nHeight + 1 != nHeight)
+        return PARENT_BAD;
+    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+    if (it->second->nHeight < activation)
+        return PARENT_OK;
+    if (!(it->second->nStatus & BLOCK_HAVE_DATA))
+        return PARENT_MISSING;
+    CBlock parentBlock;
+    if (!ReadBlockFromDisk(parentBlock, it->second, GetParams().GetConsensus()))
+        return PARENT_MISSING;
+    if (!ParseOpenState(parentBlock, parent))
+        return PARENT_BAD;
+    return PARENT_OK;
+}
+
+static std::vector<OpenAccount> LiveOpenAccounts()
+{
+    std::vector<OpenAccount> live;
+    const std::vector<ActiveNode> nodes = GetRegistry().ActiveNodes(GetTime());
+    live.reserve(nodes.size());
+    for (const auto& node : nodes) {
+        if (RequireXAttestation() && !HasAttestation(node.id))
+            continue;
+        OpenAccount a;
+        a.id = node.id;
+        a.handle = node.x.handle;
+        a.verified = node.verified;
+        a.script = node.script;
+        bool attested = false;
+        if (AttestationVerified(node.id, attested))
+            a.verified = attested;
+        live.push_back(a);
+    }
+    return live;
+}
+
+static uint256 SeedDigestV2(int nHeight, const uint256& prevHash, const uint256& root, CAmount pot)
+{
+    uint256 h;
+    unsigned char ht[4];
+    ht[0] = (uint32_t)nHeight & 0xff;
+    ht[1] = ((uint32_t)nHeight >> 8) & 0xff;
+    ht[2] = ((uint32_t)nHeight >> 16) & 0xff;
+    ht[3] = ((uint32_t)nHeight >> 24) & 0xff;
+    unsigned char potle[8];
+    const uint64_t p = (uint64_t)pot;
+    for (int i = 0; i < 8; i++)
+        potle[i] = (p >> (8 * i)) & 0xff;
+    CSHA256 w;
+    w.Write((const unsigned char*)SEED_DIGEST_MAGIC_V2, strlen(SEED_DIGEST_MAGIC_V2));
+    w.Write(prevHash.begin(), prevHash.size());
+    w.Write(ht, 4);
+    w.Write(root.begin(), root.size());
+    w.Write(potle, 8);
+    w.Finalize(h.begin());
+    return h;
+}
+
+static CScript MakeSeedCommitmentV2(int nHeight, const uint256& prevHash, const uint256& root, CAmount pot)
+{
+    std::vector<unsigned char> sig;
+    const uint256 digest = SeedDigestV2(nHeight, prevHash, root, pot);
+    if (!g_attestorKey.IsValid() || !g_attestorKey.SignCompact(digest, sig) || sig.size() != 65)
+        return CScript();
+    std::vector<unsigned char> data;
+    data.push_back((unsigned char)SEED_BLOCK_MAGIC[0]);
+    data.push_back((unsigned char)SEED_BLOCK_MAGIC[1]);
+    data.push_back((unsigned char)SEED_BLOCK_MAGIC[2]);
+    data.push_back((unsigned char)SEED_BLOCK_MAGIC[3]);
+    data.insert(data.end(), sig.begin(), sig.end());
+    return CScript() << OP_RETURN << data;
+}
+
+static bool CheckSeedCommitmentV2(int nHeight, const uint256& prevHash, const uint256& root, CAmount pot, const CScript& script)
+{
+    if (script.empty() || script[0] != OP_RETURN)
+        return false;
+    CScript::const_iterator pc = script.begin() + 1;
+    std::vector<unsigned char> data;
+    opcodetype opcode;
+    if (!script.GetOp(pc, opcode, data) || data.size() != 4 + 65)
+        return false;
+    if (data[0] != (unsigned char)SEED_BLOCK_MAGIC[0] ||
+        data[1] != (unsigned char)SEED_BLOCK_MAGIC[1] ||
+        data[2] != (unsigned char)SEED_BLOCK_MAGIC[2] ||
+        data[3] != (unsigned char)SEED_BLOCK_MAGIC[3])
+        return false;
+    std::vector<unsigned char> sig(data.begin() + 4, data.end());
+    const CPubKey pub = AttestorPub();
+    if (sig.size() != 65 || !pub.IsFullyValid())
+        return false;
+    CPubKey rec;
+    if (!rec.RecoverCompact(SeedDigestV2(nHeight, prevHash, root, pot), sig))
+        return false;
+    return rec == pub;
+}
+
+struct OpenDraw {
+    OpenState state;
+    CAmount potIn;
+    CAmount burned;
+    int winnerCount;
+    uint256 seed;
+    std::vector<uint160> winners;
+    std::vector<CAmount> pay;
+};
+
+static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesisTime, CAmount subsidy, CAmount fees, OpenDraw& out)
+{
+    const Consensus::Params& params = GetParams().GetConsensus();
+    OpenState parent;
+    if (LoadParentOpenState(prevHash, nHeight, parent) != PARENT_OK) {
+        LogPrintf("lottery: parent open state unavailable at height %d\n", nHeight);
+        return false;
+    }
+    out.potIn = parent.pot;
+    std::set<uint160> already;
+    std::set<std::string> takenHandles;
+    for (const auto& s : parent.seats) {
+        already.insert(s.id);
+        takenHandles.insert(s.handle);
+    }
+    for (const auto& s : parent.line) {
+        already.insert(s.id);
+        takenHandles.insert(s.handle);
+    }
+    std::vector<OpenAccount> admitted;
+    for (const auto& a : LiveOpenAccounts()) {
+        if (already.count(a.id) || takenHandles.count(a.handle))
+            continue;
+        admitted.push_back(a);
+    }
+    if (!BuildOpenState(parent, nHeight, admitted, out.state)) {
+        LogPrintf("lottery: seat transition rejected at height %d\n", nHeight);
+        return false;
+    }
+    const int interval = HalvingIntervalForHeight(nHeight, params.nSubsidyHalvingInterval,
+                                                  params.nOpenLotteryHalvingInterval,
+                                                  params.nOpenLotteryActivationHeight);
+    out.winnerCount = WinnerCount(nHeight, interval);
+    const int64_t slot = SlotFromHeight(nHeight, genesisTime);
+    out.seed = Seed(prevHash, slot);
+    std::vector<uint160> ids;
+    std::map<uint160, bool> verifiedById;
+    for (const auto& s : out.state.seats) {
+        ids.push_back(s.id);
+        verifiedById[s.id] = s.verified;
+    }
+    out.winners = SelectWinners(ids, out.seed, out.winnerCount);
+    std::vector<bool> verified;
+    verified.reserve(out.winners.size());
+    for (const auto& id : out.winners)
+        verified.push_back(verifiedById[id]);
+    OpenRewardSplit(verified, subsidy, fees, out.potIn, out.pay, out.state.pot, out.burned);
+    return !out.winners.empty();
+}
+
+static void ApplyOpenCoinbase(CBlock& block, int nHeight, const uint256& prevHash, int64_t genesisTime,
+                              CAmount subsidy, CAmount nFees, const CScript& producerScript)
+{
+    const int64_t now = GetTime();
+    if (!producerScript.empty())
+        GetRegistry().SetLocalScript(producerScript);
+    GetRegistry().HeartbeatLocal(now);
+
+    OpenDraw draw;
+    if (!ComputeOpenDraw(nHeight, prevHash, genesisTime, subsidy, nFees, draw)) {
+        LogPrintf("lottery: open draw failed at height %d\n", nHeight);
+        return;
+    }
+
+    std::map<uint160, CScript> scripts;
+    for (const auto& s : draw.state.seats) {
+        if (!s.script.empty())
+            scripts[s.id] = s.script;
+    }
+    for (const auto& node : GetRegistry().ActiveNodes(GetTime()))
+        scripts[node.id] = node.script;
+
+    CMutableTransaction tx(*block.vtx[0]);
+    tx.vout.clear();
+    for (size_t i = 0; i < draw.winners.size(); i++) {
+        auto sit = scripts.find(draw.winners[i]);
+        if (sit == scripts.end() || sit->second.empty()) {
+            LogPrintf("lottery: no payout script for winner %s\n", draw.winners[i].GetHex());
+            return;
+        }
+        tx.vout.push_back(CTxOut(draw.pay[i], sit->second));
+    }
+    uint256 root;
+    if (!StateRoot(draw.state, root)) {
+        LogPrintf("lottery: seat merkle root rejected\n");
+        return;
+    }
+    tx.vout.push_back(CTxOut(0, MakeOpenCommitment(root, draw.state.pot)));
+    if (RequireXAttestation()) {
+        const CScript seedSig = MakeSeedCommitmentV2(nHeight, prevHash, root, draw.state.pot);
+        if (seedSig.empty()) {
+            LogPrintf("lottery: open block missing seed signature\n");
+            return;
+        }
+        tx.vout.push_back(CTxOut(0, seedSig));
+    }
+    std::vector<unsigned char> raw;
+    SerializeStateBody(draw.state, raw);
+    tx.vin[0].scriptWitness.stack.clear();
+    tx.vin[0].scriptWitness.stack.push_back(std::vector<unsigned char>(32, 0));
+    for (size_t i = 0; i < raw.size(); i += 520) {
+        const size_t n = std::min<size_t>(520, raw.size() - i);
+        tx.vin[0].scriptWitness.stack.emplace_back(raw.begin() + i, raw.begin() + i + n);
+    }
+    block.vtx[0] = MakeTransactionRef(std::move(tx));
+}
+
+static bool CheckOpenCoinbase(const CBlock& block, int nHeight, const uint256& prevHash, int64_t genesisTime,
+                              CAmount subsidy, CValidationState& state)
+{
+    if (block.vtx.empty() || !block.vtx[0]->IsCoinBase())
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery", false, "missing coinbase");
+
+    OpenState committed;
+    if (!ParseOpenState(block, committed))
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-commit", false,
+                         "coinbase missing open-lottery seat commitment");
+    OpenState parent;
+    const ParentLoad parentLoad = LoadParentOpenState(prevHash, nHeight, parent);
+    if (parentLoad == PARENT_MISSING)
+        return state.Error("parent lottery block not available");
+    if (parentLoad != PARENT_OK)
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-parent", false,
+                         "parent lottery state unavailable");
+    if (!OpenStateMatches(parent, nHeight, committed))
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-seats", false,
+                         "seat list does not follow the parent");
+
+    const Consensus::Params& params = GetParams().GetConsensus();
+    const int interval = HalvingIntervalForHeight(nHeight, params.nSubsidyHalvingInterval,
+                                                  params.nOpenLotteryHalvingInterval,
+                                                  params.nOpenLotteryActivationHeight);
+    const int k = WinnerCount(nHeight, interval);
+    const int64_t slot = SlotFromHeight(nHeight, genesisTime);
+    const uint256 seed = Seed(prevHash, slot);
+    std::vector<uint160> ids;
+    std::map<uint160, bool> verifiedById;
+    for (const auto& s : committed.seats) {
+        ids.push_back(s.id);
+        verifiedById[s.id] = s.verified;
+    }
+    const std::vector<uint160> winners = SelectWinners(ids, seed, k);
+    if (winners.empty())
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-empty", false,
+                         "committed seats produced no winners");
+    std::vector<bool> verified;
+    for (const auto& id : winners)
+        verified.push_back(verifiedById[id]);
+    std::vector<CAmount> base;
+    CAmount potOut = 0;
+    CAmount burned = 0;
+    OpenRewardSplit(verified, subsidy, 0, parent.pot, base, potOut, burned);
+    if (committed.pot != potOut)
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-pot", false,
+                         "rolled pot does not match the parent");
+
+    uint256 root;
+    if (!StateRoot(committed, root))
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-root", false,
+                         "seat merkle root is not canonical");
+
+    if (RequireXAttestation()) {
+        bool foundXsd = false;
+        for (const auto& out : block.vtx[0]->vout) {
+            if (CheckSeedCommitmentV2(nHeight, prevHash, root, committed.pot, out.scriptPubKey)) {
+                foundXsd = true;
+                break;
+            }
+        }
+        if (!foundXsd)
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-xsd", false,
+                             "coinbase missing baked-seed signature");
+    }
+
+    std::vector<CTxOut> pays;
+    for (const auto& out : block.vtx[0]->vout) {
+        if (out.scriptPubKey.empty())
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-script", false,
+                             "empty coinbase script");
+        if (out.scriptPubKey[0] == OP_RETURN)
+            continue;
+        pays.push_back(out);
+    }
+    if (pays.size() != winners.size())
+        return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-count", false,
+                         "winner output count mismatch");
+    for (size_t i = 0; i < winners.size(); i++) {
+        if (pays[i].nValue < base[i] || !MoneyRange(pays[i].nValue))
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
+                             "payout amount mismatch");
+        if (i > 0 && pays[i].nValue != base[i])
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-split", false,
+                             "payout amount mismatch");
+        if (IdFromScript(pays[i].scriptPubKey) != winners[i])
+            return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-winner", false,
+                             "payout script does not match winner");
+    }
+    return true;
+}
+
 Draw ComputeDraw(int nNextHeight,
                  const uint256& prevBlockHash,
                  int64_t genesisTime,
@@ -1438,6 +2252,20 @@ Draw ComputeDraw(int nNextHeight,
                  int64_t now)
 {
     Draw d;
+    if (OpenLotteryActive(nNextHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight)) {
+        OpenDraw open;
+        d.nHeight = nNextHeight;
+        d.slot = SlotFromHeight(nNextHeight, genesisTime);
+        if (ComputeOpenDraw(nNextHeight, prevBlockHash, genesisTime, subsidy, 0, open)) {
+            d.winnerCount = open.winnerCount;
+            d.seed = open.seed;
+            for (const auto& s : open.state.seats)
+                d.active.push_back(s.id);
+            d.winners = open.winners;
+            d.rewards = open.pay;
+        }
+        return d;
+    }
     d.nHeight = nNextHeight;
     d.slot = SlotFromHeight(nNextHeight, genesisTime);
     d.winnerCount = WinnerCount(nNextHeight, nSubsidyHalvingInterval);
@@ -1520,6 +2348,10 @@ void ApplyCoinbasePayouts(CBlock& block,
 {
     if (nHeight < 1 || block.vtx.empty())
         return;
+    if (OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight)) {
+        ApplyOpenCoinbase(block, nHeight, prevBlockHash, genesisTime, subsidy, nFees, producerScript);
+        return;
+    }
 
     const int64_t now = GetTime();
     if (!producerScript.empty())
@@ -1565,6 +2397,8 @@ bool CheckLotteryCoinbase(const CBlock& block,
 {
     if (nHeight < 1)
         return true;
+    if (OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight))
+        return CheckOpenCoinbase(block, nHeight, prevBlockHash, genesisTime, subsidy, state);
     if (block.vtx.empty() || !block.vtx[0]->IsCoinBase())
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery", false, "missing coinbase");
 
@@ -1885,9 +2719,12 @@ static void ProducerThread(const CChainParams& chainparams)
             }
 
             CAmount subsidy = GetBlockSubsidy(nextHeight, consensus);
+            const int interval = HalvingIntervalForHeight(nextHeight, consensus.nSubsidyHalvingInterval,
+                                                         consensus.nOpenLotteryHalvingInterval,
+                                                         consensus.nOpenLotteryActivationHeight);
             Draw draw = ComputeDraw(nextHeight, tip->GetBlockHash(),
                                     chainparams.GenesisBlock().nTime,
-                                    consensus.nSubsidyHalvingInterval,
+                                    interval,
                                     subsidy, now);
 
             if (draw.winners.empty()) {

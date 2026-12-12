@@ -193,7 +193,10 @@ ClientModel::LotteryGuiInfo ClientModel::getLotteryGuiInfo() const
     CAmount subsidy = GetBlockSubsidy(nextHeight, consensus);
     lottery::Draw draw = lottery::ComputeDraw(nextHeight, prev,
                                               params.GenesisBlock().nTime,
-                                              consensus.nSubsidyHalvingInterval,
+                                              lottery::HalvingIntervalForHeight(nextHeight,
+                                                                                consensus.nSubsidyHalvingInterval,
+                                                                                consensus.nOpenLotteryHalvingInterval,
+                                                                                consensus.nOpenLotteryActivationHeight),
                                               subsidy, now);
     const lottery::XAccount localX = lottery::GetRegistry().LocalXAccount();
     info.handle = QString::fromStdString(localX.handle);

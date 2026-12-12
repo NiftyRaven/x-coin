@@ -136,6 +136,9 @@ public:
     CMainParams() {
         strNetworkID = "main";
         consensus.nSubsidyHalvingInterval = 2100000;  //~ 4 yrs at 1 min block time
+        // 149624 is 2026-12-25 05:00 UTC on the slot clock (height 130992 = 2026-12-12 06:28 UTC).
+        consensus.nOpenLotteryActivationHeight = 149624;
+        consensus.nOpenLotteryHalvingInterval = 1051200;
         consensus.nBIP34Enabled = true;
         consensus.nBIP65Enabled = true; // 000000000000000004c2b624ed5d7756c508d90fd0da2c7c679febfa6c4735f0
         consensus.nBIP66Enabled = true;
@@ -303,6 +306,8 @@ public:
     CTestNetParams() {
         strNetworkID = "test";
         consensus.nSubsidyHalvingInterval = 2100000;  //~ 4 yrs at 1 min block time
+        consensus.nOpenLotteryActivationHeight = 1;
+        consensus.nOpenLotteryHalvingInterval = 1051200;
         consensus.nBIP34Enabled = true;
         consensus.nBIP65Enabled = true; // 000000000000000004c2b624ed5d7756c508d90fd0da2c7c679febfa6c4735f0
         consensus.nBIP66Enabled = true;
@@ -524,6 +529,8 @@ public:
         consensus.nCSVEnabled = true;
         consensus.nHeightHeaderCheckActivation = 0;
         consensus.nSubsidyHalvingInterval = 150;
+        consensus.nOpenLotteryActivationHeight = 120;
+        consensus.nOpenLotteryHalvingInterval = 150;
         consensus.powLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.kawpowLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.nPowTargetTimespan = 2016 * 60; // 1.4 days

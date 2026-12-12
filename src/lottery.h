@@ -67,11 +67,32 @@ static const size_t MAX_HEARTBEAT_SCRIPT = 520;
 static const size_t MAX_HEARTBEAT_SIG = 65;
 static const size_t MAX_X_HANDLE = 32;
 static const char COMMIT_MAGIC[4] = {'X', 'H', 'B', '1'};
+static const char COMMIT_MAGIC_V2[4] = {'X', 'H', 'B', '2'};
 static const char ATTEST_MAGIC[4] = {'X', 'V', 'A', '1'};
 static const char HEARTBEAT_MAGIC[] = "xcoin-xhb-v2";
 static const char ATTEST_DIGEST_MAGIC[] = "xcoin-xva-v1";
 static const char SEED_BLOCK_MAGIC[4] = {'X', 'S', 'D', '1'};
 static const char SEED_DIGEST_MAGIC[] = "xcoin-xsd-v1";
+static const char SEED_DIGEST_MAGIC_V2[] = "xcoin-xsd-v2";
+/** Unverified seat must be held this many blocks before it can be replaced. */
+static const int OPEN_LOTTERY_MIN_HOLD = 60;
+static const int64_t OPEN_LOTTERY_MIN_ACCOUNT_AGE = 30 * 24 * 60 * 60;
+static const int64_t OPEN_LOTTERY_MIN_FOLLOWERS = 10;
+
+inline int HalvingIntervalForHeight(int nHeight, int legacyInterval, int openInterval, int activationHeight)
+{
+    if (openInterval > 0 && activationHeight > 0 && nHeight >= activationHeight)
+        return openInterval;
+    return legacyInterval;
+}
+
+inline bool OpenLotteryActive(int nHeight, int activationHeight)
+{
+    return activationHeight > 0 && nHeight >= activationHeight;
+}
+
+/** True when the next block on the active chain uses the open-lottery rules. */
+bool OpenLotteryRulesActive();
 
 struct XAccount {
     std::string handle; // normalized lowercase, no leading '@'
@@ -85,6 +106,7 @@ struct ActiveNode {
     int64_t lastSeen;
     int64_t joined; // first seen; freeze uses joined < slot_start
     XAccount x;
+    bool verified;
 };
 
 struct VerifiedXAccount {
@@ -257,6 +279,46 @@ bool IsWinner(const uint160& id, const std::vector<uint160>& winners);
 /** Split total into k parts; remainder satoshis go to the first winners. */
 std::vector<CAmount> SplitReward(CAmount total, int winners);
 
+struct OpenAccount {
+    uint160 id;
+    std::string handle;
+    bool verified;
+    CScript script;
+};
+
+struct OpenSeat {
+    uint160 id;
+    std::string handle;
+    bool verified;
+    int32_t seatedAt;
+    CScript script;
+};
+
+struct OpenState {
+    std::vector<OpenSeat> seats;
+    std::vector<OpenSeat> line;
+    CAmount pot;
+    OpenState() : pot(0) {}
+};
+
+/** Next seat list and waiting line. Admitted accounts are those not already seated or waiting. */
+bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<OpenAccount>& admitted, OpenState& next);
+/** True when `child` is the seat transition BuildOpenState produces from `parent`. Pot is not compared. */
+bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child);
+
+/**
+ * Split one block's subsidy. Fees are added to the first winner and are not
+ * part of the 25/65/10 cut. `potOut` is what the next block inherits.
+ */
+void OpenRewardSplit(const std::vector<bool>& verified, CAmount subsidy, CAmount fees, CAmount potIn,
+                     std::vector<CAmount>& pay, CAmount& potOut, CAmount& burned);
+
+/** Age and follower bar checked before the seed stamps an account. */
+bool PassesOpenEligibility(int64_t createdAt, int64_t followers, int64_t now);
+
+bool ParseOpenState(const CBlock& block, OpenState& state);
+CAmount BlockOpenPot(const CBlock& block);
+
 struct Draw {
     int nHeight;
     int64_t slot;
@@ -318,6 +380,9 @@ void SetAttestorPubForTest(const CPubKey& pub);
 void ResetAttestations();
 void StoreAttestation(const uint160& id, const std::string& handle,
                       const std::vector<unsigned char>& sig);
+/** Seed lookup result. A later copy of the same stamp does not change this bit. */
+void NoteAttestationVerified(const uint160& id, bool verified);
+bool AttestationVerified(const uint160& id, bool& verified);
 bool HasAttestation(const uint160& id);
 bool GetAttestation(const uint160& id, std::string& handle,
                     std::vector<unsigned char>& sig);
