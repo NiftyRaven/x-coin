@@ -32,8 +32,10 @@ UniValue getlotteryinfo(const JSONRPCRequest& request)
             "X Coin produces blocks by a minute lottery among X Verified active nodes, not PoW.\n"
             "X Verified is X's blue check / X Premium (and business / government org checks)\n"
             "from GET /2/users/me — https://help.x.com/en/managing-your-account/about-x-bluecheck\n"
-            "A node with no Sign in with X session, or whose session is not X Verified,\n"
-            "is not lottery-eligible (zero chance). It may still sync, relay, send, and receive.\n"
+            "A node with no Sign in with X session is not lottery-eligible. Before\n"
+            "open-lottery activation, a session that is not X Verified has zero chance.\n"
+            "From activation, an account at least 30 days old with at least 10 followers\n"
+            "can join. It may still sync, relay, send, and receive.\n"
             "An X Verified session plus a running wallet cannot be excluded from the draw.\n"
             "The operator invite list is optional pins / invites, not a lottery gate.\n"
             "\nResult:\n"
@@ -237,8 +239,9 @@ UniValue getactivenodes(const JSONRPCRequest& request)
         throw std::runtime_error(
             "getactivenodes\n"
             "\nList lottery-eligible active nodes (local registry, filled by heartbeats and P2P xhb gossip).\n"
-            "A node is active if it heartbeated an X Verified identity within the last 180 seconds.\n"
-            "Unlinked or unverified (no X blue check) local heartbeats are ignored. id is Hash160(payout script).\n"
+            "Before open-lottery activation, a node is active if it heartbeated an X Verified\n"
+            "identity within the last 180 seconds. From activation, an unverified account at\n"
+            "least 30 days old with at least 10 followers can heartbeat. id is Hash160(payout script).\n"
             "\nResult:\n"
             "[\n"
             "  {\"id\":\"hex\", \"script\":\"hex\", \"lastseen\": n, \"local\": bool,\n"
@@ -286,9 +289,11 @@ UniValue registeractivenode(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() > 3)
         throw std::runtime_error(
             "registeractivenode ( payout xaccount xuserid )\n"
-            "\nRecord a heartbeat for an active node. Requires a Sign in with X session\n"
-            "that is X Verified (blue check from GET /2/users/me). Unverified sessions\n"
-            "have zero chance. The operator invite list cannot exclude a verified wallet.\n"
+            "\nRecord a heartbeat for an active node. Requires a Sign in with X session.\n"
+            "Before open-lottery activation the session must be X Verified (blue check\n"
+            "from GET /2/users/me). From activation, an unverified session is accepted\n"
+            "when the account is at least 30 days old and has at least 10 followers.\n"
+            "The operator invite list cannot exclude a verified wallet.\n"
             "The handle and user id must match the signed-in session. Typed foreign\n"
             "handles are rejected. Gossip heartbeats still need a payout-key signature;\n"
             "this RPC is the local, session-trusted path.\n"
@@ -312,8 +317,17 @@ UniValue registeractivenode(const JSONRPCRequest& request)
     std::string serr;
     if (!xsession::RequireSession(serr))
         throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
-    if (!xsession::RequireXVerified(serr))
-        throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
+    if (!lottery::OpenLotteryRulesActive()) {
+        if (!xsession::RequireXVerified(serr))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
+    } else if (!xsession::SessionIsXVerified()) {
+        xsession::Session sess;
+        if (!xsession::LoadSession(sess, serr))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
+        if (!lottery::PassesOpenEligibility(sess.createdAt, sess.followers, GetTime()))
+            throw JSONRPCError(RPC_INVALID_PARAMETER,
+                               "account is under 30 days or has fewer than 10 followers");
+    }
 
     CScript script = lottery::GetRegistry().LocalScript();
     lottery::XAccount x = lottery::GetRegistry().LocalXAccount();
@@ -350,7 +364,7 @@ UniValue registeractivenode(const JSONRPCRequest& request)
         x.userId = sessionUid;
 
     const int64_t now = GetTime();
-    if (!lottery::GetRegistry().Heartbeat(script, now, x.handle, x.userId, true))
+    if (!lottery::GetRegistry().Heartbeat(script, now, x.handle, x.userId, xsession::SessionIsXVerified()))
         throw JSONRPCError(RPC_INVALID_PARAMETER, "heartbeat rejected (payout pin or live-handle binding)");
     const uint160 id = lottery::IdFromScript(script);
     UniValue ret(UniValue::VOBJ);

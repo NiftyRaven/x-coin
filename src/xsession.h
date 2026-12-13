@@ -32,6 +32,8 @@ struct Session {
     std::string proofHex;
     bool verified = false;          // users/me "verified"
     std::string verifiedType;       // users/me "verified_type": blue|business|government|…
+    int64_t createdAt = 0;
+    int64_t followers = -1;
     bool IsXVerified() const;
 };
 
@@ -55,7 +57,8 @@ std::string ComputeProof(const std::string& userId, const std::string& username,
 
 /** Persist a session from a real or mock users/me payload, including X Verified. */
 bool SaveSession(const std::string& userId, const std::string& username, int64_t expiresAt,
-                 std::string& err, bool verified = false, const std::string& verifiedType = "");
+                 std::string& err, bool verified = false, const std::string& verifiedType = "",
+                 int64_t createdAt = 0, int64_t followers = -1);
 bool LoadSession(Session& out, std::string& err);
 bool HasValidSession();
 /** Delete xsession.json (the HMAC proof). GUI clean quit only; not xcoind. */

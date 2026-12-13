@@ -503,10 +503,10 @@ void XOAuth::onTokenFinished()
 
 void XOAuth::fetchMe(const QString& token)
 {
-    Q_EMIT status(tr("Calling GET /2/users/me?user.fields=verified,verified_type…"));
+    Q_EMIT status(tr("Calling GET /2/users/me?user.fields=verified,verified_type,created_at,public_metrics…"));
     QUrl url("https://api.twitter.com/2/users/me");
     QUrlQuery q;
-    q.addQueryItem("user.fields", "verified,verified_type");
+    q.addQueryItem("user.fields", "verified,verified_type,created_at,public_metrics");
     url.setQuery(q);
     QNetworkRequest req(url);
     req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
@@ -545,7 +545,7 @@ bool XOAuth::finishFromUsersMe(const QByteArray& body, QString& err)
     // not treat exp as a live-session TTL).
     const int64_t exp = 0;
     // Full replace of any restored xsession.json. The access token is not written.
-    if (!xsession::SaveSession(me.userId, me.username, exp, e, me.verified, me.verifiedType)) {
+    if (!xsession::SaveSession(me.userId, me.username, exp, e, me.verified, me.verifiedType, me.createdAt, me.followers)) {
         err = QString::fromStdString(e);
         return false;
     }

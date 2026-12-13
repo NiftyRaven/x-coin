@@ -10,7 +10,10 @@ A typed handle is not an identity. The wallet uses OAuth 2.0 PKCE, then
 datadir. Send and receive do **not** require that session (normal wallet).
 Claiming the free root does. Before block 149,624, only **X Verified**
 signed-in handles enter the lottery, and only after the **baked seed**
-looks that handle up on X and stamps it (`XVA1`). Local Home
+looks that handle up on X and stamps it (`XVA1`). From block 149,624,
+an unverified account at least 30 days old with at least 10 followers
+can take an unverified seat, and `registeractivenode` accepts that
+session. Local Home
 “eligible” is this session. The draw is the seed’s stamp.
 
 **X Verified** is X’s blue check / X Premium (and org checks per that
@@ -36,13 +39,13 @@ After a successful sign-in:
 | File | Contents |
 | --- | --- |
 | `xsession.key` | 32-byte HMAC secret (created once per datadir, mode `0600`) |
-| `xsession.json` | `id`, `username`, `exp`, `verified`, `verified_type`, HMAC-SHA256 proof (mode `0600`) |
+| `xsession.json` | `id`, `username`, `exp`, `verified`, `verified_type`, HMAC-SHA256 proof (mode `0600`). `created_at` and `followers` when `users/me` returned them; those two are not part of the HMAC |
 
 **Not stored:** X access tokens, refresh tokens, passwords, PKCE verifiers.
 
 Proof message: `xcoin-xsession|{id}|{username}|{exp}|{0|1}|{verified_type}`.
 
-OAuth calls `GET /2/users/me?user.fields=verified,verified_type`.
+OAuth calls `GET /2/users/me?user.fields=verified,verified_type,created_at,public_metrics`.
 `verified==true` (or `verified_type` of `blue` / `business` / `government`)
 is X Verified.
 
