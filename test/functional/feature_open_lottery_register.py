@@ -91,8 +91,10 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         assert "gone" in names
 
         node.setmocktime(base + 601)
-        node.mocklotteryseat("held", held, True)
-        dropped = node.generate(1)[0]
+        dropped = None
+        for _ in range(9):
+            node.mocklotteryseat("held", held, True)
+            dropped = node.generate(1)[0]
         names = [row["handle"] for row in node.getlotteryblock(dropped)["seats"]]
         assert "held" in names
         assert "gone" not in names
@@ -103,15 +105,19 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         returned = node.generate(1)[0]
         back = {row["handle"]: row for row in node.getlotteryblock(returned)["seats"]}
         assert "gone" in back
-        assert back["gone"]["source"] == "desktop"
+        assert "source" not in back["gone"]
+        live = {row["handle"]: row for row in node.getlotteryinfo()["tip_seats"]}
+        assert live["gone"]["source"] == "desktop"
 
         phone = node.mockphoneheartbeat("phoebe", 99)
         phoned = node.generate(1)[0]
         seats = {row["handle"]: row for row in node.getlotteryblock(phoned)["seats"]}
         assert "phoebe" in seats
-        assert seats["phoebe"]["source"] == "phone"
+        assert "source" not in seats["phoebe"]
         assert_equal(seats["phoebe"]["id"], phone["id"])
         assert_equal(seats["phoebe"]["script"], phone["script"])
+        live = {row["handle"]: row for row in node.getlotteryinfo()["tip_seats"]}
+        assert live["phoebe"]["source"] == "phone"
         assert_raises_rpc_error(-8, "heartbeat rejected", node.relayphonehb,
                                  "phoebe", phone["address"], base + 601, "11" * 65, "22" * 83)
 

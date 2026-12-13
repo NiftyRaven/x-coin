@@ -491,6 +491,13 @@ bool InvalidateBlock(CValidationState& state, const CChainParams& chainparams, C
 /** Remove invalidity status from a block and its descendants. */
 bool ResetBlockFailureFlags(CBlockIndex *pindex);
 
+/**
+ * Clear BLOCK_FAILED_VALID from the lowest block at or after open-lottery
+ * activation, and its descendants. Real failures fail again on the next connect.
+ * Returns true when it cleared at least one block.
+ */
+bool RecoverRejectedOpenLotteryBlocks();
+
 /** The currently-connected chain of blocks (protected by cs_main). */
 extern CChain chainActive;
 

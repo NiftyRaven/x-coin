@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <lottery.h>
+#include <assets/xaccount.h>
 #include <xlookup.h>
 #include <key.h>
 #include <pubkey.h>
@@ -101,7 +102,7 @@ BOOST_FIXTURE_TEST_CASE(bind_rejects_bad_payloads, BindGuard)
     std::map<uint8_t, CPubKey> pubs;
     pubs[1] = site.GetPubKey();
     pubs[2] = other.GetPubKey();
-    lottery::SetHatBindPubsForTest(pubs);
+    SetXClaimProofPubsForTest(pubs);
     const int64_t now = 1700000000;
     const uint160 id = user.GetPubKey().GetID();
     const uint32_t expiry = (uint32_t)(now + 3600);
@@ -145,7 +146,7 @@ BOOST_FIXTURE_TEST_CASE(missing_bind_does_not_look_up, BindGuard)
     user.MakeNewKey(true);
     std::map<uint8_t, CPubKey> pubs;
     pubs[1] = site.GetPubKey();
-    lottery::SetHatBindPubsForTest(pubs);
+    SetXClaimProofPubsForTest(pubs);
     lottery::SetHatBindRulesForTest(true);
 
     const CScript script = Payout(user);
@@ -212,6 +213,87 @@ BOOST_FIXTURE_TEST_CASE(proven_replaces_unproven_and_user_id_is_one_entry, BindG
                                                  now + lottery::HEARTBEAT_TTL_SECONDS + 5, true));
     BOOST_CHECK(lottery::GetRegistry().IsSameEntry(Payout(d), "renamed"));
     BOOST_CHECK(!lottery::GetRegistry().IsSameEntry(Payout(b), "alice"));
+}
+
+BOOST_FIXTURE_TEST_CASE(old_unbound_timestamp_does_not_refresh, BindGuard)
+{
+    CKey user;
+    user.MakeNewKey(true);
+    const CScript script = Payout(user);
+    const int64_t now = 1700000000;
+    SetMockTime(now);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(user, now, script, "alice", 0, sig, true));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now, "alice", 0, true, sig, {},
+                                         lottery::EntrySource::Desktop) == lottery::HbStatus::Ok);
+    std::vector<unsigned char> oldSig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(user, now - 30, script, "alice", 0, oldSig, true));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now - 30, "alice", 0, true, oldSig, {},
+                                         lottery::EntrySource::Desktop) == lottery::HbStatus::Replay);
+    BOOST_CHECK(lottery::GetRegistry().Heard(lottery::IdFromScript(script), "alice", now, 0));
+    SetMockTime(now + lottery::HEARTBEAT_TTL_SECONDS + 5);
+    BOOST_CHECK(!lottery::GetRegistry().Heard(lottery::IdFromScript(script), "alice", GetTime(), lottery::HEARTBEAT_TTL_SECONDS));
+}
+
+BOOST_FIXTURE_TEST_CASE(expired_bind_keeps_a_known_entry, BindGuard)
+{
+    CKey site;
+    site.MakeNewKey(true);
+    CKey user;
+    user.MakeNewKey(true);
+    std::map<uint8_t, CPubKey> pubs;
+    pubs[1] = site.GetPubKey();
+    SetXClaimProofPubsForTest(pubs);
+    lottery::SetHatBindRulesForTest(true);
+    const int64_t now = 1700000000;
+    SetMockTime(now);
+    const CScript script = Payout(user);
+    const uint160 id = user.GetPubKey().GetID();
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(user, now, script, "alice", 0, sig, true));
+    const std::vector<unsigned char> bind = SignBind(site, 1, 7, id, "alice", (uint32_t)(now + 1000));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now, "alice", 0, true, sig, bind,
+                                         lottery::EntrySource::Desktop) == lottery::HbStatus::Ok);
+    const std::vector<unsigned char> expired = SignBind(site, 1, 7, id, "alice", (uint32_t)now);
+    std::vector<unsigned char> later;
+    BOOST_REQUIRE(lottery::SignHeartbeat(user, now + 1, script, "alice", 0, later, true));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now + 1, "alice", 0, true, later, expired,
+                                         lottery::EntrySource::Desktop) == lottery::HbStatus::Ok);
+
+    CKey stranger;
+    stranger.MakeNewKey(true);
+    const CScript other = Payout(stranger);
+    std::vector<unsigned char> strangerSig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(stranger, now + 1, other, "bob", 0, strangerSig, true));
+    const std::vector<unsigned char> strangerBind = SignBind(site, 1, 8, stranger.GetPubKey().GetID(), "bob", (uint32_t)now);
+    BOOST_CHECK(lottery::SubmitHeartbeat(other, now + 1, "bob", 0, true, strangerSig, strangerBind,
+                                         lottery::EntrySource::Desktop) == lottery::HbStatus::BadBind);
+}
+
+BOOST_FIXTURE_TEST_CASE(claim_signature_is_not_a_bind, BindGuard)
+{
+    CKey site;
+    site.MakeNewKey(true);
+    CKey user;
+    user.MakeNewKey(true);
+    std::map<uint8_t, CPubKey> pubs;
+    pubs[1] = site.GetPubKey();
+    SetXClaimProofPubsForTest(pubs);
+    const int64_t now = 1700000000;
+    const uint160 id = user.GetPubKey().GetID();
+    const uint32_t expiry = (uint32_t)(now + 1000);
+    const std::vector<unsigned char> bind = SignBind(site, 1, 42, id, "alice", expiry);
+    lottery::HatBind parsed;
+    BOOST_CHECK(lottery::VerifyHatBind(bind, id, "alice", now, parsed));
+    const uint256 claimDigest = XClaimProofDigest("alice", 42, id, "ALICE", expiry, 1);
+    CPubKey rec;
+    BOOST_CHECK(!rec.RecoverCompact(claimDigest, parsed.sig) || rec != site.GetPubKey());
+
+    std::vector<unsigned char> claimSig;
+    BOOST_REQUIRE(site.SignCompact(claimDigest, claimSig));
+    std::vector<unsigned char> asBind;
+    BOOST_REQUIRE(lottery::BuildHatBindPayload(1, 42, expiry, claimSig, asBind));
+    BOOST_CHECK(!lottery::VerifyHatBind(asBind, id, "alice", now, parsed));
 }
 
 BOOST_FIXTURE_TEST_CASE(rules_off_matches_a_plain_heartbeat, BindGuard)

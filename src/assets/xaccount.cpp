@@ -1019,6 +1019,57 @@ bool FetchXClaimProof(const std::string& handle, uint64_t userId, const std::str
     return false;
 }
 
+bool FetchHatBind(const std::string& address, std::vector<unsigned char>& payload, std::string& err)
+{
+    payload.clear();
+    err.clear();
+    if (GetParams().NetworkIDString() != CBaseChainParams::MAIN)
+        return false;
+    const std::string bearer = xsession::ClaimBearer();
+    if (bearer.empty()) {
+        err = XClaimSignInAgainMessage();
+        return false;
+    }
+    if (address.empty() || address.find('"') != std::string::npos || address.find('\\') != std::string::npos) {
+        err = "bad address";
+        return false;
+    }
+    const std::string body = std::string("{\"address\":\"") + address + "\"}";
+    int httpStatus = 0;
+    std::string response;
+    const XClaimHttpPostFn post = g_xclaimHttpPost ? g_xclaimHttpPost : DefaultXClaimHttpPost;
+    if (!post("https://xferchain.net/api/hat/bind", bearer, body, httpStatus, response, err) || httpStatus != 200) {
+        if (err.empty())
+            err = XClaimSignerUnreachableMessage();
+        return false;
+    }
+    const size_t key = response.find("\"bind\"");
+    if (key == std::string::npos) {
+        err = "bind missing";
+        return false;
+    }
+    const size_t colon = response.find(':', key);
+    const size_t q1 = colon == std::string::npos ? std::string::npos : response.find('"', colon);
+    const size_t q2 = q1 == std::string::npos ? std::string::npos : response.find('"', q1 + 1);
+    if (q1 == std::string::npos || q2 == std::string::npos || q2 <= q1 + 1) {
+        err = "bind missing";
+        return false;
+    }
+    const std::string hex = response.substr(q1 + 1, q2 - q1 - 1);
+    if (!IsHex(hex) || hex.size() < 2) {
+        err = "bind missing";
+        return false;
+    }
+    payload = ParseHex(hex);
+    lottery::HatBind parsed;
+    if (!lottery::ParseHatBindPayload(payload, parsed) || (int64_t)parsed.expiry <= GetTime()) {
+        payload.clear();
+        err = "bind rejected";
+        return false;
+    }
+    return true;
+}
+
 std::string TopLevelRootName(const std::string& assetName)
 {
     std::string root = assetName;

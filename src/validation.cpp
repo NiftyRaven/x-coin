@@ -3853,6 +3853,30 @@ bool ResetBlockFailureFlags(CBlockIndex *pindex) {
     return true;
 }
 
+bool RecoverRejectedOpenLotteryBlocks()
+{
+    LOCK(cs_main);
+    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+    if (activation <= 0)
+        return false;
+    CBlockIndex* oldest = nullptr;
+    for (BlockMap::iterator it = mapBlockIndex.begin(); it != mapBlockIndex.end(); ++it) {
+        CBlockIndex* pindex = it->second;
+        if (!pindex || pindex->nHeight < activation)
+            continue;
+        if (!(pindex->nStatus & BLOCK_FAILED_VALID))
+            continue;
+        if (!oldest || pindex->nHeight < oldest->nHeight)
+            oldest = pindex;
+    }
+    if (!oldest)
+        return false;
+    ResetBlockFailureFlags(oldest);
+    lottery::NoteOpenLotteryRecovery();
+    LogPrintf("lottery: cleared rejected-block marks from height %d\n", oldest->nHeight);
+    return true;
+}
+
 static CBlockIndex* AddToBlockIndex(const CBlockHeader& block)
 {
     // Check for duplicate

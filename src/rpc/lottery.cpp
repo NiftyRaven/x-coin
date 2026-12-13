@@ -26,23 +26,25 @@
 
 #include <univalue.h>
 
-static void AddSeatCommon(UniValue& o, const lottery::OpenSeat& s)
+static void AddSeatCommon(UniValue& o, const lottery::OpenSeat& s, bool live)
 {
     o.push_back(Pair("id", s.id.GetHex()));
     o.push_back(Pair("handle", s.handle));
     if (!s.script.empty())
         o.push_back(Pair("script", HexStr(s.script.begin(), s.script.end())));
-    lottery::EntrySource src;
-    if (lottery::GetRegistry().EntrySourceFor(s.handle, src))
-        o.push_back(Pair("source", lottery::EntrySourceName(src)));
+    if (live) {
+        lottery::EntrySource src;
+        if (lottery::GetRegistry().EntrySourceFor(s.handle, src))
+            o.push_back(Pair("source", lottery::EntrySourceName(src)));
+    }
 }
 
-static UniValue SeatsJson(const std::vector<lottery::OpenSeat>& seats, bool line)
+static UniValue SeatsJson(const std::vector<lottery::OpenSeat>& seats, bool line, bool live)
 {
     UniValue arr(UniValue::VARR);
     for (const auto& s : seats) {
         UniValue o(UniValue::VOBJ);
-        AddSeatCommon(o, s);
+        AddSeatCommon(o, s, live);
         if (!line) {
             o.push_back(Pair("verified", s.verified));
             o.push_back(Pair("seated_at", (int)s.seatedAt));
@@ -168,8 +170,8 @@ UniValue getlotteryinfo(const JSONRPCRequest& request)
             lottery::ParseOpenState(tipBlock, tipState);
     }
     ret.push_back(Pair("tip_pot", tipState.pot));
-    ret.push_back(Pair("tip_seats", SeatsJson(tipState.seats, false)));
-    ret.push_back(Pair("tip_line", SeatsJson(tipState.line, true)));
+    ret.push_back(Pair("tip_seats", SeatsJson(tipState.seats, false, true)));
+    ret.push_back(Pair("tip_line", SeatsJson(tipState.line, true, true)));
     return ret;
 }
 
@@ -196,8 +198,8 @@ UniValue getlotteryblock(const JSONRPCRequest& request)
         if (!ReadBlockFromDisk(block, pindex, consensus) || !lottery::ParseOpenState(block, state))
             throw JSONRPCError(RPC_MISC_ERROR, "Block has no open-lottery seat record");
     }
-    UniValue seats = SeatsJson(state.seats, false);
-    UniValue line = SeatsJson(state.line, true);
+    UniValue seats = SeatsJson(state.seats, false, false);
+    UniValue line = SeatsJson(state.line, true, false);
     UniValue ret(UniValue::VOBJ);
     ret.push_back(Pair("height", pindex->nHeight));
     ret.push_back(Pair("open_lottery", active));
@@ -302,8 +304,9 @@ UniValue registeractivenode(const JSONRPCRequest& request)
             "handles are rejected. Gossip heartbeats still need a payout-key signature;\n"
             "this RPC is the local, session-trusted path.\n"
             "With no arguments, heartbeats this node's signed-in identity.\n"
-            "From open-lottery activation, when -xbindpubkey is set, a new handle needs\n"
-            "a site HPF1 bind. Pass that payload as bind; this node attaches it to xhb.\n"
+            "From open-lottery activation, when claim-proof pubkeys are set, a new handle needs\n"
+            "a site HPF1 bind signed by those keys. Pass that payload as bind; this node attaches it to xhb.\n"
+            "Without those pubkeys the bind is stored if it parses and has not expired.\n"
             "\nArguments:\n"
             "1. payout    (string, optional) X Coin address or script hex. Default: local payout script.\n"
             "2. xaccount  (string, optional) X handle. Default: signed-in username.\n"
@@ -386,16 +389,20 @@ UniValue registeractivenode(const JSONRPCRequest& request)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "bind must be hex");
         const std::vector<unsigned char> payload = ParseHex(request.params[3].get_str());
         lottery::HatBind parsed;
-        uint160 keyId;
-        if (!lottery::PayoutKeyId(script, keyId) ||
-            !lottery::VerifyHatBind(payload, keyId, x.handle, now, parsed))
+        if (!lottery::ParseHatBindPayload(payload, parsed) || (int64_t)parsed.expiry <= now)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "bind rejected");
+        uint160 keyId;
+        if (XClaimProofEnforced()) {
+            if (!lottery::PayoutKeyId(script, keyId) ||
+                !lottery::VerifyHatBind(payload, keyId, x.handle, now, parsed))
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "bind rejected");
+            proven = true;
+        }
         if (parsed.userId != 0 && x.userId != 0 && parsed.userId != x.userId)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "bind does not match the signed-in user");
-        if (x.userId == 0)
+        if (x.userId == 0 && parsed.userId != 0)
             x.userId = parsed.userId;
         lottery::GetRegistry().SetLocalBind(payload);
-        proven = true;
     }
     if (!lottery::GetRegistry().Heartbeat(script, now, x.handle, x.userId, xsession::SessionIsXVerified(),
                                           proven, lottery::EntrySource::Desktop, now, false))
@@ -805,6 +812,8 @@ static UniValue AcceptPhoneHeartbeat(const std::string& handle, const CScript& s
     }
     if (!open)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "open lottery is not active");
+    if (!XClaimProofEnforced())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "claim-proof pubkey is not set");
     const lottery::HbStatus st = lottery::SubmitHeartbeat(
         script, ts, handle, 0, verified, sig, bind, lottery::EntrySource::Phone);
     if (st != lottery::HbStatus::Ok) {
@@ -869,7 +878,7 @@ UniValue mockphoneheartbeat(const JSONRPCRequest& request)
         g_mockSiteKey.MakeNewKey(true);
         std::map<uint8_t, CPubKey> pubs;
         pubs[1] = g_mockSiteKey.GetPubKey();
-        lottery::SetHatBindPubsForTest(pubs);
+        SetXClaimProofPubsForTest(pubs);
     }
     CKey phone;
     phone.MakeNewKey(true);

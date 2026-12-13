@@ -5,6 +5,7 @@
 
 #include "lottery.h"
 
+#include "assets/xaccount.h"
 #include "base58.h"
 #include "chain.h"
 #include "chainparams.h"
@@ -70,7 +71,6 @@ struct AttestRow {
 };
 static std::map<uint160, AttestRow> g_attest;
 static std::atomic<int64_t> g_seedNotifyUntil{0};
-static std::map<uint8_t, CPubKey> g_bindPubs;
 static bool g_forceBindRules = false;
 static CWallet* FirstWalletOrNull();
 static bool WalletAllowsHeartbeat()
@@ -1110,7 +1110,7 @@ bool HatBindRules()
 {
     if (g_forceBindRules)
         return true;
-    if (g_bindPubs.empty())
+    if (!XClaimProofEnforced())
         return false;
     return OpenLotteryActiveNow();
 }
@@ -1119,7 +1119,7 @@ bool HatBindEnforcedAt(int nHeight)
 {
     if (g_forceBindRules)
         return true;
-    if (g_bindPubs.empty())
+    if (!XClaimProofEnforced())
         return false;
     return OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight);
 }
@@ -1196,114 +1196,15 @@ bool VerifyHatBind(const std::vector<unsigned char>& payload, const uint160& pay
         return false;
     if ((int64_t)out.expiry > now + HAT_BIND_TTL_SECONDS + SEAT_SILENCE_SECONDS)
         return false;
-    auto it = g_bindPubs.find(out.keyId);
-    if (it == g_bindPubs.end() || !it->second.IsFullyValid())
+    const std::map<uint8_t, CPubKey>& pubs = XClaimProofPubs();
+    auto it = pubs.find(out.keyId);
+    if (it == pubs.end() || !it->second.IsFullyValid())
         return false;
     const uint256 digest = HatBindDigest(out.keyId, out.userId, payoutId, norm, out.expiry);
     CPubKey rec;
     if (!rec.RecoverCompact(digest, out.sig))
         return false;
     return rec == it->second;
-}
-
-static bool ParseOneBindPub(const std::string& specIn, uint8_t& idOut, CPubKey& pubOut, std::string& err)
-{
-    std::string spec = specIn;
-    spec.erase(std::remove_if(spec.begin(), spec.end(), [](unsigned char c) { return std::isspace(c); }), spec.end());
-    if (spec.empty()) {
-        err = "empty xbindpubkey entry";
-        return false;
-    }
-    const size_t colon = spec.find(':');
-    if (colon == std::string::npos || colon == 0 || colon + 1 >= spec.size()) {
-        err = "xbindpubkey entries are <id>:<66 hex chars>";
-        return false;
-    }
-    const std::string idStr = spec.substr(0, colon);
-    const std::string hex = spec.substr(colon + 1);
-    if (idStr.empty() || idStr.size() > 3) {
-        err = "xbindpubkey key id must be 0-255";
-        return false;
-    }
-    int id = 0;
-    for (char c : idStr) {
-        if (c < '0' || c > '9') {
-            err = "xbindpubkey key id must be 0-255";
-            return false;
-        }
-        id = id * 10 + (c - '0');
-    }
-    if (id > 255) {
-        err = "xbindpubkey key id must be 0-255";
-        return false;
-    }
-    if (hex.size() != 66 || !IsHex(hex)) {
-        err = "xbindpubkey must be a 33-byte compressed pubkey (66 hex chars)";
-        return false;
-    }
-    const std::vector<unsigned char> data = ParseHex(hex);
-    if (data.size() != 33) {
-        err = "xbindpubkey must be a 33-byte compressed pubkey (66 hex chars)";
-        return false;
-    }
-    CPubKey pub(data.begin(), data.end());
-    if (!pub.IsValid() || !pub.IsCompressed()) {
-        err = "xbindpubkey is not a compressed secp256k1 pubkey";
-        return false;
-    }
-    idOut = static_cast<uint8_t>(id);
-    pubOut = pub;
-    return true;
-}
-
-bool SetHatBindPubkeys(const std::vector<std::string>& specs, std::string& err)
-{
-    err.clear();
-    std::map<uint8_t, CPubKey> next;
-    for (const std::string& raw : specs) {
-        std::string cur;
-        for (size_t i = 0; i <= raw.size(); ++i) {
-            const bool end = (i == raw.size());
-            if (!end && raw[i] != ',') {
-                cur.push_back(raw[i]);
-                continue;
-            }
-            std::string piece = cur;
-            cur.clear();
-            piece.erase(std::remove_if(piece.begin(), piece.end(), [](unsigned char c) { return std::isspace(c); }), piece.end());
-            if (piece.empty())
-                continue;
-            uint8_t id = 0;
-            CPubKey pub;
-            if (!ParseOneBindPub(piece, id, pub, err))
-                return false;
-            if (next.count(id)) {
-                err = "xbindpubkey key id is duplicated";
-                return false;
-            }
-            next[id] = pub;
-        }
-    }
-    g_bindPubs.swap(next);
-    return true;
-}
-
-bool HatBindPubReady(std::string& err)
-{
-    err.clear();
-    for (const auto& kv : g_bindPubs) {
-        if (!kv.second.IsFullyValid()) {
-            err = "xbindpubkey is not on the secp256k1 curve";
-            g_bindPubs.clear();
-            return false;
-        }
-    }
-    return true;
-}
-
-void SetHatBindPubsForTest(const std::map<uint8_t, CPubKey>& pubs)
-{
-    g_bindPubs = pubs;
 }
 
 void SetHatBindRulesForTest(bool on)
@@ -1313,8 +1214,23 @@ void SetHatBindRulesForTest(bool on)
 
 void ResetHatBind()
 {
-    g_bindPubs.clear();
     g_forceBindRules = false;
+    SetXClaimProofPubsForTest(std::map<uint8_t, CPubKey>());
+}
+
+static bool g_clearBans = false;
+
+void NoteOpenLotteryRecovery()
+{
+    g_clearBans = true;
+}
+
+bool ConsumeOpenLotteryBanClear()
+{
+    if (!g_clearBans)
+        return false;
+    g_clearBans = false;
+    return true;
 }
 
 bool SignLocalHeartbeat(int64_t timestamp, std::vector<unsigned char>& sigOut)
@@ -1425,6 +1341,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
         return false;
 
     const bool rules = HatBindRules();
+    const bool alreadyListed = rules && !proven && KnownLotteryEntry(script, norm);
     LOCK(cs);
     if (!rules) {
         auto hit = byHandle.find(norm);
@@ -1453,6 +1370,8 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
         x.userId = xUserId;
         nodes[id] = ActiveNode{id, script, now, joined, x, xVerified, proven, source, signedTime};
         byHandle[norm] = id;
+        if (enforceMonotonic)
+            lastSigned[id] = signedTime;
         if (nodes.size() > MAX_ACTIVE_NODES) {
             auto oldest = nodes.begin();
             for (auto it = nodes.begin(); it != nodes.end(); ++it) {
@@ -1512,7 +1431,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
             }
         }
     }
-    if (!haveId && !proven)
+    if (!haveId && !proven && !alreadyListed)
         return false;
 
     auto dropId = [&](const uint160& drop) {
@@ -1534,7 +1453,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
         dropId(userOther);
 
     int64_t joined = now;
-    bool keepProven = proven;
+    bool keepProven = proven || alreadyListed;
     EntrySource src = source;
     int64_t seenTime = signedTime;
     if (haveId && idHolder.x.handle == norm) {
@@ -1623,15 +1542,13 @@ bool Registry::EntrySourceFor(const std::string& handle, EntrySource& out) const
     return true;
 }
 
-std::set<std::string> Registry::HandlesSeenWithin(int64_t now, int64_t window) const
+bool Registry::Heard(const uint160& id, const std::string& handle, int64_t now, int64_t window) const
 {
-    std::set<std::string> out;
     LOCK(cs);
-    for (const auto& kv : nodes) {
-        if (now - kv.second.lastSeen <= window)
-            out.insert(kv.second.x.handle);
-    }
-    return out;
+    auto it = nodes.find(id);
+    if (it == nodes.end() || it->second.x.handle != handle)
+        return false;
+    return now - it->second.lastSeen <= window;
 }
 
 void Registry::SetLocalBind(const std::vector<unsigned char>& bind)
@@ -1640,10 +1557,70 @@ void Registry::SetLocalBind(const std::vector<unsigned char>& bind)
     localBind = bind;
 }
 
+static bool BindPayloadCurrent(const std::vector<unsigned char>& payload, int64_t now)
+{
+    HatBind parsed;
+    if (!ParseHatBindPayload(payload, parsed))
+        return false;
+    if ((int64_t)parsed.expiry <= now)
+        return false;
+    if ((int64_t)parsed.expiry > now + HAT_BIND_TTL_SECONDS + SEAT_SILENCE_SECONDS)
+        return false;
+    return true;
+}
+
 std::vector<unsigned char> Registry::LocalBind() const
 {
     LOCK(cs);
+    if (!BindPayloadCurrent(localBind, GetTime()))
+        return std::vector<unsigned char>();
     return localBind;
+}
+
+bool LocalBindCurrent(std::vector<unsigned char>& out)
+{
+    out = GetRegistry().LocalBind();
+    return !out.empty();
+}
+
+static bool TipListsEntry(const CScript& script, const std::string& handle)
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    const uint160 id = IdFromScript(script);
+    LOCK(cs_main);
+    CBlockIndex* tip = chainActive.Tip();
+    if (!tip)
+        return false;
+    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+    if (!OpenLotteryActive(tip->nHeight, activation))
+        return false;
+    if (!(tip->nStatus & BLOCK_HAVE_DATA))
+        return false;
+    CBlock block;
+    if (!ReadBlockFromDisk(block, tip, GetParams().GetConsensus()))
+        return false;
+    OpenState state;
+    if (!ParseOpenState(block, state))
+        return false;
+    for (const auto& s : state.seats) {
+        if (s.id == id && s.handle == norm)
+            return true;
+    }
+    for (const auto& s : state.line) {
+        if (s.id == id && s.handle == norm)
+            return true;
+    }
+    return false;
+}
+
+bool KnownLotteryEntry(const CScript& script, const std::string& handle)
+{
+    if (GetRegistry().IsSameEntry(script, handle))
+        return true;
+    return TipListsEntry(script, handle);
 }
 
 HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
@@ -1663,26 +1640,35 @@ HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
     if (!PayoutKeyId(script, keyId))
         return HbStatus::BadSig;
     const bool rules = HatBindRules();
+    const int64_t now = GetTime();
     HatBind parsed;
     bool bindOk = false;
     uint64_t userId = wireUserId;
-    if (rules && !bind.empty()) {
-        if (!VerifyHatBind(bind, keyId, norm, GetTime(), parsed))
+    std::vector<unsigned char> bindBytes = bind;
+    if (rules && !bindBytes.empty()) {
+        if (VerifyHatBind(bindBytes, keyId, norm, now, parsed)) {
+            bindOk = true;
+            userId = parsed.userId;
+        } else if (!KnownLotteryEntry(script, norm)) {
             return HbStatus::BadBind;
-        bindOk = true;
-        userId = parsed.userId;
+        } else {
+            bindBytes.clear();
+        }
     }
-    if (rules && !bindOk && !GetRegistry().IsSameEntry(script, norm))
+    if (rules && !bindOk && !KnownLotteryEntry(script, norm))
         return HbStatus::Ignored;
-    if (bindOk && !GetRegistry().SignedTimeOk(id, signedTime))
+    if (signedTime > 0 && !GetRegistry().SignedTimeOk(id, signedTime))
         return HbStatus::Replay;
     if (doLookup && !(rules && !bindOk) && RequireXAttestation() && !HasAttestation(id)) {
         std::vector<unsigned char> attest;
         if (!LookupAndAttest(script, norm, attest) && IsXLookupNode())
             return HbStatus::Ignored;
     }
-    const bool ok = GetRegistry().Heartbeat(script, GetTime(), norm, userId, verified,
-                                            bindOk, source, signedTime, bindOk);
+    int64_t seen = now;
+    if (signedTime > 0 && signedTime < seen)
+        seen = signedTime;
+    const bool ok = GetRegistry().Heartbeat(script, seen, norm, userId, verified,
+                                            bindOk, source, signedTime, signedTime > 0);
     return ok ? HbStatus::Ok : HbStatus::Ignored;
 }
 
@@ -1700,6 +1686,16 @@ bool Registry::HeartbeatLocal(int64_t now)
     }
     if (s.empty() || x.handle.empty())
         return false;
+    std::vector<unsigned char> haveBind;
+    if (OpenLotteryRulesActive() && xsession::HasValidSession() && !LocalBindCurrent(haveBind)) {
+        CTxDestination dest;
+        if (ExtractDestination(s, dest)) {
+            std::vector<unsigned char> payload;
+            std::string ferr;
+            if (FetchHatBind(EncodeDestination(dest), payload, ferr))
+                SetLocalBind(payload);
+        }
+    }
     const bool verified = xsession::SessionIsXVerified();
     if (!verified && !OpenLotteryRulesActive())
         return false;
@@ -2030,6 +2026,7 @@ static void SerializeOpenSeat(const OpenSeat& s, bool line, std::vector<unsigned
         v.push_back(s.verified ? 1 : 0);
         AppendU32(v, (uint32_t)s.seatedAt);
     }
+    AppendU32(v, (uint32_t)s.lastHeard);
     v.push_back((unsigned char)s.handle.size());
     v.insert(v.end(), s.handle.begin(), s.handle.end());
     AppendScript(v, s.script);
@@ -2044,7 +2041,8 @@ static uint256 HashOpenEntry(const std::vector<unsigned char>& entry)
 
 static bool SeatsEqual(const OpenSeat& a, const OpenSeat& b)
 {
-    return a.id == b.id && a.handle == b.handle && a.verified == b.verified && a.seatedAt == b.seatedAt && a.script == b.script;
+    return a.id == b.id && a.handle == b.handle && a.verified == b.verified && a.seatedAt == b.seatedAt &&
+           a.lastHeard == b.lastHeard && a.script == b.script;
 }
 
 bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<OpenAccount>& admitted, OpenState& next)
@@ -2115,6 +2113,7 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
             }
             prior.verified = true;
             prior.seatedAt = nHeight;
+            prior.lastHeard = nHeight;
             seated[prior.id] = prior;
             byHandle[prior.handle] = prior.id;
             continue;
@@ -2129,6 +2128,7 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
         s.handle = a.handle;
         s.verified = a.verified;
         s.seatedAt = a.verified ? nHeight : 0;
+        s.lastHeard = nHeight;
         s.script = a.script;
         if (a.verified) {
             seated[s.id] = s;
@@ -2154,6 +2154,8 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
         onLine.erase(s.id);
         s.verified = false;
         s.seatedAt = nHeight;
+        if (s.lastHeard == 0)
+            s.lastHeard = nHeight;
         seated[s.id] = s;
         unverifiedCount++;
         total++;
@@ -2177,11 +2179,33 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
             line.erase(line.begin());
             s.verified = false;
             s.seatedAt = nHeight;
+            if (s.lastHeard == 0)
+                s.lastHeard = nHeight;
             seated[s.id] = s;
             dropped.verified = false;
             dropped.seatedAt = 0;
             line.push_back(dropped);
         }
+    }
+
+    while ((int64_t)unverifiedCount * 4 > (int64_t)total && unverifiedCount > 0) {
+        const OpenSeat* victim = nullptr;
+        for (const auto& kv : seated) {
+            if (kv.second.verified)
+                continue;
+            if (!victim || kv.second.seatedAt < victim->seatedAt ||
+                (kv.second.seatedAt == victim->seatedAt && kv.second.id < victim->id))
+                victim = &kv.second;
+        }
+        if (!victim)
+            break;
+        OpenSeat moved = *victim;
+        seated.erase(moved.id);
+        moved.verified = false;
+        moved.seatedAt = 0;
+        line.push_back(moved);
+        unverifiedCount--;
+        total--;
     }
 
     for (const auto& kv : seated)
@@ -2198,26 +2222,48 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
 
 bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child)
 {
-    auto continued = [&](const OpenSeat& s) {
+    auto findChild = [&](const OpenSeat& s, OpenSeat& out) {
         for (const auto& c : child.seats) {
-            if (c.id == s.id && c.handle == s.handle)
+            if (c.id == s.id && c.handle == s.handle) {
+                out = c;
                 return true;
+            }
         }
         for (const auto& c : child.line) {
-            if (c.id == s.id && c.handle == s.handle)
+            if (c.id == s.id && c.handle == s.handle) {
+                out = c;
                 return true;
+            }
         }
         return false;
+    };
+    auto silenceDue = [&](const OpenSeat& s) {
+        return nHeight - (int)s.lastHeard >= SeatSilenceBlocks();
+    };
+    auto take = [&](const OpenSeat& s, std::vector<OpenSeat>& into) {
+        OpenSeat heard;
+        if (!findChild(s, heard)) {
+            if (!silenceDue(s))
+                return false;
+            return true;
+        }
+        OpenSeat kept = s;
+        if (heard.lastHeard == nHeight)
+            kept.lastHeard = nHeight;
+        else if (heard.lastHeard != s.lastHeard)
+            return false;
+        into.push_back(kept);
+        return true;
     };
     OpenState base;
     base.pot = parent.pot;
     for (const auto& s : parent.seats) {
-        if (continued(s))
-            base.seats.push_back(s);
+        if (!take(s, base.seats))
+            return false;
     }
     for (const auto& s : parent.line) {
-        if (continued(s))
-            base.line.push_back(s);
+        if (!take(s, base.line))
+            return false;
     }
     std::set<uint160> parentIds;
     for (const auto& s : base.seats)
@@ -2285,7 +2331,7 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
     }
     for (size_t i = 0; i < built.line.size(); i++) {
         if (built.line[i].id != child.line[i].id || built.line[i].handle != child.line[i].handle ||
-            built.line[i].script != child.line[i].script ||
+            built.line[i].script != child.line[i].script || built.line[i].lastHeard != child.line[i].lastHeard ||
             built.line[i].verified || child.line[i].verified || child.line[i].seatedAt != 0)
             return false;
     }
@@ -2399,6 +2445,10 @@ static bool ParseStateBody(const std::vector<unsigned char>& raw, OpenState& sta
             s.verified = false;
             s.seatedAt = 0;
         }
+        if (off + 4 > raw.size())
+            return false;
+        s.lastHeard = (int32_t)ReadU32(raw, off);
+        off += 4;
         if (off >= raw.size())
             return false;
         const unsigned hlen = raw[off++];
@@ -2649,37 +2699,21 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
         return false;
     }
     out.potIn = parent.pot;
-    std::set<uint160> cappedOut;
     if (OpenLotteryActive(nHeight, params.nOpenLotteryActivationHeight)) {
-        const std::set<std::string> held = GetRegistry().HandlesSeenWithin(GetTime(), SEAT_SILENCE_SECONDS);
-        auto quiet = [&](const OpenSeat& s) { return held.count(s.handle) == 0; };
-        parent.seats.erase(std::remove_if(parent.seats.begin(), parent.seats.end(), quiet), parent.seats.end());
-        parent.line.erase(std::remove_if(parent.line.begin(), parent.line.end(), quiet), parent.line.end());
-        auto overCap = [&]() {
-            int unverified = 0;
-            for (const auto& s : parent.seats) {
-                if (!s.verified)
-                    unverified++;
-            }
-            return (int64_t)unverified * 4 > (int64_t)parent.seats.size();
+        const int64_t now = GetTime();
+        auto bump = [&](OpenSeat& s) {
+            if (GetRegistry().Heard(s.id, s.handle, now, SLOT_SECONDS))
+                s.lastHeard = nHeight;
         };
-        while (overCap()) {
-            const OpenSeat* victim = nullptr;
-            for (const auto& s : parent.seats) {
-                if (s.verified)
-                    continue;
-                if (!victim || s.seatedAt < victim->seatedAt ||
-                    (s.seatedAt == victim->seatedAt && s.id < victim->id))
-                    victim = &s;
-            }
-            if (!victim)
-                break;
-            const uint160 dropId = victim->id;
-            cappedOut.insert(dropId);
-            parent.seats.erase(std::remove_if(parent.seats.begin(), parent.seats.end(),
-                                              [&](const OpenSeat& s) { return s.id == dropId; }),
-                               parent.seats.end());
-        }
+        for (auto& s : parent.seats)
+            bump(s);
+        for (auto& s : parent.line)
+            bump(s);
+        auto silent = [&](const OpenSeat& s) {
+            return nHeight - (int)s.lastHeard >= SeatSilenceBlocks();
+        };
+        parent.seats.erase(std::remove_if(parent.seats.begin(), parent.seats.end(), silent), parent.seats.end());
+        parent.line.erase(std::remove_if(parent.line.begin(), parent.line.end(), silent), parent.line.end());
     }
     const bool bindOn = HatBindEnforcedAt(nHeight);
     std::set<std::string> takenHandles;
@@ -2700,8 +2734,6 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
     std::vector<OpenAccount> admitted;
     for (const auto& a : LiveOpenAccounts()) {
         if (bindOn && !a.proven)
-            continue;
-        if (cappedOut.count(a.id))
             continue;
         auto known = wasVerified.find(a.id);
         if (known == wasVerified.end()) {

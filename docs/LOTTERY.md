@@ -195,11 +195,17 @@ An account on the line, or in an unverified seat, becomes a verified seat
 when a verified heartbeat arrives for the same id and the same handle.
 
 The block is built from the parent seats plus accounts admitted in that
-block. A seat or a line entry whose handle has no accepted heartbeat for
-600 seconds is left out of the next block. A new seat still needs a
-heartbeat in the last 180 seconds. From this height, when the seed is
-started with `-xbindpubkey`, a new handle also needs a site bind before
-the seed asks X. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
+block. Each seat and line entry records the height it was last heard.
+The producer moves that height forward when it has a heartbeat for the
+same id and handle in the last 60 seconds. A seat or line entry may be
+left out only after `600 / 60` blocks without that. Every other removal
+is the 60-block unverified replacement or a promotion. If a silence drop
+would put unverified seats over one quarter, the longest-held extra
+unverified seat moves to the line. A new seat still needs a heartbeat in
+the last 180 seconds. From this height, when `-xclaimproofpubkey` is set,
+a new handle also needs a site bind signed by those same keys before the
+seed asks X. The digest tag is `xcoin-hpf-v1`, which is not the claim
+digest. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
 seats and the line, and the pot. The seat body is in the coinbase witness.
 Whether a heartbeat arrived from a phone relay or a desktop node is a
 label on that node. It is not part of the block.

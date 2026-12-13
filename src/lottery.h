@@ -62,6 +62,12 @@ static const int64_t MAX_FUTURE_SLOTS = 1;
 static const int64_t HEARTBEAT_TTL_SECONDS = 180;
 /** Open-lottery seat or line entry with no accepted heartbeat for this long is left out of the next block. */
 static const int64_t SEAT_SILENCE_SECONDS = 600;
+
+/** Blocks of silence before a committed seat may be left out. One block is SLOT_SECONDS. */
+inline int SeatSilenceBlocks()
+{
+    return (int)((SEAT_SILENCE_SECONDS + SLOT_SECONDS - 1) / SLOT_SECONDS);
+}
 static const int64_t SETTLE_SECONDS = 5; // wait this long into the slot before producing
 /** MAIN only: minimum milliseconds between produced blocks while catching up past slots. */
 static const int64_t CATCHUP_SPACING_MS = 2000;
@@ -195,7 +201,8 @@ public:
     bool IsSameEntry(const CScript& script, const std::string& handle) const;
     bool SignedTimeOk(const uint160& id, int64_t signedTime) const;
     bool EntrySourceFor(const std::string& handle, EntrySource& out) const;
-    std::set<std::string> HandlesSeenWithin(int64_t now, int64_t window) const;
+    /** Same id and handle, heard within window seconds. */
+    bool Heard(const uint160& id, const std::string& handle, int64_t now, int64_t window) const;
     void SetLocalBind(const std::vector<unsigned char>& bind);
     std::vector<unsigned char> LocalBind() const;
 
@@ -263,22 +270,27 @@ bool BuildHatBindPayload(uint8_t keyId, uint64_t userId, uint32_t expiry,
 bool ParseHatBindPayload(const std::vector<unsigned char>& raw, HatBind& out);
 bool VerifyHatBind(const std::vector<unsigned char>& payload, const uint160& payoutId,
                    const std::string& handle, int64_t now, HatBind& out);
-bool SetHatBindPubkeys(const std::vector<std::string>& specs, std::string& err);
-bool HatBindPubReady(std::string& err);
-void SetHatBindPubsForTest(const std::map<uint8_t, CPubKey>& pubs);
 void SetHatBindRulesForTest(bool on);
-/** True from open-lottery activation when at least one -xbindpubkey is set. */
+/** True from open-lottery activation when claim-proof pubkeys are configured. */
 bool HatBindRules();
 bool HatBindEnforcedAt(int nHeight);
 void ResetHatBind();
+/** Set when startup cleared a rejected open-lottery block. The network thread clears bans once. */
+void NoteOpenLotteryRecovery();
+bool ConsumeOpenLotteryBanClear();
 
 enum class HbStatus { Ok, BadSig, BadBind, Replay, Ignored };
 
 /**
  * Verify a heartbeat the way the seed does. `bind` may be empty.
- * From activation, with -xbindpubkey set, a new handle needs a valid bind
+ * From activation, when claim-proof pubkeys are set, a new handle needs a valid bind
  * before any X lookup. Phone source is only for the relay RPC.
  */
+/** True when this id and handle are already in the registry or in the tip's open state. */
+bool KnownLotteryEntry(const CScript& script, const std::string& handle);
+/** Stored local bind is still inside its expiry. */
+bool LocalBindCurrent(std::vector<unsigned char>& out);
+
 HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
                          const std::string& handle, uint64_t wireUserId, bool verified,
                          const std::vector<unsigned char>& sig,
@@ -361,7 +373,10 @@ struct OpenSeat {
     std::string handle;
     bool verified;
     int32_t seatedAt;
+    /** Height of the last block whose producer had a heartbeat for this id and handle. */
+    int32_t lastHeard;
     CScript script;
+    OpenSeat() : verified(false), seatedAt(0), lastHeard(0) {}
 };
 
 struct OpenState {

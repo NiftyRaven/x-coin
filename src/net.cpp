@@ -10,6 +10,8 @@
 
 #include "net.h"
 
+#include "lottery.h"
+
 #include "addrman.h"
 #include "chainparams.h"
 #include "clientversion.h"
@@ -2380,6 +2382,10 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         LogPrintf("Invalid or missing banlist.dat; recreating\n");
         SetBannedSetDirty(true); // force write
         DumpBanlist();
+    }
+    if (lottery::ConsumeOpenLotteryBanClear()) {
+        LogPrintf("lottery: clearing bans after reconsidering open-lottery blocks\n");
+        ClearBanned();
     }
 
     uiInterface.InitMessage(_("Starting network threads..."));
