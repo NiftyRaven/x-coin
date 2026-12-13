@@ -317,13 +317,22 @@ UniValue registeractivenode(const JSONRPCRequest& request)
     std::string serr;
     if (!xsession::RequireSession(serr))
         throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
-    if (!lottery::OpenLotteryRulesActive()) {
+    bool openRules = false;
+    {
+        LOCK(cs_main);
+        if (chainActive.Tip())
+            openRules = lottery::OpenLotteryActive(chainActive.Height() + 1,
+                                                   GetParams().GetConsensus().nOpenLotteryActivationHeight);
+    }
+    if (!openRules) {
         if (!xsession::RequireXVerified(serr))
             throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
     } else if (!xsession::SessionIsXVerified()) {
         xsession::Session sess;
         if (!xsession::LoadSession(sess, serr))
             throw JSONRPCError(RPC_INVALID_PARAMETER, serr);
+        if (sess.createdAt <= 0 || sess.followers < 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "sign in again; this session has no account age or follower count");
         if (!lottery::PassesOpenEligibility(sess.createdAt, sess.followers, GetTime()))
             throw JSONRPCError(RPC_INVALID_PARAMETER,
                                "account is under 30 days or has fewer than 10 followers");

@@ -639,11 +639,27 @@ void StoreAttestation(const uint160& id, const std::string& handle,
     AttestRow row;
     row.handle = norm;
     row.sig = sig;
-    row.verified = true;
+    row.verified = false;
     auto it = g_attest.find(id);
     if (it != g_attest.end())
         row.verified = it->second.verified;
     g_attest[id] = row;
+}
+
+bool AcceptGossipStamp(const CScript& script, const std::string& handle,
+                       std::vector<unsigned char>& sig)
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    const uint160 id = IdFromScript(script);
+    if (!VerifyAttestation(id, norm, sig))
+        return false;
+    if (!HasAttestation(id) && IsXLookupNode())
+        return LookupAndAttest(script, norm, sig);
+    StoreAttestation(id, norm, sig);
+    return true;
 }
 
 void NoteAttestationVerified(const uint160& id, bool verified)

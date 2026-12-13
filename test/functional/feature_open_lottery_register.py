@@ -65,7 +65,9 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         assert "elder" not in [row["handle"] for row in state["seats"]]
 
         node.mockxsignin(users_me("fresh", fresh, 10, "43"))
-        assert_raises_rpc_error(-8, INELIGIBLE, node.registeractivenode)
+        assert_raises_rpc_error(-8, INELIGIBLE, node.registeractivenode, node.getnewaddress())
+        node.mockxsignin("ghost:unverified")
+        assert_raises_rpc_error(-8, "sign in again", node.registeractivenode, node.getnewaddress())
         node.mockxsignin(users_me("quiet", old, 9, "44"))
         assert_raises_rpc_error(-8, INELIGIBLE, node.registeractivenode)
 

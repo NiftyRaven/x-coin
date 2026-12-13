@@ -168,8 +168,7 @@ followers can heartbeat.
 - Before block 149,624, the producer thread heartbeats that script every
   second only if the local node is linked and X Verified. From block
   149,624, that thread also heartbeats an unverified session. Age and
-  follower count are checked by `registeractivenode` and when the seed
-  stamps the account.
+  follower count are checked when the seed looks the account up.
 - `registeractivenode` records a heartbeat for the local script or a supplied
   **address / script hex**. The handle and user id must match the signed-in
   session. Before block 149,624, unlinked or unverified registrations are

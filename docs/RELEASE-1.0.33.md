@@ -1,6 +1,6 @@
 # X Coin 1.0.33
 
-Lottery join and docs update.
+Lottery join and docs update. Lottery seat handling fixes.
 
 ## Lottery join
 
@@ -9,5 +9,9 @@ Lottery join and docs update.
 ## Docs
 
 The docs state the lottery rule before block 149,624 and from block 149,624. From block 149,624, `registeractivenode` accepts an eligible unverified account.
+
+## Seats
+
+After the seed restarts, a replayed stamp does not by itself mark an account verified. The seed looks the account up again. A verified account stays verified after that lookup. An unverified account stays unverified.
 
 Package with `package-xcoin-1.0.33.yml`.

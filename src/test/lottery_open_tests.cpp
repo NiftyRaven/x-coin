@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <lottery.h>
+#include <xlookup.h>
 #include <chainparams.h>
 #include <consensus/consensus.h>
 #include <consensus/merkle.h>
@@ -18,6 +19,7 @@
 #include <test/test_raven.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <boost/test/unit_test.hpp>
 
@@ -297,7 +299,12 @@ struct OpenLotteryChainSetup : public TestingSetup {
     }
     ~OpenLotteryChainSetup()
     {
+        unsetenv("XCOIN_X_BEARER");
+        xlookup::ClearLookupMocks();
         lottery::GetRegistry().Reset();
+        lottery::ResetAttestations();
+        lottery::SetAttestorPubForTest(CPubKey());
+        lottery::SetAttestorKeyForTest(CKey());
         delete passetsdb;
         passetsdb = nullptr;
     }
@@ -545,6 +552,99 @@ BOOST_AUTO_TEST_CASE(renamed_handle_does_not_stop_block_production)
     bool built = false;
     Submit(params, NextBlock(params, script), built);
     BOOST_CHECK(built);
+}
+
+BOOST_AUTO_TEST_CASE(replayed_stamp_does_not_promote_an_unverified_account)
+{
+    const CChainParams& params = GetParams();
+    CKey miner;
+    miner.MakeNewKey(true);
+    const CScript minerScript = PayoutScript(miner);
+    while (chainActive.Height() < params.GetConsensus().nOpenLotteryActivationHeight - 1) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(minerScript, GetTime(), "miner", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, minerScript), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_REQUIRE(lottery::OpenLotteryRulesActive());
+
+    setenv("XCOIN_X_BEARER", "test", 1);
+    CKey attestor;
+    attestor.MakeNewKey(true);
+    lottery::SetAttestorKeyForTest(attestor);
+    lottery::SetAttestorPubForTest(attestor.GetPubKey());
+    BOOST_REQUIRE(lottery::IsXLookupNode());
+
+    const int64_t old = GetTime() - lottery::OPEN_LOTTERY_MIN_ACCOUNT_AGE;
+    xlookup::SetLookupMockProfile("una", xlookup::NOT_VERIFIED, old, 10);
+    xlookup::SetLookupMockProfile("vera", xlookup::VERIFIED, old, 10);
+
+    CKey unaKey, veraKey;
+    unaKey.MakeNewKey(true);
+    veraKey.MakeNewKey(true);
+    const CScript unaScript = PayoutScript(unaKey);
+    const CScript veraScript = PayoutScript(veraKey);
+    const uint160 unaId = lottery::IdFromScript(unaScript);
+    const uint160 veraId = lottery::IdFromScript(veraScript);
+    std::vector<unsigned char> unaSig, veraSig;
+    BOOST_REQUIRE(lottery::LookupAndAttest(unaScript, "una", unaSig));
+    BOOST_REQUIRE(lottery::LookupAndAttest(veraScript, "vera", veraSig));
+    bool bit = true;
+    BOOST_REQUIRE(lottery::AttestationVerified(unaId, bit));
+    BOOST_CHECK(!bit);
+    BOOST_REQUIRE(lottery::AttestationVerified(veraId, bit));
+    BOOST_CHECK(bit);
+
+    const std::vector<unsigned char> unaReplay = unaSig;
+    const std::vector<unsigned char> veraReplay = veraSig;
+    lottery::ResetAttestations();
+    BOOST_CHECK(!lottery::HasAttestation(unaId));
+    std::vector<unsigned char> unaIn = unaReplay;
+    std::vector<unsigned char> veraIn = veraReplay;
+    BOOST_REQUIRE(lottery::AcceptGossipStamp(unaScript, "una", unaIn));
+    BOOST_REQUIRE(lottery::AcceptGossipStamp(veraScript, "vera", veraIn));
+    BOOST_CHECK(lottery::VerifyAttestation(unaId, "una", unaReplay));
+    BOOST_CHECK(lottery::VerifyAttestation(veraId, "vera", veraReplay));
+    BOOST_REQUIRE(lottery::AttestationVerified(unaId, bit));
+    BOOST_CHECK(!bit);
+    BOOST_REQUIRE(lottery::AttestationVerified(veraId, bit));
+    BOOST_CHECK(bit);
+
+    lottery::OpenAccount una;
+    una.id = unaId;
+    una.handle = "una";
+    una.verified = false;
+    una.script = unaScript;
+    lottery::AttestationVerified(unaId, una.verified);
+    std::vector<lottery::OpenAccount> admitted;
+    for (unsigned n = 1; n <= 3; n++) {
+        lottery::OpenAccount v;
+        v.handle = std::string("ver") + char('a' + n - 1);
+        v.verified = true;
+        v.id.begin()[0] = (unsigned char)n;
+        admitted.push_back(v);
+    }
+    admitted.push_back(una);
+    lottery::OpenState next;
+    BOOST_REQUIRE(lottery::BuildOpenState(lottery::OpenState(), 120, admitted, next));
+    const lottery::OpenSeat* unaSeat = nullptr;
+    for (const auto& s : next.seats) {
+        if (s.id == unaId)
+            unaSeat = &s;
+    }
+    BOOST_REQUIRE(unaSeat);
+    BOOST_CHECK(!unaSeat->verified);
+
+    lottery::OpenState held;
+    lottery::OpenSeat prior;
+    prior.id = unaId;
+    prior.handle = "una";
+    prior.verified = false;
+    prior.seatedAt = 120;
+    prior.script = unaScript;
+    held.seats.push_back(prior);
+    lottery::OpenState promoted;
+    BOOST_CHECK(!lottery::BuildOpenState(held, 180, {una}, promoted));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
