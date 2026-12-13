@@ -421,7 +421,7 @@ jobs:
           {
             echo 'Lottery seat housekeeping.'
             echo
-            echo 'Every node must update to 1.0.34 before block 149,624. From that block the seat record includes the height each handle was last heard. Older nodes stop syncing at that height until they are updated. The master seed is the only block producer, so there is no second chain.'
+            echo 'Every node must update to 1.0.34 before block 149,624. From that block the seat record includes the height each handle was last heard. Heard at this height is the seed'\''s word. The seed is the only block producer. Older nodes stop syncing at that height until they are updated. There is no second chain.'
             echo
             echo 'Do not use Code -> Download ZIP.'
             echo

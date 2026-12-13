@@ -91,15 +91,13 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         assert "gone" in names
 
         node.setmocktime(base + 601)
-        dropped = None
-        for _ in range(9):
+        kept = None
+        for _ in range(12):
             node.mocklotteryseat("held", held, True)
-            dropped = node.generate(1)[0]
-        names = [row["handle"] for row in node.getlotteryblock(dropped)["seats"]]
+            kept = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(kept)["seats"]]
         assert "held" in names
-        assert "gone" not in names
-        line_names = [row["handle"] for row in node.getlotteryblock(dropped)["line"]]
-        assert "gone" not in line_names
+        assert "gone" in names
 
         node.mocklotteryseat("gone", gone, True)
         returned = node.generate(1)[0]

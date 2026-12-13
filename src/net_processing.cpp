@@ -3021,7 +3021,7 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             return true;
         }
         const uint160 id = lottery::IdFromScript(script);
-        const bool known = lottery::KnownLotteryEntry(script, xHandle);
+        const bool known = lottery::HatBindRules() && lottery::KnownLotteryEntry(script, xHandle);
         if (lottery::HatBindRules() && vchBind.empty() && !known) {
             LogPrint(BCLog::NET, "lottery xhb ignored (no bind) handle=%s peer=%d\n",
                      xHandle, pfrom->GetId());

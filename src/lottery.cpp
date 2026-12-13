@@ -29,8 +29,12 @@
 #include "xlookup.h"
 #include "xsession.h"
 
+#include <algorithm>
 #include <exception>
 #include <map>
+#include <set>
+#include <thread>
+#include <utility>
 
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
@@ -1219,10 +1223,26 @@ void ResetHatBind()
 }
 
 static bool g_clearBans = false;
+static int64_t g_producerStart = 0;
 
 void NoteOpenLotteryRecovery()
 {
     g_clearBans = true;
+}
+
+void SetProducerStartForTest(int64_t unixTime)
+{
+    g_producerStart = unixTime;
+}
+
+int64_t BindFetchNotBefore(bool fetched, int64_t now, uint32_t expiry)
+{
+    if (!fetched)
+        return now + 300;
+    const int64_t refresh = (int64_t)expiry - 600;
+    if (refresh > now)
+        return refresh;
+    return now + 300;
 }
 
 bool ConsumeOpenLotteryBanClear()
@@ -1583,6 +1603,14 @@ bool LocalBindCurrent(std::vector<unsigned char>& out)
     return !out.empty();
 }
 
+struct TipSeatCache {
+    uint256 hash;
+    std::set<std::pair<uint160, std::string>> entries;
+};
+
+static TipSeatCache g_tipSeats;
+static CCriticalSection cs_tipSeats;
+
 static bool TipListsEntry(const CScript& script, const std::string& handle)
 {
     std::string norm;
@@ -1590,36 +1618,48 @@ static bool TipListsEntry(const CScript& script, const std::string& handle)
     if (!NormalizeXHandle(handle, norm, err))
         return false;
     const uint160 id = IdFromScript(script);
-    LOCK(cs_main);
-    CBlockIndex* tip = chainActive.Tip();
-    if (!tip)
-        return false;
-    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
-    if (!OpenLotteryActive(tip->nHeight, activation))
-        return false;
-    if (!(tip->nStatus & BLOCK_HAVE_DATA))
-        return false;
+    uint256 tipHash;
+    CBlockIndex* tip = nullptr;
+    {
+        LOCK(cs_main);
+        tip = chainActive.Tip();
+        if (!tip)
+            return false;
+        const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+        if (!OpenLotteryActive(tip->nHeight, activation))
+            return false;
+        if (!(tip->nStatus & BLOCK_HAVE_DATA))
+            return false;
+        tipHash = tip->GetBlockHash();
+    }
+    {
+        LOCK(cs_tipSeats);
+        if (g_tipSeats.hash == tipHash)
+            return g_tipSeats.entries.count(std::make_pair(id, norm)) > 0;
+    }
     CBlock block;
     if (!ReadBlockFromDisk(block, tip, GetParams().GetConsensus()))
         return false;
     OpenState state;
-    if (!ParseOpenState(block, state))
-        return false;
-    for (const auto& s : state.seats) {
-        if (s.id == id && s.handle == norm)
-            return true;
+    std::set<std::pair<uint160, std::string>> entries;
+    if (ParseOpenState(block, state)) {
+        for (const auto& s : state.seats)
+            entries.insert(std::make_pair(s.id, s.handle));
+        for (const auto& s : state.line)
+            entries.insert(std::make_pair(s.id, s.handle));
     }
-    for (const auto& s : state.line) {
-        if (s.id == id && s.handle == norm)
-            return true;
-    }
-    return false;
+    LOCK(cs_tipSeats);
+    g_tipSeats.hash = tipHash;
+    g_tipSeats.entries.swap(entries);
+    return g_tipSeats.entries.count(std::make_pair(id, norm)) > 0;
 }
 
 bool KnownLotteryEntry(const CScript& script, const std::string& handle)
 {
     if (GetRegistry().IsSameEntry(script, handle))
         return true;
+    if (!HatBindRules())
+        return false;
     return TipListsEntry(script, handle);
 }
 
@@ -1664,12 +1704,60 @@ HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
         if (!LookupAndAttest(script, norm, attest) && IsXLookupNode())
             return HbStatus::Ignored;
     }
-    int64_t seen = now;
-    if (signedTime > 0 && signedTime < seen)
-        seen = signedTime;
+    // Receipt time. The signed timestamp only has to increase, which already
+    // rejects a replay, so a slow clock does not move lastSeen backward.
+    const int64_t seen = now;
     const bool ok = GetRegistry().Heartbeat(script, seen, norm, userId, verified,
                                             bindOk, source, signedTime, signedTime > 0);
     return ok ? HbStatus::Ok : HbStatus::Ignored;
+}
+
+static bool g_bindFetchInFlight = false;
+static int64_t g_bindFetchNotBefore = 0;
+static CCriticalSection cs_bindFetch;
+
+static void MaybeFetchHatBind(const CScript& script)
+{
+    if (GetParams().NetworkIDString() != CBaseChainParams::MAIN)
+        return;
+    if (!OpenLotteryRulesActive() || !xsession::HasValidSession())
+        return;
+    std::vector<unsigned char> have;
+    if (LocalBindCurrent(have)) {
+        HatBind parsed;
+        if (ParseHatBindPayload(have, parsed) &&
+            BindFetchNotBefore(true, GetTime(), parsed.expiry) > GetTime())
+            return;
+    }
+    const int64_t now = GetTime();
+    {
+        LOCK(cs_bindFetch);
+        if (g_bindFetchInFlight || now < g_bindFetchNotBefore)
+            return;
+        g_bindFetchInFlight = true;
+        g_bindFetchNotBefore = now + 300;
+    }
+    CTxDestination dest;
+    if (!ExtractDestination(script, dest)) {
+        LOCK(cs_bindFetch);
+        g_bindFetchInFlight = false;
+        return;
+    }
+    const std::string address = EncodeDestination(dest);
+    std::thread([address] {
+        std::vector<unsigned char> payload;
+        std::string err;
+        const bool ok = FetchHatBind(address, payload, err);
+        uint32_t expiry = 0;
+        HatBind parsed;
+        if (ok && ParseHatBindPayload(payload, parsed)) {
+            expiry = parsed.expiry;
+            GetRegistry().SetLocalBind(payload);
+        }
+        LOCK(cs_bindFetch);
+        g_bindFetchNotBefore = BindFetchNotBefore(ok && expiry != 0, GetTime(), expiry);
+        g_bindFetchInFlight = false;
+    }).detach();
 }
 
 bool Registry::HeartbeatLocal(int64_t now)
@@ -1686,16 +1774,7 @@ bool Registry::HeartbeatLocal(int64_t now)
     }
     if (s.empty() || x.handle.empty())
         return false;
-    std::vector<unsigned char> haveBind;
-    if (OpenLotteryRulesActive() && xsession::HasValidSession() && !LocalBindCurrent(haveBind)) {
-        CTxDestination dest;
-        if (ExtractDestination(s, dest)) {
-            std::vector<unsigned char> payload;
-            std::string ferr;
-            if (FetchHatBind(EncodeDestination(dest), payload, ferr))
-                SetLocalBind(payload);
-        }
-    }
+    MaybeFetchHatBind(s);
     const bool verified = xsession::SessionIsXVerified();
     if (!verified && !OpenLotteryRulesActive())
         return false;
@@ -2220,7 +2299,48 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
     return (int64_t)unverified * 4 <= (int64_t)next.seats.size();
 }
 
-bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child)
+static int64_t TimeOfHeardBlock(int lastHeard, int nHeight, int64_t blockTime, const uint256& prevHash)
+{
+    const int64_t genesis = GetParams().GenesisBlock().nTime;
+    if (lastHeard >= nHeight)
+        return blockTime > 0 ? blockTime : SlotStartTime(nHeight, genesis);
+    if (blockTime > 0 && !prevHash.IsNull()) {
+        LOCK(cs_main);
+        BlockMap::iterator it = mapBlockIndex.find(prevHash);
+        if (it != mapBlockIndex.end() && it->second) {
+            CBlockIndex* at = it->second->GetAncestor(lastHeard);
+            if (at)
+                return (int64_t)at->GetBlockTime();
+        }
+    }
+    return SlotStartTime(std::max(lastHeard, 0), genesis);
+}
+
+static bool SilenceDue(int lastHeard, int nHeight, int64_t blockTime, const uint256& prevHash)
+{
+    if (lastHeard <= 0)
+        return false;
+    const int64_t genesis = GetParams().GenesisBlock().nTime;
+    const int64_t nowTime = blockTime > 0 ? blockTime : SlotStartTime(nHeight, genesis);
+    return nowTime - TimeOfHeardBlock(lastHeard, nHeight, blockTime, prevHash) >= SEAT_SILENCE_SECONDS;
+}
+
+static int64_t ProducerStart()
+{
+    if (g_producerStart == 0)
+        g_producerStart = GetTime();
+    return g_producerStart;
+}
+
+static bool HoldSilentSeats(int nHeight, int64_t genesisTime, int64_t now)
+{
+    if (now - ProducerStart() < HEARTBEAT_TTL_SECONDS)
+        return true;
+    const int64_t slot = SlotFromHeight(nHeight, genesisTime);
+    return slot < SlotFromTime(now) - 1;
+}
+
+bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child, int64_t blockTime, const uint256& prevHash)
 {
     auto findChild = [&](const OpenSeat& s, OpenSeat& out) {
         for (const auto& c : child.seats) {
@@ -2238,7 +2358,7 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
         return false;
     };
     auto silenceDue = [&](const OpenSeat& s) {
-        return nHeight - (int)s.lastHeard >= SeatSilenceBlocks();
+        return SilenceDue(s.lastHeard, nHeight, blockTime, prevHash);
     };
     auto take = [&](const OpenSeat& s, std::vector<OpenSeat>& into) {
         OpenSeat heard;
@@ -2597,6 +2717,17 @@ static ParentLoad LoadParentOpenState(const uint256& prevHash, int nHeight, Open
     return PARENT_OK;
 }
 
+bool OpenBlockFollowsParent(const CBlock& block, int nHeight, const uint256& prevHash)
+{
+    OpenState committed;
+    if (ReadOpenBody(block, committed) != 1)
+        return false;
+    OpenState parent;
+    if (LoadParentOpenState(prevHash, nHeight, parent) != PARENT_OK)
+        return false;
+    return OpenStateMatches(parent, nHeight, committed, block.GetBlockTime(), prevHash);
+}
+
 static std::vector<OpenAccount> LiveOpenAccounts()
 {
     std::vector<OpenAccount> live;
@@ -2690,7 +2821,7 @@ struct OpenDraw {
     std::vector<CAmount> pay;
 };
 
-static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesisTime, CAmount subsidy, CAmount fees, OpenDraw& out)
+static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesisTime, CAmount subsidy, CAmount fees, int64_t blockTime, OpenDraw& out)
 {
     const Consensus::Params& params = GetParams().GetConsensus();
     OpenState parent;
@@ -2699,21 +2830,26 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
         return false;
     }
     out.potIn = parent.pot;
+    std::set<uint160> dropped;
     if (OpenLotteryActive(nHeight, params.nOpenLotteryActivationHeight)) {
         const int64_t now = GetTime();
-        auto bump = [&](OpenSeat& s) {
-            if (GetRegistry().Heard(s.id, s.handle, now, SLOT_SECONDS))
-                s.lastHeard = nHeight;
+        const bool hold = HoldSilentSeats(nHeight, genesisTime, now);
+        auto trim = [&](std::vector<OpenSeat>& rows) {
+            std::vector<OpenSeat> kept;
+            kept.reserve(rows.size());
+            for (auto& s : rows) {
+                if (GetRegistry().Heard(s.id, s.handle, now, HEARTBEAT_TTL_SECONDS))
+                    s.lastHeard = nHeight;
+                if (!hold && SilenceDue(s.lastHeard, nHeight, blockTime, prevHash)) {
+                    dropped.insert(s.id);
+                    continue;
+                }
+                kept.push_back(s);
+            }
+            rows.swap(kept);
         };
-        for (auto& s : parent.seats)
-            bump(s);
-        for (auto& s : parent.line)
-            bump(s);
-        auto silent = [&](const OpenSeat& s) {
-            return nHeight - (int)s.lastHeard >= SeatSilenceBlocks();
-        };
-        parent.seats.erase(std::remove_if(parent.seats.begin(), parent.seats.end(), silent), parent.seats.end());
-        parent.line.erase(std::remove_if(parent.line.begin(), parent.line.end(), silent), parent.line.end());
+        trim(parent.seats);
+        trim(parent.line);
     }
     const bool bindOn = HatBindEnforcedAt(nHeight);
     std::set<std::string> takenHandles;
@@ -2736,6 +2872,8 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
         if (bindOn && !a.proven)
             continue;
         auto known = wasVerified.find(a.id);
+        if (dropped.count(a.id))
+            continue;
         if (known == wasVerified.end()) {
             if (takenHandles.count(a.handle))
                 continue;
@@ -2779,7 +2917,7 @@ static void ApplyOpenCoinbase(CBlock& block, int nHeight, const uint256& prevHas
     GetRegistry().HeartbeatLocal(now);
 
     OpenDraw draw;
-    if (!ComputeOpenDraw(nHeight, prevHash, genesisTime, subsidy, nFees, draw)) {
+    if (!ComputeOpenDraw(nHeight, prevHash, genesisTime, subsidy, nFees, block.GetBlockTime(), draw)) {
         LogPrintf("lottery: open draw failed at height %d\n", nHeight);
         return;
     }
@@ -2897,7 +3035,7 @@ static bool CheckOpenCoinbase(const CBlock& block, int nHeight, const uint256& p
     if (parentLoad != PARENT_OK)
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-parent", false,
                          "parent lottery state unavailable");
-    if (!OpenStateMatches(parent, nHeight, committed))
+    if (!OpenStateMatches(parent, nHeight, committed, block.GetBlockTime(), prevHash))
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-seats", false,
                          "seat list does not follow the parent");
 
@@ -2994,7 +3132,7 @@ Draw ComputeDraw(int nNextHeight,
         OpenDraw open;
         d.nHeight = nNextHeight;
         d.slot = SlotFromHeight(nNextHeight, genesisTime);
-        if (ComputeOpenDraw(nNextHeight, prevBlockHash, genesisTime, subsidy, 0, open)) {
+        if (ComputeOpenDraw(nNextHeight, prevBlockHash, genesisTime, subsidy, 0, now, open)) {
             d.winnerCount = open.winnerCount;
             d.seed = open.seed;
             for (const auto& s : open.state.seats)

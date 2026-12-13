@@ -3853,9 +3853,16 @@ bool ResetBlockFailureFlags(CBlockIndex *pindex) {
     return true;
 }
 
+static fs::path LotteryRecoveryMarkerPath()
+{
+    return GetDataDir() / ".lottery-recovery-1.0.34";
+}
+
 bool RecoverRejectedOpenLotteryBlocks()
 {
     LOCK(cs_main);
+    if (fs::exists(LotteryRecoveryMarkerPath()))
+        return false;
     const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
     if (activation <= 0)
         return false;
@@ -3870,6 +3877,20 @@ bool RecoverRejectedOpenLotteryBlocks()
             oldest = pindex;
     }
     if (!oldest)
+        return false;
+    bool nowOk = false;
+    if (oldest->pprev && (oldest->nStatus & BLOCK_HAVE_DATA)) {
+        CBlock block;
+        if (ReadBlockFromDisk(block, oldest, GetParams().GetConsensus()) &&
+            lottery::OpenBlockFollowsParent(block, oldest->nHeight, oldest->pprev->GetBlockHash()))
+            nowOk = true;
+    }
+    FILE* marker = fsbridge::fopen(LotteryRecoveryMarkerPath(), "wb");
+    if (marker) {
+        fwrite("1\n", 1, 2, marker);
+        fclose(marker);
+    }
+    if (!nowOk)
         return false;
     ResetBlockFailureFlags(oldest);
     lottery::NoteOpenLotteryRecovery();

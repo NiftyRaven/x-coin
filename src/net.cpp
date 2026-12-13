@@ -2384,8 +2384,11 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         DumpBanlist();
     }
     if (lottery::ConsumeOpenLotteryBanClear()) {
-        LogPrintf("lottery: clearing bans after reconsidering open-lottery blocks\n");
-        ClearBanned();
+        CNetAddr seed;
+        if (LookupHost("172.191.195.221", seed, false)) {
+            LogPrintf("lottery: unbanning seed 172.191.195.221 after reconsidering an open-lottery block\n");
+            Unban(seed);
+        }
     }
 
     uiInterface.InitMessage(_("Starting network threads..."));

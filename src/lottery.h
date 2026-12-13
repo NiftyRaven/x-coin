@@ -63,7 +63,7 @@ static const int64_t HEARTBEAT_TTL_SECONDS = 180;
 /** Open-lottery seat or line entry with no accepted heartbeat for this long is left out of the next block. */
 static const int64_t SEAT_SILENCE_SECONDS = 600;
 
-/** Blocks of silence before a committed seat may be left out. One block is SLOT_SECONDS. */
+/** Slot count equal to SEAT_SILENCE_SECONDS. Silence itself is measured by block time. */
 inline int SeatSilenceBlocks()
 {
     return (int)((SEAT_SILENCE_SECONDS + SLOT_SECONDS - 1) / SLOT_SECONDS);
@@ -275,9 +275,16 @@ void SetHatBindRulesForTest(bool on);
 bool HatBindRules();
 bool HatBindEnforcedAt(int nHeight);
 void ResetHatBind();
-/** Set when startup cleared a rejected open-lottery block. The network thread clears bans once. */
+/** Set when startup cleared a rejected open-lottery block. The network thread unbans the seed once. */
 void NoteOpenLotteryRecovery();
 bool ConsumeOpenLotteryBanClear();
+/** Tests set the moment the producer process is treated as having started. 0 uses the first draw. */
+void SetProducerStartForTest(int64_t unixTime);
+/**
+ * When the bind fetch may run again. A failed attempt waits 5 minutes.
+ * A stored bind is refreshed 10 minutes before it expires.
+ */
+int64_t BindFetchNotBefore(bool fetched, int64_t now, uint32_t expiry);
 
 enum class HbStatus { Ok, BadSig, BadBind, Replay, Ignored };
 
@@ -373,7 +380,11 @@ struct OpenSeat {
     std::string handle;
     bool verified;
     int32_t seatedAt;
-    /** Height of the last block whose producer had a heartbeat for this id and handle. */
+    /**
+     * Height of the block in which the producer last accepted a heartbeat for this
+     * id and handle. That the heartbeat was heard at this height is the seed's word.
+     * The seed is the only block producer.
+     */
     int32_t lastHeard;
     CScript script;
     OpenSeat() : verified(false), seatedAt(0), lastHeard(0) {}
@@ -388,8 +399,14 @@ struct OpenState {
 
 /** Next seat list and waiting line. Admitted accounts are those not already seated or waiting. */
 bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<OpenAccount>& admitted, OpenState& next);
-/** True when `child` is the seat transition BuildOpenState produces from `parent`. Pot is not compared. */
-bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child);
+/**
+ * True when `child` is the seat transition BuildOpenState produces from `parent`. Pot is not compared.
+ * `blockTime` is the child block's nTime. 0 uses the slot clock, which unit tests rely on.
+ */
+bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child,
+                      int64_t blockTime = 0, const uint256& prevHash = uint256());
+/** True when the block's open-seat list follows its parent under the current rules. */
+bool OpenBlockFollowsParent(const CBlock& block, int nHeight, const uint256& prevHash);
 
 /**
  * Split one block's subsidy. Fees are added to the first winner and are not

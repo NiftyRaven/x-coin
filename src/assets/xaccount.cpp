@@ -24,6 +24,7 @@
 #include "univalue.h"
 #include "util.h"
 #include "utilstrencodings.h"
+#include "utiltime.h"
 #include "validation.h"
 #include "xsession.h"
 
@@ -36,6 +37,10 @@
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+
+#ifndef WIN32
+#include <poll.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -795,6 +800,64 @@ bool XClaimProofFromSignerJson(const std::string& json, const std::string& handl
     return true;
 }
 
+static bool WaitForBio(BIO* bio, int timeoutMs, std::string& err)
+{
+    int fd = -1;
+    if (!bio || BIO_get_fd(bio, &fd) <= 0 || fd < 0) {
+        err = "connect failed";
+        return false;
+    }
+#ifdef WIN32
+    fd_set rfds;
+    fd_set wfds;
+    FD_ZERO(&rfds);
+    FD_ZERO(&wfds);
+    FD_SET((SOCKET)fd, &rfds);
+    FD_SET((SOCKET)fd, &wfds);
+    struct timeval tv;
+    tv.tv_sec = timeoutMs / 1000;
+    tv.tv_usec = (timeoutMs % 1000) * 1000;
+    if (select(0, &rfds, &wfds, nullptr, &tv) <= 0) {
+        err = "connect timeout";
+        return false;
+    }
+#else
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN | POLLOUT;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, timeoutMs) <= 0) {
+        err = "connect timeout";
+        return false;
+    }
+#endif
+    return true;
+}
+
+static void ApplySocketTimeout(BIO* bio);
+
+/** Connect and, for TLS, finish the handshake, within 8 seconds. Reads use the same limit. */
+static bool ConnectWithTimeout(BIO* bio, std::string& err)
+{
+    const int64_t deadline = GetTimeMillis() + 8000;
+    BIO_set_nbio(bio, 1);
+    while (BIO_do_connect(bio) <= 0) {
+        if (!BIO_should_retry(bio)) {
+            err = "connect failed";
+            return false;
+        }
+        const int64_t left = deadline - GetTimeMillis();
+        if (left <= 0 || !WaitForBio(bio, (int)left, err)) {
+            if (err.empty())
+                err = "connect timeout";
+            return false;
+        }
+    }
+    BIO_set_nbio(bio, 0);
+    ApplySocketTimeout(bio);
+    return true;
+}
+
 static void ApplySocketTimeout(BIO* bio)
 {
     int fd = -1;
@@ -947,15 +1010,12 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
             return false;
         }
     }
-    ApplySocketTimeout(bio);
-    if (BIO_do_connect(bio) <= 0) {
-        err = "connect failed";
+    if (!ConnectWithTimeout(bio, err)) {
         BIO_free_all(bio);
         if (ctx)
             SSL_CTX_free(ctx);
         return false;
     }
-    ApplySocketTimeout(bio);
     std::string req = "POST " + path + " HTTP/1.0\r\nHost: " + host + "\r\n";
     if (!bearer.empty())
         req += "Authorization: Bearer " + bearer + "\r\n";

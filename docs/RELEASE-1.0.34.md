@@ -4,9 +4,9 @@ Lottery seat housekeeping. This is a consensus change at block 149,624.
 
 ## Seats
 
-Every node must update to 1.0.34 before block 149,624. From that block each seat and waiting-line entry records the height it was last heard. That height moves forward when the block producer has a heartbeat for the same id and handle. The entry can be left out after 600 seconds of blocks (600 / 60) without that. Other removals stay the 60-block unverified replacement and promotion. Older nodes stop syncing at block 149,624 until they are updated. The master seed is the only block producer, so there is no second chain.
+Every node must update to 1.0.34 before block 149,624. From that block each seat and waiting-line entry records the height it was last heard. Heard at this height is the seed's word. The seed is the only block producer. That height moves forward when a heartbeat for the same id and handle has arrived. Arrival is the receipt time. The entry can be left out when the block time is at least 600 seconds after the block that recorded the height. The producer does not leave entries out while it is catching up, or in the first 180 seconds after the process starts. Other removals stay the 60-block unverified replacement and promotion. Older nodes stop syncing at block 149,624 until they are updated. The master seed is the only block producer, so there is no second chain.
 
-A handle that was left out can check in again under the same admission rules. A 1.0.34 start clears rejected-block marks from that height up and then clears the ban list, so a wallet that already stopped on one of those blocks tries them again.
+A handle that was left out can check in again under the same admission rules. A 1.0.34 start clears rejected-block marks from that height up when it clears at least one rejected block, and then unbans the seed, so a wallet that already stopped on one of those blocks tries them again. It does this once.
 
 ## Binds
 

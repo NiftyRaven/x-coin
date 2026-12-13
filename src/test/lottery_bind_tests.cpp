@@ -235,6 +235,28 @@ BOOST_FIXTURE_TEST_CASE(old_unbound_timestamp_does_not_refresh, BindGuard)
     BOOST_CHECK(!lottery::GetRegistry().Heard(lottery::IdFromScript(script), "alice", GetTime(), lottery::HEARTBEAT_TTL_SECONDS));
 }
 
+BOOST_FIXTURE_TEST_CASE(slow_signed_time_is_heard_at_receipt, BindGuard)
+{
+    CKey user;
+    user.MakeNewKey(true);
+    const CScript script = Payout(user);
+    const int64_t now = 1700000000;
+    SetMockTime(now);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(user, now - 120, script, "alice", 0, sig, true));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now - 120, "alice", 0, true, sig, {},
+                                         lottery::EntrySource::Desktop, false) == lottery::HbStatus::Ok);
+    BOOST_CHECK(lottery::GetRegistry().Heard(lottery::IdFromScript(script), "alice", now, 0));
+    SetMockTime(0);
+}
+
+BOOST_FIXTURE_TEST_CASE(bind_fetch_backs_off, BindGuard)
+{
+    BOOST_CHECK_EQUAL(lottery::BindFetchNotBefore(false, 1000, 0), 1300);
+    BOOST_CHECK_EQUAL(lottery::BindFetchNotBefore(true, 1000, 1000 + 3600), 1000 + 3600 - 600);
+    BOOST_CHECK_EQUAL(lottery::BindFetchNotBefore(true, 1000, 1500), 1300);
+}
+
 BOOST_FIXTURE_TEST_CASE(expired_bind_keeps_a_known_entry, BindGuard)
 {
     CKey site;
