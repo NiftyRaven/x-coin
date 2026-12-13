@@ -80,12 +80,13 @@ it cannot drop a blue-check wallet from the draw. Only `users/me` does.
 The owner handle for this private chain is **`NFTRVN`**. On `-regtest`
 without live OAuth, `-xoauthmock=NFTRVN` mocks `verified=true`.
 
-A node is lottery-eligible only when **session + X Verified + a running
-wallet** are true. Unverified heartbeats from this node are **ignored**
-for the active set (zero chance). The local producer refuses to produce
-if this node is not X Verified — except the **baked seed**, which
-produces without Sign-in (attestor key + X lookup + `XSD1`). The invite
-list cannot exclude a verified running wallet.
+Before block 149,624, a node is lottery-eligible only when **session +
+X Verified + a running wallet** are true. Before block 149,624, unverified
+heartbeats from this node are **ignored** for the active set (zero chance).
+Before block 149,624, the local producer refuses to produce if this node
+is not X Verified — except the **baked seed**, which produces without
+Sign-in (attestor key + X lookup + `XSD1`). The invite list cannot
+exclude a verified running wallet.
 
 ### Link an X account (every operator)
 
@@ -148,8 +149,9 @@ src/xcoin-cli loadxverified
 
 ## Active node
 
-A node is **active** if it has heartbeated an **X Verified** local identity
-within the last **180 seconds**. Unverified gossip is dropped (zero chance).
+Before block 149,624, a node is **active** if it has heartbeated an
+**X Verified** local identity within the last **180 seconds**. Before
+block 149,624, unverified gossip is dropped (zero chance).
 
 - Node **id** = `Hash160(payout script)`. The script is what coinbase will pay.
 - One verified X handle maps to one active node (a later heartbeat for the
@@ -168,6 +170,22 @@ within the last **180 seconds**. Unverified gossip is dropped (zero chance).
   local). Unsigned, unlisted, userid-only, pinned-mismatch, or
   live-handle-rebind heartbeats are not added to the active set. Forged
   signatures cost banscore.
+
+## After block 149,624
+
+A verified account is seated at once. An unverified account waits on the
+line until unverified seats are at most one quarter of the seats. When
+that quarter is full, a new unverified account can replace the
+longest-held unverified seat once that seat has been held for 60 blocks.
+If two seats have been held the same number of blocks, the smaller id is
+replaced. The replaced account goes to the back of the line.
+
+An account on the line, or in an unverified seat, becomes a verified seat
+when a verified heartbeat arrives for the same id and the same handle.
+
+The block is built from the parent seats plus accounts admitted in that
+block. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
+seats and the line, and the pot. The seat body is in the coinbase witness.
 
 ## Deterministic seed
 
@@ -306,8 +324,9 @@ Honest write-up: [SECURITY.md](SECURITY.md). This is not hacker-proof.
   payout; eclipse of a node that only talks to attacker peers.
 - **Unsigned-in wallets:** Send and receive work without Sign in with X
   (`sendrawtransaction` included). Claiming the free root needs a session.
-  Lottery additionally requires the session to be **X Verified** (blue check).
-  Unverified = zero chance. The invite list is not a lottery gate.
+  Before block 149,624, lottery additionally requires the session to be
+  **X Verified** (blue check). Before block 149,624, unverified means
+  zero chance. The invite list is not a lottery gate.
 - Clock skew can delay a slot; height still maps 1:1 (`slot = genesisSlot + h`).
   You cannot skip or double-pay a height on one chain. MAIN catch-up is
   latched to one block per wall-clock minute. `generatetoaddress` is

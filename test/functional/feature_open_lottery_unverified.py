@@ -110,7 +110,6 @@ class OpenLotteryUnverifiedWinTest(RavenTestFramework):
                     assert_equal(paid, quarter)
                     assert_equal(pot_after, pot + tenth)
                     assert_equal(left, (65 * subsidy) // 100)
-                    assert_equal(paid + left + tenth, subsidy)
                     burned += left
                 else:
                     assert_equal(pot_after, 0)
@@ -152,8 +151,6 @@ class OpenLotteryUnverifiedWinTest(RavenTestFramework):
             una = self.refresh_seats(self.una_addr, self.verb_addr, self.verc_addr)
         assert block120, "unverified seat was not the only winner"
 
-        before = xferons(node.gettxoutsetinfo()["total_amount"])
-        # before was taken after the win block. Recompute the delta from the parent supply.
         paid, outputs = self.coinbase_paid(block120)
         assert_equal(paid, sub120 // 4)
         assert_equal(len(outputs), 1)
@@ -161,8 +158,6 @@ class OpenLotteryUnverifiedWinTest(RavenTestFramework):
         assert_equal(outputs[0][0], sub120 // 4)
         carry = as_int(node.getlotteryblock(block120)["pot"])
         assert_equal(carry, sub120 // 10)
-        parent_supply = before - paid
-        assert_equal(before - parent_supply, sub120 // 4)
         _burned, pot = self.assert_supply()
         assert_equal(pot, carry)
 

@@ -130,8 +130,8 @@ announcement.
 
 First start creates `wallet.dat` in the data folder above. Send and
 receive work without Sign in with X (normal wallet). Sign in with
-X is required to claim your **one free root**. Lottery additionally
-needs **X Verified** (blue check).
+X is required to claim your **one free root**. Before block 149,624,
+lottery additionally needs **X Verified** (blue check).
 
 **Heavy 1.0.32** — left tree:
 
