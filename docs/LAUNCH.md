@@ -98,9 +98,11 @@ integer right-shift; ~21 billion minus unpaid genesis and `>>=` dust).
 **Send and receive work without Sign in with X (normal wallet).**
 Sign in with X is required to claim the free root. **No session → no main/root asset.**
 Subs and uniques are issued under that signed-in account’s root.
-Lottery eligibility additionally requires **X Verified** (X’s blue
-check from `users/me`) and a running wallet. Unverified accounts have
-zero chance. The operator invite list cannot exclude a verified wallet.
+Before block 149,624, lottery eligibility additionally requires **X Verified**
+(X’s blue check from `users/me`) and a running wallet. Unverified
+accounts then have zero chance. From block 149,624, an unverified
+account at least 30 days old with at least 10 followers can take an
+unverified seat. The operator invite list cannot exclude a verified wallet.
 A node without a session can still sync and relay.
 
 ## Publish a seed node
@@ -137,9 +139,12 @@ per [X’s verification policy](https://help.x.com/en/rules-and-policies/verific
 `addxverified` is an optional private-mesh **invite / pin list**, not X Verified
 and not a lottery gate.
 
-Only **X Verified** accounts with a running wallet enter the lottery.
-Unlinked or unverified (no blue check) nodes still sync/relay but have
-**zero chance** to win or produce. Fair code: a verified running wallet
+Before block 149,624, only **X Verified** accounts with a running wallet enter
+the lottery.
+Unlinked nodes still sync/relay but cannot enter the lottery. Before
+block 149,624, unverified (no blue check) nodes have **zero chance** to
+win or produce. From block 149,624, an unverified account at least 30 days
+old with at least 10 followers can take an unverified seat. Fair code: a verified running wallet
 cannot be excluded.
 
 1. Each operator **Signs in with X** so `users/me.verified` is stored
@@ -249,8 +254,10 @@ Coinbase is immature for 100 blocks — generate ~110 on regtest before
 Nothing is hacker-proof. Details: [SECURITY.md](SECURITY.md).
 
 - **Sybil:** anyone who can present X Verified (`users/me.verified`)
-  plus a compact-signed payout can heartbeat. Unverified accounts have
-  zero chance. The invite list cannot exclude a verified running wallet.
+  plus a compact-signed payout can heartbeat. Before block 149,624,
+  unverified accounts have zero chance. From block 149,624, an unverified
+  account at least 30 days old with at least 10 followers can take an
+  unverified seat. The invite list cannot exclude a verified running wallet.
   A producer can commit any script set; validation only checks
   the coinbase matches that commitment.
 - **xhb:** gossip is compact-signed by the payout key. A live handle cannot
@@ -292,8 +299,10 @@ contrib/xcoin/smoke-sabotage.sh
 ```
 
 Unlinked node is not eligible; signed-in but not X Verified can send and
-receive, not lottery (zero chance). `registeractivenode` is rejected until
-the session is X Verified (blue check). A verified running wallet cannot
+receive. Before block 149,624 it cannot enter the lottery (zero chance).
+From block 149,624, an unverified account at least 30 days old with at
+least 10 followers can take an unverified seat. `registeractivenode` is rejected until
+the session is X Verified (blue check), also from block 149,624. A verified running wallet cannot
 be excluded by the invite list. `smoke-xsession.sh` proves typed handles cannot
 claim a root. `smoke-gui.sh` needs `XDG_RUNTIME_DIR` (the script sets
 it); do not `pkill -f xcoin-qt`.

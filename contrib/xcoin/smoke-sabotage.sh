@@ -107,7 +107,13 @@ if "${CLI[@]}" registeractivenode "$EVE_ADDR" alice >/tmp/xcoin-sabotage-rebind.
   cat /tmp/xcoin-sabotage-rebind.err >&2
   exit 1
 fi
-"${CLI[@]}" registeractivenode "$EVE_ADDR" eve >/dev/null
+# eve heartbeats her own payout (the one her sign-in bound), not a new address.
+if "${CLI[@]}" registeractivenode "$EVE_ADDR" eve >/tmp/xcoin-sabotage-second.err 2>&1; then
+  echo "eve must not move her live handle to a second address" >&2
+  exit 1
+fi
+grep -qi "payout pin\|live-handle binding" /tmp/xcoin-sabotage-second.err
+"${CLI[@]}" registeractivenode >/dev/null
 NODES="$("${CLI[@]}" getactivenodes)"
 echo "$NODES" | python3 -c '
 import json,sys

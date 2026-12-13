@@ -91,8 +91,8 @@ different address prefixes (`X` / `y` vs `R` / `n`).
   Subs/uniques only under that account’s `NAME!`. Restricted assets stay off.
 - **Sign in with X:** send / receive do not require a session.
   Root claim / own require a session.
-  Lottery requires X Verified (blue check) plus a running wallet.
-  Unverified = zero chance. Invite list cannot exclude a verified wallet.
+  Before block 149,624, lottery requires X Verified (blue check) plus a running wallet.
+  Before block 149,624, unverified = zero chance. From block 149,624, an unverified account at least 30 days old with at least 10 followers can take an unverified seat. Invite list cannot exclude a verified wallet.
   Session ≠ BIP39 seed. Live session is not kicked by wall-clock `exp`.
   What's new / newer GitHub notes are in-wallet ([UPDATES.md](UPDATES.md)).
 

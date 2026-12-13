@@ -93,8 +93,10 @@ for those versions.
    from `init.cpp`. P2P `xhb` gossip (handle, user id 0) + coinbase `XHB1`
    commitment / multi-winner validation. Lottery pools (`src/pool`,
    `XPL1`, `xpl`) were removed. Active set requires a linked X session that is
-   **X Verified** (users/me blue check) and a running wallet. Unverified =
-   zero chance. The operator invite list cannot exclude a verified wallet.
+   **X Verified** (users/me blue check) and a running wallet.
+   Before block 149,624, unverified = zero chance. From block 149,624, an
+   unverified account at least 30 days old with at least 10 followers can
+   take an unverified seat. The operator invite list cannot exclude a verified wallet.
 4. **Assets** on from height 0. Main roots are protocol-assigned on a
    **signed-in** X-link (zero burn, `XID1`) — not a blue-check gate.
    User `issue` of a new root is consensus-invalid. Subs/uniques require

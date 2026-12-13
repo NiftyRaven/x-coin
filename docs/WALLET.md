@@ -41,8 +41,11 @@ You cannot open Alice's assets from Bob's `wallet.dat` by typing
 `@alice` or by signing in as Alice on Bob's empty datadir. Smoke:
 [contrib/xcoin/smoke-isolation.sh](../contrib/xcoin/smoke-isolation.sh).
 
-Lottery eligibility is session **plus X Verified** (`users/me.verified`,
-blue check) **plus a running wallet**. Unverified = zero chance. The
+Before block 149,624, lottery eligibility is session **plus X Verified**
+(`users/me.verified`, blue check) **plus a running wallet**. Unverified
+accounts then have zero chance. From block 149,624, an unverified account at
+least 30 days old with at least 10 followers can take an unverified seat.
+The
 operator invite list cannot exclude a verified running wallet.
 Every signed-in user can send and receive.
 
