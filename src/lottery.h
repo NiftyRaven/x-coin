@@ -285,6 +285,13 @@ void SetProducerStartForTest(int64_t unixTime);
  * A stored bind is refreshed 10 minutes before it expires.
  */
 int64_t BindFetchNotBefore(bool fetched, int64_t now, uint32_t expiry);
+/**
+ * True when a fetch should start. A current bind is refreshed only once its
+ * expiry is within 600 seconds, and never more than once per 300 seconds.
+ */
+bool HatBindFetchDue(bool haveCurrent, uint32_t expiry, int64_t now, int64_t notBefore);
+/** Set from StopProducer so an in-flight bind fetch returns and can be joined. */
+bool BindFetchStopping();
 
 enum class HbStatus { Ok, BadSig, BadBind, Replay, Ignored };
 

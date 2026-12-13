@@ -842,14 +842,23 @@ static bool ConnectWithTimeout(BIO* bio, std::string& err)
     const int64_t deadline = GetTimeMillis() + 8000;
     BIO_set_nbio(bio, 1);
     while (BIO_do_connect(bio) <= 0) {
+        if (lottery::BindFetchStopping()) {
+            err = "stopping";
+            return false;
+        }
         if (!BIO_should_retry(bio)) {
             err = "connect failed";
             return false;
         }
         const int64_t left = deadline - GetTimeMillis();
-        if (left <= 0 || !WaitForBio(bio, (int)left, err)) {
-            if (err.empty())
-                err = "connect timeout";
+        if (left <= 0) {
+            err = "connect timeout";
+            return false;
+        }
+        const int slice = left > 200 ? 200 : (int)left;
+        std::string waitErr;
+        if (!WaitForBio(bio, slice, waitErr) && GetTimeMillis() >= deadline) {
+            err = "connect timeout";
             return false;
         }
     }
@@ -864,13 +873,13 @@ static void ApplySocketTimeout(BIO* bio)
     if (!bio || BIO_get_fd(bio, &fd) <= 0 || fd < 0)
         return;
 #ifdef WIN32
-    DWORD ms = 8000;
+    DWORD ms = 200;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
 #else
     struct timeval tv;
-    tv.tv_sec = 8;
-    tv.tv_usec = 0;
+    tv.tv_sec = 0;
+    tv.tv_usec = 200000;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
@@ -882,11 +891,18 @@ static bool ReadHttpBody(BIO* bio, int& httpStatus, std::string& body, std::stri
     body.clear();
     std::string raw;
     char buf[2048];
+    const int64_t deadline = GetTimeMillis() + 8000;
     for (;;) {
+        if (lottery::BindFetchStopping()) {
+            err = "stopping";
+            return false;
+        }
         const int n = BIO_read(bio, buf, sizeof(buf));
-        if (n > 0)
+        if (n > 0) {
             raw.append(buf, buf + n);
-        else
+            continue;
+        }
+        if (!BIO_should_retry(bio) || GetTimeMillis() >= deadline)
             break;
     }
     const size_t hdrEnd = raw.find("\r\n\r\n");
@@ -1083,6 +1099,10 @@ bool FetchHatBind(const std::string& address, std::vector<unsigned char>& payloa
 {
     payload.clear();
     err.clear();
+    if (lottery::BindFetchStopping()) {
+        err = "stopping";
+        return false;
+    }
     if (GetParams().NetworkIDString() != CBaseChainParams::MAIN)
         return false;
     const std::string bearer = xsession::ClaimBearer();

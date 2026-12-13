@@ -1245,6 +1245,15 @@ int64_t BindFetchNotBefore(bool fetched, int64_t now, uint32_t expiry)
     return now + 300;
 }
 
+bool HatBindFetchDue(bool haveCurrent, uint32_t expiry, int64_t now, int64_t notBefore)
+{
+    if (now < notBefore)
+        return false;
+    if (haveCurrent && (int64_t)expiry > now + 600)
+        return false;
+    return true;
+}
+
 bool ConsumeOpenLotteryBanClear()
 {
     if (!g_clearBans)
@@ -1713,8 +1722,16 @@ HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
 }
 
 static bool g_bindFetchInFlight = false;
+static bool g_bindFetchStop = false;
 static int64_t g_bindFetchNotBefore = 0;
+static std::thread g_bindFetchThread;
 static CCriticalSection cs_bindFetch;
+
+bool BindFetchStopping()
+{
+    LOCK(cs_bindFetch);
+    return g_bindFetchStop;
+}
 
 static void MaybeFetchHatBind(const CScript& script)
 {
@@ -1722,21 +1739,31 @@ static void MaybeFetchHatBind(const CScript& script)
         return;
     if (!OpenLotteryRulesActive() || !xsession::HasValidSession())
         return;
-    std::vector<unsigned char> have;
-    if (LocalBindCurrent(have)) {
+    bool have = false;
+    uint32_t expiry = 0;
+    std::vector<unsigned char> haveBytes;
+    if (LocalBindCurrent(haveBytes)) {
         HatBind parsed;
-        if (ParseHatBindPayload(have, parsed) &&
-            BindFetchNotBefore(true, GetTime(), parsed.expiry) > GetTime())
-            return;
+        if (ParseHatBindPayload(haveBytes, parsed)) {
+            have = true;
+            expiry = parsed.expiry;
+        }
     }
     const int64_t now = GetTime();
+    std::thread finished;
     {
         LOCK(cs_bindFetch);
-        if (g_bindFetchInFlight || now < g_bindFetchNotBefore)
+        if (g_bindFetchStop || g_bindFetchInFlight)
             return;
+        if (!HatBindFetchDue(have, expiry, now, g_bindFetchNotBefore))
+            return;
+        if (g_bindFetchThread.joinable())
+            finished = std::move(g_bindFetchThread);
         g_bindFetchInFlight = true;
         g_bindFetchNotBefore = now + 300;
     }
+    if (finished.joinable())
+        finished.join();
     CTxDestination dest;
     if (!ExtractDestination(script, dest)) {
         LOCK(cs_bindFetch);
@@ -1744,20 +1771,27 @@ static void MaybeFetchHatBind(const CScript& script)
         return;
     }
     const std::string address = EncodeDestination(dest);
-    std::thread([address] {
+    LOCK(cs_bindFetch);
+    if (g_bindFetchStop) {
+        g_bindFetchInFlight = false;
+        return;
+    }
+    g_bindFetchThread = std::thread([address] {
         std::vector<unsigned char> payload;
         std::string err;
         const bool ok = FetchHatBind(address, payload, err);
-        uint32_t expiry = 0;
+        uint32_t gotExpiry = 0;
         HatBind parsed;
-        if (ok && ParseHatBindPayload(payload, parsed)) {
-            expiry = parsed.expiry;
+        const bool store = ok && !BindFetchStopping() && ParseHatBindPayload(payload, parsed);
+        if (store) {
+            gotExpiry = parsed.expiry;
             GetRegistry().SetLocalBind(payload);
         }
         LOCK(cs_bindFetch);
-        g_bindFetchNotBefore = BindFetchNotBefore(ok && expiry != 0, GetTime(), expiry);
+        if (!g_bindFetchStop)
+            g_bindFetchNotBefore = BindFetchNotBefore(store, GetTime(), gotExpiry);
         g_bindFetchInFlight = false;
-    }).detach();
+    });
 }
 
 bool Registry::HeartbeatLocal(int64_t now)
@@ -3632,6 +3666,10 @@ static void ProducerThread(const CChainParams& chainparams)
 
 void StartProducer(const CChainParams& chainparams)
 {
+    {
+        LOCK(cs_bindFetch);
+        g_bindFetchStop = false;
+    }
     LOCK(cs_producer);
     if (g_producerThreads)
         return;
@@ -3645,12 +3683,28 @@ void StartProducer(const CChainParams& chainparams)
 
 void StopProducer()
 {
-    LOCK(cs_producer);
-    if (!g_producerThreads)
-        return;
-    g_producerThreads->interrupt_all();
-    delete g_producerThreads;
-    g_producerThreads = nullptr;
+    {
+        LOCK(cs_bindFetch);
+        g_bindFetchStop = true;
+    }
+    {
+        LOCK(cs_producer);
+        if (g_producerThreads) {
+            g_producerThreads->interrupt_all();
+            delete g_producerThreads;
+            g_producerThreads = nullptr;
+        }
+    }
+    std::thread running;
+    {
+        LOCK(cs_bindFetch);
+        if (g_bindFetchThread.joinable())
+            running = std::move(g_bindFetchThread);
+    }
+    if (running.joinable())
+        running.join();
+    LOCK(cs_bindFetch);
+    g_bindFetchInFlight = false;
 }
 
 bool IsProducerRunning()

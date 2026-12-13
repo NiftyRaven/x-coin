@@ -257,6 +257,19 @@ BOOST_FIXTURE_TEST_CASE(bind_fetch_backs_off, BindGuard)
     BOOST_CHECK_EQUAL(lottery::BindFetchNotBefore(true, 1000, 1500), 1300);
 }
 
+BOOST_FIXTURE_TEST_CASE(bind_refresh_fires_inside_ten_minutes, BindGuard)
+{
+    const int64_t now = 1000;
+    BOOST_CHECK(!lottery::HatBindFetchDue(true, now + 3600, now, 0));
+    BOOST_CHECK(!lottery::HatBindFetchDue(true, now + 601, now, 0));
+    BOOST_CHECK(lottery::HatBindFetchDue(true, now + 600, now, 0));
+    BOOST_CHECK(lottery::HatBindFetchDue(true, now + 500, now, 0));
+    BOOST_CHECK(!lottery::HatBindFetchDue(true, now + 500, now, now + 300));
+    BOOST_CHECK(lottery::HatBindFetchDue(true, now + 500, now + 300, now + 300));
+    BOOST_CHECK(lottery::HatBindFetchDue(false, 0, now, 0));
+    BOOST_CHECK(!lottery::HatBindFetchDue(false, 0, now, now + 300));
+}
+
 BOOST_FIXTURE_TEST_CASE(expired_bind_keeps_a_known_entry, BindGuard)
 {
     CKey site;
