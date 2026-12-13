@@ -204,12 +204,16 @@ UniValue getlotteryblock(const JSONRPCRequest& request)
 
 UniValue mocklotteryseat(const JSONRPCRequest& request)
 {
+    if (!GetParams().MineBlocksOnDemand()) {
+        // Still refused. Off regtest it is not listed in help.
+        if (request.fHelp)
+            throw std::runtime_error("mocklotteryseat is only available on -regtest");
+        throw JSONRPCError(RPC_MISC_ERROR, "mocklotteryseat is only available on -regtest");
+    }
     if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
         throw std::runtime_error(
             "mocklotteryseat \"handle\" \"address\" ( verified )\n"
             "\nREGTEST ONLY. Heartbeat a payout address as a verified or unverified seat candidate.\n");
-    if (!GetParams().MineBlocksOnDemand())
-        throw JSONRPCError(RPC_MISC_ERROR, "mocklotteryseat is only available on -regtest");
     std::string handle;
     std::string err;
     if (!lottery::NormalizeXHandle(request.params[0].get_str(), handle, err))
@@ -722,7 +726,6 @@ static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
     { "lottery",            "getlotteryinfo",         &getlotteryinfo,         {} },
     { "lottery",            "getlotteryblock",        &getlotteryblock,        {"hash"} },
-    { "lottery",            "mocklotteryseat",        &mocklotteryseat,        {"handle", "address", "verified"} },
     { "lottery",            "getactivenodes",         &getactivenodes,         {} },
     { "lottery",            "getxsession",            &getxsession,            {} },
     { "lottery",            "getreleasenotes",        &getreleasenotes,        {"json"} },
@@ -744,4 +747,10 @@ void RegisterLotteryRPCCommands(CRPCTable &t)
 {
     for (unsigned int vcidx = 0; vcidx < ARRAYLEN(commands); vcidx++)
         t.appendCommand(commands[vcidx].name, &commands[vcidx]);
+    // Regtest lists it with the other lottery calls. Elsewhere the call
+    // still exists and is refused, and help omits it.
+    static CRPCCommand mockseat{"lottery", "mocklotteryseat", &mocklotteryseat, {"handle", "address", "verified"}};
+    if (!GetParams().MineBlocksOnDemand())
+        mockseat.category = "hidden";
+    t.appendCommand(mockseat.name, &mockseat);
 }
