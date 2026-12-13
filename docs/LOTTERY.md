@@ -55,11 +55,11 @@ User-wallet eligibility:
 4. The seed stamped that payout (`getlotteryinfo.stamped_handles`).
 
 Local GUI “eligible” is (1)–(3). The draw is (4). The operator invite
-list is **not** a lottery gate. Before block 149,624, a session that is
-**not** X Verified has **zero chance**. From block 149,624, an unverified
-account at least 30 days old with at least 10 followers can take an
-unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
-zero chance on main/test, before block 149,624 and from block 149,624.
+list is **not** a lottery gate. Before mainnet block 149,624 (testnet
+10,080), a session that is **not** X Verified has **zero chance**. From
+those heights, an unverified account at least 30 days old with at least 10
+followers can take an unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
+zero chance on main and test, before those blocks and from them.
 
 See [XSIGNIN.md](XSIGNIN.md).
 
@@ -167,8 +167,9 @@ followers can heartbeat.
   producer adopts the wallet’s local payout script.
 - Before block 149,624, the producer thread heartbeats that script every
   second only if the local node is linked and X Verified. From block
-  149,624, that thread also heartbeats an unverified session. Age and
-  follower count are checked when the seed looks the account up.
+  149,624, that thread also heartbeats an unverified session.
+  `registeractivenode` checks age and followers locally as a hint. The
+  seed lookup is the real gate.
 - `registeractivenode` records a heartbeat for the local script or a supplied
   **address / script hex**. The handle and user id must match the signed-in
   session. Before block 149,624, unlinked or unverified registrations are

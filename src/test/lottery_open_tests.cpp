@@ -647,4 +647,79 @@ BOOST_AUTO_TEST_CASE(replayed_stamp_does_not_promote_an_unverified_account)
     BOOST_CHECK(!lottery::BuildOpenState(held, 180, {una}, promoted));
 }
 
+BOOST_AUTO_TEST_CASE(cached_preactivation_stamp_stays_verified_and_postactivation_lookup_does_not)
+{
+    const CChainParams& params = GetParams();
+    CKey miner;
+    miner.MakeNewKey(true);
+    const CScript minerScript = PayoutScript(miner);
+    while (chainActive.Height() < params.GetConsensus().nOpenLotteryActivationHeight - 1) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(minerScript, GetTime(), "miner", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, minerScript), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_REQUIRE(lottery::OpenLotteryRulesActive());
+
+    CKey attestor;
+    attestor.MakeNewKey(true);
+    lottery::SetAttestorKeyForTest(attestor);
+    lottery::SetAttestorPubForTest(attestor.GetPubKey());
+    BOOST_CHECK(!lottery::IsXLookupNode());
+
+    CKey gossipKey;
+    gossipKey.MakeNewKey(true);
+    const CScript gossipScript = PayoutScript(gossipKey);
+    const uint160 gossipId = lottery::IdFromScript(gossipScript);
+    std::vector<unsigned char> gossipSig;
+    BOOST_REQUIRE(lottery::SignAttestation(gossipId, "ghost", gossipSig));
+    lottery::StoreAttestation(gossipId, "ghost", gossipSig);
+    bool bit = true;
+    BOOST_REQUIRE(lottery::AttestationVerified(gossipId, bit));
+    BOOST_CHECK(!bit);
+    lottery::ResetAttestations();
+
+    setenv("XCOIN_X_BEARER", "test", 1);
+    BOOST_REQUIRE(lottery::IsXLookupNode());
+    const int64_t old = GetTime() - lottery::OPEN_LOTTERY_MIN_ACCOUNT_AGE;
+    xlookup::SetLookupMockProfile("blue", xlookup::NOT_VERIFIED, old, 10);
+
+    CKey blueKey;
+    blueKey.MakeNewKey(true);
+    const CScript blueScript = PayoutScript(blueKey);
+    const uint160 blueId = lottery::IdFromScript(blueScript);
+    std::vector<unsigned char> blueSig;
+    BOOST_REQUIRE(lottery::SignAttestation(blueId, "blue", blueSig));
+    lottery::CacheStampFromBlock(blueId, "blue", blueSig, 1);
+    BOOST_REQUIRE(lottery::AttestationVerified(blueId, bit));
+    BOOST_CHECK(bit);
+    std::vector<unsigned char> replay = blueSig;
+    BOOST_REQUIRE(lottery::AcceptGossipStamp(blueScript, "blue", replay));
+    std::vector<unsigned char> looked;
+    BOOST_REQUIRE(lottery::LookupAndAttest(blueScript, "blue", looked));
+    BOOST_REQUIRE(lottery::AttestationVerified(blueId, bit));
+    BOOST_CHECK(bit);
+
+    lottery::ResetAttestations();
+    xlookup::SetLookupMockProfile("una", xlookup::NOT_VERIFIED, old, 10);
+    CKey unaKey;
+    unaKey.MakeNewKey(true);
+    const CScript unaScript = PayoutScript(unaKey);
+    const uint160 unaId = lottery::IdFromScript(unaScript);
+    std::vector<unsigned char> unaSig;
+    BOOST_REQUIRE(lottery::SignAttestation(unaId, "una", unaSig));
+    lottery::CacheStampFromBlock(unaId, "una", unaSig, params.GetConsensus().nOpenLotteryActivationHeight);
+    BOOST_REQUIRE(lottery::AttestationVerified(unaId, bit));
+    BOOST_CHECK(!bit);
+    std::vector<unsigned char> unaReplay = unaSig;
+    BOOST_REQUIRE(lottery::AcceptGossipStamp(unaScript, "una", unaReplay));
+    BOOST_REQUIRE(lottery::AttestationVerified(unaId, bit));
+    BOOST_CHECK(!bit);
+    xlookup::SetLookupMockProfile("una", xlookup::VERIFIED, old, 10);
+    std::vector<unsigned char> unaLooked;
+    BOOST_REQUIRE(lottery::LookupAndAttest(unaScript, "una", unaLooked));
+    BOOST_REQUIRE(lottery::AttestationVerified(unaId, bit));
+    BOOST_CHECK(!bit);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
