@@ -240,24 +240,22 @@ BOOST_FIXTURE_TEST_CASE(restart_does_not_hear_a_stale_unbound_heartbeat, BindGua
     lottery::GetRegistry().Reset();
     const int64_t now = 1700000000;
     SetMockTime(now);
-
-    CKey staleKey;
-    staleKey.MakeNewKey(true);
-    const CScript stale = Payout(staleKey);
-    std::vector<unsigned char> staleSig;
-    BOOST_REQUIRE(lottery::SignHeartbeat(staleKey, now - 500, stale, "stale", 0, staleSig, true));
-    BOOST_CHECK(lottery::SubmitHeartbeat(stale, now - 500, "stale", 0, true, staleSig, {},
-                                         lottery::EntrySource::Desktop, false) == lottery::HbStatus::Ok);
-    BOOST_CHECK(!lottery::GetRegistry().Heard(lottery::IdFromScript(stale), "stale", now, lottery::HEARTBEAT_TTL_SECONDS));
-
-    CKey slowKey;
-    slowKey.MakeNewKey(true);
-    const CScript slow = Payout(slowKey);
-    std::vector<unsigned char> slowSig;
-    BOOST_REQUIRE(lottery::SignHeartbeat(slowKey, now - 179, slow, "slow", 0, slowSig, true));
-    BOOST_CHECK(lottery::SubmitHeartbeat(slow, now - 179, "slow", 0, true, slowSig, {},
-                                         lottery::EntrySource::Desktop, false) == lottery::HbStatus::Ok);
-    BOOST_CHECK(lottery::GetRegistry().Heard(lottery::IdFromScript(slow), "slow", now, lottery::HEARTBEAT_TTL_SECONDS));
+    auto submit = [&](int64_t signedTime, const std::string& handle, lottery::EntrySource source) {
+        CKey key;
+        key.MakeNewKey(true);
+        const CScript script = Payout(key);
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(lottery::SignHeartbeat(key, signedTime, script, handle, 0, sig, true));
+        BOOST_CHECK(lottery::SubmitHeartbeat(script, signedTime, handle, 0, true, sig, {},
+                                             source, false) == lottery::HbStatus::Ok);
+        return lottery::GetRegistry().Heard(lottery::IdFromScript(script), handle, now, lottery::HEARTBEAT_TTL_SECONDS);
+    };
+    BOOST_CHECK(submit(now - 179, "age179", lottery::EntrySource::Desktop));
+    BOOST_CHECK(submit(now - 180, "age180", lottery::EntrySource::Desktop));
+    BOOST_CHECK(!submit(now - 181, "age181", lottery::EntrySource::Desktop));
+    BOOST_CHECK(!submit(now - 300, "age300", lottery::EntrySource::Desktop));
+    BOOST_CHECK(!submit(now - 500, "age500", lottery::EntrySource::Desktop));
+    BOOST_CHECK(!submit(0, "phone0", lottery::EntrySource::Phone));
     SetMockTime(0);
 }
 

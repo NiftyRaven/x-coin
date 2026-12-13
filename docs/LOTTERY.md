@@ -198,8 +198,9 @@ The block is built from the parent seats plus accounts admitted in that
 block. Each seat and line entry records the height it was last heard.
 Heard at this height is the seed's word. The seed is the only block producer.
 The producer moves that height forward when a heartbeat for the same id
-and handle arrived in the last 180 seconds. Arrival is the receipt time.
-The signed time only has to increase, so a slow clock does not drop the seat.
+and handle arrived in the last 180 seconds. A check-in counts from when
+it arrives if it was signed within the last 180 s, so a clock more than
+180 s slow loses its seat. The signed time only has to increase.
 A seat or line entry may be left out when this block's time is at least
 600 seconds after the block recorded in that height. The producer does not
 leave entries out while it is catching up to the wall clock, or in the
