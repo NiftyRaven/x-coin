@@ -1,5 +1,7 @@
 # X Coin 1.0.33
 
+Superseded by 1.0.34, a required upgrade before block 149,624.
+
 Lottery join and docs update. Lottery seat handling fixes.
 
 ## Lottery join

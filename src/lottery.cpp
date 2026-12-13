@@ -1713,9 +1713,11 @@ HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
         if (!LookupAndAttest(script, norm, attest) && IsXLookupNode())
             return HbStatus::Ignored;
     }
-    // Receipt time. The signed timestamp only has to increase, which already
-    // rejects a replay, so a slow clock does not move lastSeen backward.
-    const int64_t seen = now;
+    // Receipt time, capped at the signed time plus the 180s live window.
+    // After a restart the monotonic replay memory is empty, so a captured
+    // heartbeat inside the ±600s skew window must not count as freshly heard.
+    // A clock 0–179s slow still lands on now.
+    const int64_t seen = std::min(now, signedTime + HEARTBEAT_TTL_SECONDS);
     const bool ok = GetRegistry().Heartbeat(script, seen, norm, userId, verified,
                                             bindOk, source, signedTime, signedTime > 0);
     return ok ? HbStatus::Ok : HbStatus::Ignored;
