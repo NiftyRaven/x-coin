@@ -195,8 +195,14 @@ An account on the line, or in an unverified seat, becomes a verified seat
 when a verified heartbeat arrives for the same id and the same handle.
 
 The block is built from the parent seats plus accounts admitted in that
-block. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
+block. A seat or a line entry whose handle has no accepted heartbeat for
+600 seconds is left out of the next block. A new seat still needs a
+heartbeat in the last 180 seconds. From this height, when the seed is
+started with `-xbindpubkey`, a new handle also needs a site bind before
+the seed asks X. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
 seats and the line, and the pot. The seat body is in the coinbase witness.
+Whether a heartbeat arrived from a phone relay or a desktop node is a
+label on that node. It is not part of the block.
 
 ## Deterministic seed
 

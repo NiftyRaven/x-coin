@@ -88,10 +88,13 @@ class OpenLotteryTest(RavenTestFramework):
             "una": node.getnewaddress(),
             "unb": node.getnewaddress(),
         }
-        node.mocklotteryseat("verb", addresses["verb"], True)
-        node.mocklotteryseat("verc", addresses["verc"], True)
-        node.mocklotteryseat("una", addresses["una"], False)
-        node.mocklotteryseat("unb", addresses["unb"], False)
+        def beat():
+            node.mocklotteryseat("verb", addresses["verb"], True)
+            node.mocklotteryseat("verc", addresses["verc"], True)
+            node.mocklotteryseat("una", addresses["una"], False)
+            node.mocklotteryseat("unb", addresses["unb"], False)
+
+        beat()
         capped = node.generate(1)[0]
         state = node.getlotteryblock(capped)
         verified = [s for s in state["seats"] if s["verified"]]
@@ -112,6 +115,7 @@ class OpenLotteryTest(RavenTestFramework):
             if node.getblockcount() >= 149:
                 break
             pot_before = node.getlotteryinfo()["tip_pot"]
+            beat()
             block = node.generate(1)[0]
             height = node.getblock(block)["height"]
             paid = self.coinbase_value(block)[0]
@@ -125,6 +129,7 @@ class OpenLotteryTest(RavenTestFramework):
                 for _j in range(20):
                     if node.getblockcount() >= 149:
                         break
+                    beat()
                     nxt = node.generate(1)[0]
                     h2 = node.getblock(nxt)["height"]
                     paid2 = self.coinbase_value(nxt)[0]
@@ -141,6 +146,7 @@ class OpenLotteryTest(RavenTestFramework):
 
         while node.getblockcount() < seated_at + 60:
             nxt = node.getblockcount() + 1
+            beat()
             if nxt == 150:
                 info = node.getlotteryinfo()
                 assert_equal(info["height"], 150)
@@ -156,6 +162,7 @@ class OpenLotteryTest(RavenTestFramework):
 
         while node.getblockcount() < 300:
             nxt = node.getblockcount() + 1
+            beat()
             if nxt == 300:
                 info = node.getlotteryinfo()
                 assert_equal(info["height"], 300)

@@ -2984,6 +2984,16 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             Misbehaving(pfrom->GetId(), 1);
             return false;
         }
+        std::vector<unsigned char> vchBind;
+        if (lottery::HatBindRules() && !vRecv.empty()) {
+            try {
+                vRecv >> vchBind;
+            } catch (const std::exception&) {
+                LOCK(cs_main);
+                Misbehaving(pfrom->GetId(), 1);
+                return false;
+            }
+        }
         const int64_t now = GetTime();
         if (script.empty() || script.size() > lottery::MAX_HEARTBEAT_SCRIPT) {
             LOCK(cs_main);
@@ -3011,6 +3021,23 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             return true;
         }
         const uint160 id = lottery::IdFromScript(script);
+        if (lottery::HatBindRules() && vchBind.empty() &&
+            !lottery::GetRegistry().IsSameEntry(script, xHandle)) {
+            LogPrint(BCLog::NET, "lottery xhb ignored (no bind) handle=%s peer=%d\n",
+                     xHandle, pfrom->GetId());
+            return true;
+        }
+        if (lottery::HatBindRules() && !vchBind.empty()) {
+            lottery::HatBind parsed;
+            uint160 keyId;
+            if (!lottery::PayoutKeyId(script, keyId) ||
+                !lottery::VerifyHatBind(vchBind, keyId, xHandle, now, parsed) ||
+                !lottery::GetRegistry().SignedTimeOk(id, nHbTime)) {
+                LogPrint(BCLog::NET, "lottery xhb ignored (bind) handle=%s peer=%d\n",
+                         xHandle, pfrom->GetId());
+                return true;
+            }
+        }
         bool attested = lottery::VerifyAttestation(id, xHandle, vchAttest);
         if (attested) {
             if (!lottery::AcceptGossipStamp(script, xHandle, vchAttest)) {
@@ -3029,13 +3056,21 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         }
         if (!attested && lottery::HasAttestation(id))
             attested = true;
-        if (attested || !lottery::RequireXAttestation()) {
-            if (!lottery::GetRegistry().Heartbeat(script, now, xHandle, xUserId, xVerified)) {
-                LogPrint(BCLog::NET, "lottery xhb ignored (unverified, pinned mismatch, or sticky handle) handle=%s peer=%d\n",
-                         xHandle, pfrom->GetId());
-                return true;
-            }
+        const lottery::HbStatus accepted = lottery::SubmitHeartbeat(
+            script, nHbTime, xHandle, xUserId, xVerified, vchSig, vchBind,
+            lottery::EntrySource::Desktop, false);
+        if (accepted == lottery::HbStatus::BadSig) {
+            LogPrint(BCLog::NET, "lottery xhb rejected (unsigned or forged) handle=%s peer=%d\n",
+                     xHandle, pfrom->GetId());
+            LOCK(cs_main);
+            Misbehaving(pfrom->GetId(), 10);
+            return false;
         }
+        if (accepted != lottery::HbStatus::Ok) {
+            LogPrint(BCLog::NET, "lottery xhb ignored handle=%s peer=%d\n", xHandle, pfrom->GetId());
+            return true;
+        }
+        (void)attested;
         static CCriticalSection cs_hbRelay;
         static std::map<uint160, int64_t> lastRelay;
         bool shouldRelay = false;
@@ -3054,8 +3089,12 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
                 if (pto == pfrom || !pto->fSuccessfullyConnected || pto->fDisconnect)
                     return;
                 CNetMsgMaker relayMaker(pto->GetSendVersion());
-                connman->PushMessage(pto, relayMaker.Make(NetMsgType::XHB, nHbTime, script,
-                                                          xHandle, xUserId, xVerified, vchSig, vchAttest));
+                if (lottery::HatBindRules() && !vchBind.empty())
+                    connman->PushMessage(pto, relayMaker.Make(NetMsgType::XHB, nHbTime, script,
+                                                              xHandle, xUserId, xVerified, vchSig, vchAttest, vchBind));
+                else
+                    connman->PushMessage(pto, relayMaker.Make(NetMsgType::XHB, nHbTime, script,
+                                                              xHandle, xUserId, xVerified, vchSig, vchAttest));
             });
         }
     }
@@ -3419,9 +3458,15 @@ bool PeerLogicValidation::SendMessages(CNode* pto, std::atomic<bool>& interruptM
                     std::vector<unsigned char> attest;
                     std::string ah;
                     lottery::GetAttestation(lottery::IdFromScript(localScript), ah, attest);
-                    connman->PushMessage(pto, msgMaker.Make(NetMsgType::XHB, hbNow, localScript,
-                                                            localX.handle, (uint64_t)0,
-                                                            xsession::SessionIsXVerified(), hbSig, attest));
+                    const std::vector<unsigned char> bind = lottery::GetRegistry().LocalBind();
+                    if (lottery::HatBindRules() && !bind.empty())
+                        connman->PushMessage(pto, msgMaker.Make(NetMsgType::XHB, hbNow, localScript,
+                                                                localX.handle, (uint64_t)0,
+                                                                xsession::SessionIsXVerified(), hbSig, attest, bind));
+                    else
+                        connman->PushMessage(pto, msgMaker.Make(NetMsgType::XHB, hbNow, localScript,
+                                                                localX.handle, (uint64_t)0,
+                                                                xsession::SessionIsXVerified(), hbSig, attest));
                 }
             }
         }

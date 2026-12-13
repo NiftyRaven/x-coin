@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,8 @@ static const int64_t SLOT_SECONDS = 60;
 /** How many future slots a header may sit in vs the local clock (clock skew). */
 static const int64_t MAX_FUTURE_SLOTS = 1;
 static const int64_t HEARTBEAT_TTL_SECONDS = 180;
+/** Open-lottery seat or line entry with no accepted heartbeat for this long is left out of the next block. */
+static const int64_t SEAT_SILENCE_SECONDS = 600;
 static const int64_t SETTLE_SECONDS = 5; // wait this long into the slot before producing
 /** MAIN only: minimum milliseconds between produced blocks while catching up past slots. */
 static const int64_t CATCHUP_SPACING_MS = 2000;
@@ -74,6 +77,10 @@ static const char ATTEST_DIGEST_MAGIC[] = "xcoin-xva-v1";
 static const char SEED_BLOCK_MAGIC[4] = {'X', 'S', 'D', '1'};
 static const char SEED_DIGEST_MAGIC[] = "xcoin-xsd-v1";
 static const char SEED_DIGEST_MAGIC_V2[] = "xcoin-xsd-v2";
+static const char HAT_BIND_DIGEST_MAGIC[] = "xcoin-hpf-v1";
+static const char HAT_BIND_MAGIC[4] = {'H', 'P', 'F', '1'};
+/** A site bind is issued for one hour. */
+static const int64_t HAT_BIND_TTL_SECONDS = 3600;
 /** Unverified seat must be held this many blocks before it can be replaced. */
 static const int OPEN_LOTTERY_MIN_HOLD = 60;
 static const int64_t OPEN_LOTTERY_MIN_ACCOUNT_AGE = 30 * 24 * 60 * 60;
@@ -100,6 +107,13 @@ struct XAccount {
     XAccount() : userId(0) {}
 };
 
+enum class EntrySource {
+    Desktop = 0,
+    Phone = 1,
+};
+
+const char* EntrySourceName(EntrySource source);
+
 struct ActiveNode {
     uint160 id;
     CScript script;
@@ -107,6 +121,9 @@ struct ActiveNode {
     int64_t joined; // first seen; freeze uses joined < slot_start
     XAccount x;
     bool verified;
+    bool proven;
+    EntrySource source;
+    int64_t signedTime;
 };
 
 struct VerifiedXAccount {
@@ -171,8 +188,16 @@ public:
      * invite list. id = Hash160(script). One X handle → one node.
      */
     bool Heartbeat(const CScript& script, int64_t now,
-                   const std::string& xHandle, uint64_t xUserId, bool xVerified = true);
+                   const std::string& xHandle, uint64_t xUserId, bool xVerified = true,
+                   bool proven = false, EntrySource source = EntrySource::Desktop,
+                   int64_t signedTime = 0, bool enforceMonotonic = false);
     bool HeartbeatLocal(int64_t now);
+    bool IsSameEntry(const CScript& script, const std::string& handle) const;
+    bool SignedTimeOk(const uint160& id, int64_t signedTime) const;
+    bool EntrySourceFor(const std::string& handle, EntrySource& out) const;
+    std::set<std::string> HandlesSeenWithin(int64_t now, int64_t window) const;
+    void SetLocalBind(const std::vector<unsigned char>& bind);
+    std::vector<unsigned char> LocalBind() const;
 
     bool LocalEligible() const;
     /** Test helper: drop the in-memory active set (keeps local script / X). */
@@ -189,9 +214,12 @@ private:
     mutable CCriticalSection cs;
     std::map<uint160, ActiveNode> nodes;
     std::map<std::string, uint160> byHandle;
+    std::map<uint64_t, uint160> byUserId;
+    std::map<uint160, int64_t> lastSigned;
     CScript localScript;
     uint160 localId;
     XAccount localX;
+    std::vector<unsigned char> localBind;
 };
 
 /** Live heartbeats with a fresh TTL. On main/test, only seed-stamped ids.
@@ -202,6 +230,8 @@ Registry& GetRegistry();
 Allowlist& GetAllowlist();
 
 uint160 IdFromScript(const CScript& script);
+/** Pubkey hash inside a P2PKH payout script. This is the hash160 a site bind signs. */
+bool PayoutKeyId(const CScript& script, uint160& keyId);
 
 /** Strip '@', lowercase, validate [a-z0-9_]{1,32}. */
 bool NormalizeXHandle(const std::string& in, std::string& out, std::string& err);
@@ -216,6 +246,44 @@ bool SignHeartbeat(const CKey& key, int64_t timestamp, const CScript& script,
 bool VerifyHeartbeatSig(const CScript& script, int64_t timestamp,
                         const std::string& handle, uint64_t userId,
                         const std::vector<unsigned char>& sig, bool xVerified = true);
+
+struct HatBind {
+    uint8_t keyId;
+    uint64_t userId;
+    uint32_t expiry;
+    std::vector<unsigned char> sig;
+    HatBind() : keyId(0), userId(0), expiry(0) {}
+};
+
+/** SHA256d of "xcoin-hpf-v1" || keyId u8 || userId u64LE || hash160 || handleLen u8 || handle || expiry u32LE. */
+uint256 HatBindDigest(uint8_t keyId, uint64_t userId, const uint160& payoutId,
+                      const std::string& handle, uint32_t expiry);
+bool BuildHatBindPayload(uint8_t keyId, uint64_t userId, uint32_t expiry,
+                         const std::vector<unsigned char>& sig, std::vector<unsigned char>& out);
+bool ParseHatBindPayload(const std::vector<unsigned char>& raw, HatBind& out);
+bool VerifyHatBind(const std::vector<unsigned char>& payload, const uint160& payoutId,
+                   const std::string& handle, int64_t now, HatBind& out);
+bool SetHatBindPubkeys(const std::vector<std::string>& specs, std::string& err);
+bool HatBindPubReady(std::string& err);
+void SetHatBindPubsForTest(const std::map<uint8_t, CPubKey>& pubs);
+void SetHatBindRulesForTest(bool on);
+/** True from open-lottery activation when at least one -xbindpubkey is set. */
+bool HatBindRules();
+bool HatBindEnforcedAt(int nHeight);
+void ResetHatBind();
+
+enum class HbStatus { Ok, BadSig, BadBind, Replay, Ignored };
+
+/**
+ * Verify a heartbeat the way the seed does. `bind` may be empty.
+ * From activation, with -xbindpubkey set, a new handle needs a valid bind
+ * before any X lookup. Phone source is only for the relay RPC.
+ */
+HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
+                         const std::string& handle, uint64_t wireUserId, bool verified,
+                         const std::vector<unsigned char>& sig,
+                         const std::vector<unsigned char>& bind,
+                         EntrySource source, bool doLookup = true);
 /** Sign this node's payout + session handle for P2P. Numeric X user id is not signed onto the wire. */
 bool SignLocalHeartbeat(int64_t timestamp, std::vector<unsigned char>& sigOut);
 
@@ -283,7 +351,9 @@ struct OpenAccount {
     uint160 id;
     std::string handle;
     bool verified;
+    bool proven;
     CScript script;
+    OpenAccount() : verified(false), proven(false) {}
 };
 
 struct OpenSeat {

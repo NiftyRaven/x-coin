@@ -71,6 +71,50 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         node.mockxsignin(users_me("quiet", old, 9, "44"))
         assert_raises_rpc_error(-8, INELIGIBLE, node.registeractivenode)
 
+        tip_time = node.getblock(node.getbestblockhash())["time"]
+        base = tip_time + 1
+        node.setmocktime(base)
+        held = node.getnewaddress()
+        gone = node.getnewaddress()
+        node.mocklotteryseat("held", held, True)
+        node.mocklotteryseat("gone", gone, True)
+        seated = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(seated)["seats"]]
+        assert "held" in names
+        assert "gone" in names
+
+        node.setmocktime(base + 181)
+        node.mocklotteryseat("held", held, True)
+        still = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(still)["seats"]]
+        assert "held" in names
+        assert "gone" in names
+
+        node.setmocktime(base + 601)
+        node.mocklotteryseat("held", held, True)
+        dropped = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(dropped)["seats"]]
+        assert "held" in names
+        assert "gone" not in names
+        line_names = [row["handle"] for row in node.getlotteryblock(dropped)["line"]]
+        assert "gone" not in line_names
+
+        node.mocklotteryseat("gone", gone, True)
+        returned = node.generate(1)[0]
+        back = {row["handle"]: row for row in node.getlotteryblock(returned)["seats"]}
+        assert "gone" in back
+        assert back["gone"]["source"] == "desktop"
+
+        phone = node.mockphoneheartbeat("phoebe", 99)
+        phoned = node.generate(1)[0]
+        seats = {row["handle"]: row for row in node.getlotteryblock(phoned)["seats"]}
+        assert "phoebe" in seats
+        assert seats["phoebe"]["source"] == "phone"
+        assert_equal(seats["phoebe"]["id"], phone["id"])
+        assert_equal(seats["phoebe"]["script"], phone["script"])
+        assert_raises_rpc_error(-8, "heartbeat rejected", node.relayphonehb,
+                                 "phoebe", phone["address"], base + 601, "11" * 65, "22" * 83)
+
 
 if __name__ == "__main__":
     OpenLotteryRegisterTest().main()

@@ -32,6 +32,7 @@ RAVEN_TESTS =\
   test/xprice_tests.cpp \
   test/lottery_security_tests.cpp \
   test/lottery_open_tests.cpp \
+  test/lottery_bind_tests.cpp \
   test/hostshare_tests.cpp \
   test/assets/serialization_tests.cpp \
   test/assets/asset_tx_tests.cpp \

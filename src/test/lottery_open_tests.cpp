@@ -177,9 +177,16 @@ BOOST_AUTO_TEST_CASE(full_quarter_replaces_the_longest_held_unverified_seat)
     BOOST_CHECK_EQUAL(replaced.line[0].handle, "old");
     BOOST_CHECK(lottery::OpenStateMatches(seated, 160, replaced));
 
-    lottery::OpenState dropped = replaced;
-    dropped.seats.erase(dropped.seats.begin());
-    BOOST_CHECK(!lottery::OpenStateMatches(seated, 160, dropped));
+    lottery::OpenState kept;
+    for (const auto& s : replaced.seats) {
+        if (s.verified)
+            kept.seats.push_back(s);
+    }
+    BOOST_CHECK(lottery::OpenStateMatches(seated, 160, kept));
+    lottery::OpenState corrupt = kept;
+    BOOST_REQUIRE(!corrupt.seats.empty());
+    corrupt.seats[0].seatedAt += 1;
+    BOOST_CHECK(!lottery::OpenStateMatches(seated, 160, corrupt));
 }
 
 BOOST_AUTO_TEST_CASE(replacement_tie_goes_to_the_smaller_id)
@@ -305,6 +312,8 @@ struct OpenLotteryChainSetup : public TestingSetup {
         lottery::ResetAttestations();
         lottery::SetAttestorPubForTest(CPubKey());
         lottery::SetAttestorKeyForTest(CKey());
+        lottery::ResetHatBind();
+        SetMockTime(0);
         delete passetsdb;
         passetsdb = nullptr;
     }
@@ -531,27 +540,70 @@ BOOST_AUTO_TEST_CASE(mutated_seat_witness_does_not_burn_the_block)
     }
 }
 
-BOOST_AUTO_TEST_CASE(renamed_handle_does_not_stop_block_production)
+static bool SeatHandle(const CBlock& block, const std::string& handle)
+{
+    lottery::OpenState state;
+    if (!lottery::ParseOpenState(block, state))
+        return false;
+    for (const auto& s : state.seats) {
+        if (s.handle == handle)
+            return true;
+    }
+    for (const auto& s : state.line) {
+        if (s.handle == handle)
+            return true;
+    }
+    return false;
+}
+
+BOOST_AUTO_TEST_CASE(silent_seat_drops_after_grace_and_can_return)
 {
     const CChainParams& params = GetParams();
-    CKey key;
-    key.MakeNewKey(true);
-    const CScript script = PayoutScript(key);
+    CKey aliceKey;
+    aliceKey.MakeNewKey(true);
+    CKey bobKey;
+    bobKey.MakeNewKey(true);
+    const CScript alice = PayoutScript(aliceKey);
+    const CScript bob = PayoutScript(bobKey);
     const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    CBlock seated;
+    int64_t aliceSeen = GetTime();
     while (chainActive.Height() < activation) {
-        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        aliceSeen = GetTime();
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(alice, aliceSeen, "alice", 0, true));
         bool onTip = false;
-        Submit(params, NextBlock(params, script), onTip);
+        seated = NextBlock(params, alice);
+        Submit(params, seated, onTip);
         BOOST_REQUIRE(onTip);
     }
-    const int64_t later = GetTime() + lottery::HEARTBEAT_TTL_SECONDS + 5;
-    SetMockTime(later);
-    const bool renamed = lottery::GetRegistry().Heartbeat(script, later, "renamed", 0, true);
+    BOOST_CHECK(SeatHandle(seated, "alice"));
+
+    const int64_t withinGrace = aliceSeen + lottery::HEARTBEAT_TTL_SECONDS + 5;
+    BOOST_CHECK(withinGrace - aliceSeen < lottery::SEAT_SILENCE_SECONDS);
+    SetMockTime(withinGrace);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(bob, withinGrace, "bob", 0, true));
+    CBlock held = NextBlock(params, alice);
+    bool onTip = false;
+    Submit(params, held, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(held, "alice"));
+    BOOST_CHECK(SeatHandle(held, "bob"));
+
+    const int64_t quiet = aliceSeen + lottery::SEAT_SILENCE_SECONDS + 5;
+    SetMockTime(quiet);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(bob, quiet, "bob", 0, true));
+    CBlock dropped = NextBlock(params, alice);
+    Submit(params, dropped, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(!SeatHandle(dropped, "alice"));
+    BOOST_CHECK(SeatHandle(dropped, "bob"));
+
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(alice, quiet, "alice", 0, true));
+    CBlock back = NextBlock(params, alice);
+    Submit(params, back, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(back, "alice"));
     SetMockTime(0);
-    BOOST_REQUIRE(renamed);
-    bool built = false;
-    Submit(params, NextBlock(params, script), built);
-    BOOST_CHECK(built);
 }
 
 BOOST_AUTO_TEST_CASE(replayed_stamp_does_not_promote_an_unverified_account)
