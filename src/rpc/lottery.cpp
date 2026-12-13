@@ -803,6 +803,9 @@ static UniValue AcceptPhoneHeartbeat(const std::string& handle, const CScript& s
                                      bool verified, const std::vector<unsigned char>& sig,
                                      const std::vector<unsigned char>& bind)
 {
+    const int64_t now = GetTime();
+    if (ts <= 0 || ts > now + 600 || ts < now - 600)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "timestamp outside window");
     bool open = false;
     {
         LOCK(cs_main);
@@ -845,9 +848,6 @@ UniValue relayphonehb(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_INVALID_PARAMETER, err);
     const CScript script = ParsePayoutArg(request.params[1].get_str());
     const int64_t ts = request.params[2].get_int64();
-    const int64_t now = GetTime();
-    if (ts > now + 600 || ts < now - 600)
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "timestamp outside window");
     if (!IsHex(request.params[3].get_str()) || !IsHex(request.params[4].get_str()))
         throw JSONRPCError(RPC_INVALID_PARAMETER, "sig and bind must be hex");
     const std::vector<unsigned char> sig = ParseHex(request.params[3].get_str());

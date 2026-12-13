@@ -5,8 +5,10 @@
 #include <lottery.h>
 #include <assets/xaccount.h>
 #include <xlookup.h>
+#include <base58.h>
 #include <key.h>
 #include <pubkey.h>
+#include <rpc/server.h>
 #include <script/standard.h>
 #include <univalue.h>
 #include <utilstrencodings.h>
@@ -15,6 +17,8 @@
 #include <test/test_raven.h>
 
 #include <boost/test/unit_test.hpp>
+
+UniValue relayphonehb(const JSONRPCRequest& request);
 
 #include <cstdlib>
 #include <cstring>
@@ -255,7 +259,38 @@ BOOST_FIXTURE_TEST_CASE(restart_does_not_hear_a_stale_unbound_heartbeat, BindGua
     BOOST_CHECK(!submit(now - 181, "age181", lottery::EntrySource::Desktop));
     BOOST_CHECK(!submit(now - 300, "age300", lottery::EntrySource::Desktop));
     BOOST_CHECK(!submit(now - 500, "age500", lottery::EntrySource::Desktop));
-    BOOST_CHECK(!submit(0, "phone0", lottery::EntrySource::Phone));
+    SetMockTime(0);
+}
+
+BOOST_FIXTURE_TEST_CASE(phone_replay_cannot_unhear_a_live_holder, BindGuard)
+{
+    const int64_t now = 1700000000;
+    SetMockTime(now);
+    CKey key;
+    key.MakeNewKey(true);
+    const std::string address = EncodeDestination(key.GetPubKey().GetID());
+    auto rejectPhone = [&](int64_t ts) {
+        JSONRPCRequest req;
+        req.params = UniValue(UniValue::VARR);
+        req.params.push_back("phone0");
+        req.params.push_back(address);
+        req.params.push_back(ts);
+        req.params.push_back("00");
+        req.params.push_back("00");
+        BOOST_CHECK_EXCEPTION(relayphonehb(req), UniValue, [](const UniValue& e) {
+            return find_value(e, "message").get_str().find("timestamp") != std::string::npos;
+        });
+    };
+    rejectPhone(0);
+    rejectPhone(now - 700);
+
+    const CScript script = Payout(key);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, now - 10, "holder", 0, true));
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(lottery::SignHeartbeat(key, now - 300, script, "holder", 0, sig, true));
+    BOOST_CHECK(lottery::SubmitHeartbeat(script, now - 300, "holder", 0, true, sig, {},
+                                         lottery::EntrySource::Phone, false) == lottery::HbStatus::Ok);
+    BOOST_CHECK(lottery::GetRegistry().Heard(lottery::IdFromScript(script), "holder", now, lottery::HEARTBEAT_TTL_SECONDS));
     SetMockTime(0);
 }
 

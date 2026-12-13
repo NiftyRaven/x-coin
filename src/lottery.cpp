@@ -1387,17 +1387,19 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
         }
         auto nit = nodes.find(id);
         int64_t joined = now;
+        int64_t seen = now;
         if (nit != nodes.end() && nit->second.x.handle != norm) {
             if (now - nit->second.lastSeen <= HEARTBEAT_TTL_SECONDS)
                 return false;
             byHandle.erase(nit->second.x.handle);
         } else if (nit != nodes.end()) {
             joined = nit->second.joined;
+            seen = std::max(nit->second.lastSeen, now);
         }
         XAccount x;
         x.handle = norm;
         x.userId = xUserId;
-        nodes[id] = ActiveNode{id, script, now, joined, x, xVerified, proven, source, signedTime};
+        nodes[id] = ActiveNode{id, script, seen, joined, x, xVerified, proven, source, signedTime};
         byHandle[norm] = id;
         if (enforceMonotonic)
             lastSigned[id] = signedTime;
@@ -1482,6 +1484,9 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
         dropId(userOther);
 
     int64_t joined = now;
+    int64_t lastSeen = now;
+    if (haveId && idHolder.x.handle == norm)
+        lastSeen = std::max(idHolder.lastSeen, now);
     bool keepProven = proven || alreadyListed;
     EntrySource src = source;
     int64_t seenTime = signedTime;
@@ -1508,7 +1513,7 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
     XAccount x;
     x.handle = norm;
     x.userId = xUserId;
-    nodes[id] = ActiveNode{id, script, now, joined, x, xVerified, keepProven, src, seenTime};
+    nodes[id] = ActiveNode{id, script, lastSeen, joined, x, xVerified, keepProven, src, seenTime};
     byHandle[norm] = id;
     if (xUserId != 0)
         byUserId[xUserId] = id;
