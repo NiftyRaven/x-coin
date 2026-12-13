@@ -71,6 +71,7 @@ EXTENDED_SCRIPTS = [
 BASE_SCRIPTS= [
     # Scripts that are run by the build process.
     # Longest test should go first, to favor running tests in parallel
+    'wallet_asset_change_fee_retry.py',  # about 6 minutes: a 6,000-block regtest chain
     # vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv Tests less than 2m vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
     'wallet_backup.py',
     'wallet_hd.py',
