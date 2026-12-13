@@ -65,6 +65,7 @@ struct AttestRow {
     std::string handle;
     std::vector<unsigned char> sig;
     bool verified;
+    bool lookedUp;
 };
 static std::map<uint160, AttestRow> g_attest;
 static std::atomic<int64_t> g_seedNotifyUntil{0};
@@ -639,11 +640,37 @@ void StoreAttestation(const uint160& id, const std::string& handle,
     AttestRow row;
     row.handle = norm;
     row.sig = sig;
-    row.verified = true;
+    row.verified = false;
+    row.lookedUp = false;
     auto it = g_attest.find(id);
-    if (it != g_attest.end())
+    if (it != g_attest.end()) {
         row.verified = it->second.verified;
+        row.lookedUp = it->second.lookedUp;
+    }
     g_attest[id] = row;
+}
+
+static bool RowLookedUp(const uint160& id)
+{
+    LOCK(cs_attest);
+    auto it = g_attest.find(id);
+    return it != g_attest.end() && it->second.lookedUp;
+}
+
+bool AcceptGossipStamp(const CScript& script, const std::string& handle,
+                       std::vector<unsigned char>& sig)
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    const uint160 id = IdFromScript(script);
+    if (!VerifyAttestation(id, norm, sig))
+        return false;
+    if (IsXLookupNode() && !RowLookedUp(id))
+        return LookupAndAttest(script, norm, sig);
+    StoreAttestation(id, norm, sig);
+    return true;
 }
 
 void NoteAttestationVerified(const uint160& id, bool verified)
@@ -653,6 +680,7 @@ void NoteAttestationVerified(const uint160& id, bool verified)
     if (it == g_attest.end())
         return;
     it->second.verified = verified;
+    it->second.lookedUp = true;
 }
 
 bool AttestationVerified(const uint160& id, bool& verified)
@@ -793,12 +821,16 @@ bool LookupAndAttest(const CScript& script, const std::string& handle,
     if (!NormalizeXHandle(handle, norm, nerr))
         return false;
     const uint160 id = IdFromScript(script);
-    if (HasAttestation(id)) {
-        std::string have;
-        return GetAttestation(id, have, sigOut) && have == norm;
-    }
-    if (!IsXLookupNode())
+    const bool have = HasAttestation(id);
+    if (have) {
+        std::string haveHandle;
+        if (!GetAttestation(id, haveHandle, sigOut) || haveHandle != norm)
+            return false;
+        if (RowLookedUp(id) || !IsXLookupNode())
+            return true;
+    } else if (!IsXLookupNode()) {
         return false;
+    }
     std::string lerr;
     const xlookup::Profile prof = xlookup::LookupProfile(norm, lerr);
     const bool open = OpenLotteryRulesActive();
@@ -815,9 +847,11 @@ bool LookupAndAttest(const CScript& script, const std::string& handle,
         LogPrintf("lottery: drop @%s — X says not blue-check\n", norm);
         return false;
     }
-    if (!SignAttestation(id, norm, sigOut))
-        return false;
-    StoreAttestation(id, norm, sigOut);
+    if (!have) {
+        if (!SignAttestation(id, norm, sigOut))
+            return false;
+        StoreAttestation(id, norm, sigOut);
+    }
     NoteAttestationVerified(id, prof.status == xlookup::VERIFIED);
     return true;
 }
@@ -935,7 +969,21 @@ bool CheckXvaForIds(const std::vector<uint160>& ids, const CScript& script)
     return off == data.size();
 }
 
-static void CacheStampsFromXva(const CScript& script)
+void CacheStampFromBlock(const uint160& id, const std::string& handle,
+                         const std::vector<unsigned char>& sig, int nHeight)
+{
+    StoreAttestation(id, handle, sig);
+    if (OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight))
+        return;
+    LOCK(cs_attest);
+    auto it = g_attest.find(id);
+    if (it == g_attest.end() || it->second.lookedUp)
+        return;
+    it->second.verified = true;
+    it->second.lookedUp = true;
+}
+
+static void CacheStampsFromXva(const CScript& script, int nHeight)
 {
     if (script.empty() || script[0] != OP_RETURN)
         return;
@@ -967,7 +1015,7 @@ static void CacheStampsFromXva(const CScript& script)
         off += 20;
         std::vector<unsigned char> sig(data.begin() + off, data.begin() + off + 65);
         off += 65;
-        StoreAttestation(id, handle, sig);
+        CacheStampFromBlock(id, handle, sig, nHeight);
     }
 }
 
@@ -2651,7 +2699,7 @@ bool CheckLotteryCoinbase(const CBlock& block,
                              strprintf("payout %u amount mismatch", (unsigned)i));
     }
     if (foundXva)
-        CacheStampsFromXva(xvaScript);
+        CacheStampsFromXva(xvaScript, nHeight);
     return true;
 }
 

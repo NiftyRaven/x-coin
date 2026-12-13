@@ -55,11 +55,11 @@ User-wallet eligibility:
 4. The seed stamped that payout (`getlotteryinfo.stamped_handles`).
 
 Local GUI “eligible” is (1)–(3). The draw is (4). The operator invite
-list is **not** a lottery gate. Before block 149,624, a session that is
-**not** X Verified has **zero chance**. From block 149,624, an unverified
-account at least 30 days old with at least 10 followers can take an
-unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
-zero chance on main/test.
+list is **not** a lottery gate. Before mainnet block 149,624 (testnet
+10,080), a session that is **not** X Verified has **zero chance**. From
+those heights, an unverified account at least 30 days old with at least 10
+followers can take an unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
+zero chance on main and test, before those blocks and from them.
 
 See [XSIGNIN.md](XSIGNIN.md).
 
@@ -87,7 +87,9 @@ X Verified + a running wallet** are true. Before block 149,624, unverified
 heartbeats from this node are **ignored** for the active set (zero chance).
 Before block 149,624, the local producer refuses to produce if this node
 is not X Verified — except the **baked seed**, which produces without
-Sign-in (attestor key + X lookup + `XSD1`). The invite list cannot
+Sign-in (attestor key + X lookup + `XSD1`). From block 149,624, an unverified
+account at least 30 days old with at least 10 followers can join, and
+`registeractivenode` accepts that session. The invite list cannot
 exclude a verified running wallet.
 
 ### Link an X account (every operator)
@@ -153,7 +155,9 @@ src/xcoin-cli loadxverified
 
 Before block 149,624, a node is **active** if it has heartbeated an
 **X Verified** local identity within the last **180 seconds**. Before
-block 149,624, unverified gossip is dropped (zero chance).
+block 149,624, unverified gossip is dropped (zero chance). From block
+149,624, an unverified account at least 30 days old with at least 10
+followers can heartbeat.
 
 - Node **id** = `Hash160(payout script)`. The script is what coinbase will pay.
 - One verified X handle maps to one active node (a later heartbeat for the
@@ -161,11 +165,16 @@ block 149,624, unverified gossip is dropped (zero chance).
 - On start, the node loads or creates a payout script in `lottery-payout.dat`
   under the data directory (`~/.xcoin` on Unix). When a wallet is present the
   producer adopts the wallet’s local payout script.
-- The producer thread heartbeats that script every second **only if** the
-  local node is linked+verified.
+- Before block 149,624, the producer thread heartbeats that script every
+  second only if the local node is linked and X Verified. From block
+  149,624, that thread also heartbeats an unverified session.
+  `registeractivenode` checks age and followers locally as a hint. The
+  seed lookup is the real gate.
 - `registeractivenode` records a heartbeat for the local script or a supplied
   **address / script hex**. The handle and user id must match the signed-in
-  session. Unlinked/unverified registrations are rejected.
+  session. Before block 149,624, unlinked or unverified registrations are
+  rejected. From block 149,624, `registeractivenode` accepts an unverified
+  session that is at least 30 days old with at least 10 followers.
 - Peers gossip `xhb` messages (`int64 timestamp` + `CScript` + X handle +
   user id **0** + compact payout signature) after `verack` and about every 30
   seconds. The numeric X user id is never put on the wire (login stays
@@ -279,7 +288,7 @@ commitment, pays the wrong count/scripts, or splits the subsidy incorrectly.
 | --- | --- |
 | `getlotteryinfo` | Next-height draw: slot, seed, winners, split, local id / X handle / eligibility |
 | `getactivenodes` | Current registry (id, script, lastseen, xaccount). P2P heartbeats do not carry X user id |
-| `registeractivenode (payout xaccount xuserid)` | Heartbeat this node or an address / script hex; rejects unlinked/unverified. User id must match the **local** session; it is not gossiped |
+| `registeractivenode (payout xaccount xuserid)` | Heartbeat this node or an address / script hex. Before block 149,624, rejects unlinked or unverified. From block 149,624, accepts an unverified session at least 30 days old with at least 10 followers. User id must match the **local** session; it is not gossiped |
 | `addxverified` / `listxverified` / `removexverified` | Mutate / read the operator invite list (not X Verified) |
 | `loadxverified (path)` | Merge a published invite-list file (no API keys) |
 | `generatetoaddress` | **Regtest only** on-demand assembly (not mining; rejected on main/test) |
@@ -328,7 +337,9 @@ Honest write-up: [SECURITY.md](SECURITY.md). This is not hacker-proof.
   (`sendrawtransaction` included). Claiming the free root needs a session.
   Before block 149,624, lottery additionally requires the session to be
   **X Verified** (blue check). Before block 149,624, unverified means
-  zero chance. The invite list is not a lottery gate.
+  zero chance. From block 149,624, an unverified account at least 30 days
+  old with at least 10 followers can join, and `registeractivenode` accepts
+  that session. The invite list is not a lottery gate.
 - Clock skew can delay a slot; height still maps 1:1 (`slot = genesisSlot + h`).
   You cannot skip or double-pay a height on one chain. MAIN catch-up is
   latched to one block per wall-clock minute. `generatetoaddress` is

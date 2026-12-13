@@ -54,6 +54,22 @@ BOOST_AUTO_TEST_CASE(parse_users_me_verified_fields)
         me, err));
     BOOST_CHECK(!me.verified);
     BOOST_CHECK(!xsession::IsOfficialXVerified(false, ""));
+
+    BOOST_CHECK(xsession::ParseUsersMe(
+        "{\"data\":{\"id\":\"4\",\"username\":\"elder\",\"verified\":false,"
+        "\"created_at\":\"2020-01-01T00:00:00.000Z\",\"public_metrics\":{\"followers_count\":10}}}",
+        me, err));
+    BOOST_CHECK(me.createdAt > 0);
+    BOOST_CHECK_EQUAL(me.followers, 10);
+    BOOST_CHECK(xsession::ApplyUsersMePayload(
+        "{\"data\":{\"id\":\"4\",\"username\":\"elder\",\"verified\":false,"
+        "\"created_at\":\"2020-01-01T00:00:00.000Z\",\"public_metrics\":{\"followers_count\":10}}}",
+        err, nullptr));
+    xsession::Session s;
+    BOOST_CHECK(xsession::LoadSession(s, err));
+    BOOST_CHECK_EQUAL(s.createdAt, me.createdAt);
+    BOOST_CHECK_EQUAL(s.followers, 10);
+    BOOST_CHECK(lottery::PassesOpenEligibility(s.createdAt, s.followers, s.createdAt + lottery::OPEN_LOTTERY_MIN_ACCOUNT_AGE));
 }
 
 BOOST_AUTO_TEST_CASE(typed_handle_rejected_session_accepted)

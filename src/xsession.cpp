@@ -157,7 +157,8 @@ std::string ComputeProof(const std::string& userId, const std::string& username,
 }
 
 bool SaveSession(const std::string& userId, const std::string& usernameIn, int64_t expiresAt,
-                 std::string& err, bool verified, const std::string& verifiedTypeIn)
+                 std::string& err, bool verified, const std::string& verifiedTypeIn,
+                 int64_t createdAt, int64_t followers)
 {
     std::string username;
     if (!lottery::NormalizeXHandle(usernameIn, username, err))
@@ -185,6 +186,10 @@ bool SaveSession(const std::string& userId, const std::string& usernameIn, int64
     obj.push_back(Pair("exp", expiresAt));
     obj.push_back(Pair("verified", xVerified));
     obj.push_back(Pair("verified_type", verifiedType));
+    if (createdAt > 0)
+        obj.push_back(Pair("created_at", createdAt));
+    if (followers >= 0)
+        obj.push_back(Pair("followers", followers));
     obj.push_back(Pair("proof", proof));
     LOCK(cs_xsession);
     if (!WriteFileBytes(SessionPath(), obj.write() + "\n")) {
@@ -224,6 +229,10 @@ bool LoadSession(Session& out, std::string& err)
     }
     if (obj.exists("verified_type"))
         out.verifiedType = AsciiLower(obj["verified_type"].getValStr());
+    if (obj.exists("created_at") && obj["created_at"].isNum())
+        out.createdAt = obj["created_at"].get_int64();
+    if (obj.exists("followers") && obj["followers"].isNum())
+        out.followers = obj["followers"].get_int64();
     if (out.verifiedType == "none")
         out.verifiedType.clear();
     out.verified = IsOfficialXVerified(out.verified, out.verifiedType);
@@ -478,7 +487,7 @@ bool ApplyUsersMePayload(const std::string& payload, std::string& err, UniValue*
         return false;
     }
     const int64_t exp = GetTime() + 86400 * 365;
-    if (!SaveSession(me.userId, me.username, exp, err, me.verified, me.verifiedType))
+    if (!SaveSession(me.userId, me.username, exp, err, me.verified, me.verifiedType, me.createdAt, me.followers))
         return false;
     if (parsedOut) {
         parsedOut->clear();
@@ -510,8 +519,12 @@ void BindLotteryFromSession()
         local.userId = atoi64(s.userId);
         lottery::GetRegistry().SetLocalXAccount(local);
         if (!s.IsXVerified()) {
-            LogPrintf("xsession: signed in @%s but not X Verified (users/me.verified); lottery closed, send/receive ok\n",
-                      local.handle);
+            if (lottery::OpenLotteryRulesActive())
+                LogPrintf("xsession: signed in @%s but not X Verified (users/me.verified); open lottery if the account is 30 days old with 10 followers, send/receive ok\n",
+                          local.handle);
+            else
+                LogPrintf("xsession: signed in @%s but not X Verified (users/me.verified); lottery closed, send/receive ok\n",
+                          local.handle);
         } else if (lottery::IsBakedSeed()) {
             LogPrintf("xsession: leftover session @%s ignored — baked seed is not a lottery player\n",
                       local.handle);

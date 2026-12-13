@@ -3012,9 +3012,13 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         }
         const uint160 id = lottery::IdFromScript(script);
         bool attested = lottery::VerifyAttestation(id, xHandle, vchAttest);
-        if (attested)
-            lottery::StoreAttestation(id, xHandle, vchAttest);
-        else if (lottery::RequireXAttestation()) {
+        if (attested) {
+            if (!lottery::AcceptGossipStamp(script, xHandle, vchAttest)) {
+                LogPrint(BCLog::NET, "lottery xhb dropped (stamp replay without a fresh X lookup) handle=%s peer=%d\n",
+                         xHandle, pfrom->GetId());
+                return true;
+            }
+        } else if (lottery::RequireXAttestation()) {
             if (lottery::LookupAndAttest(script, xHandle, vchAttest))
                 attested = true;
             else if (lottery::IsXLookupNode()) {

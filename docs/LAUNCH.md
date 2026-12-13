@@ -127,8 +127,11 @@ the first node and the seed:
 
 Peers gossip **signed** lottery heartbeats (`xhb`) after `verack` (handle
 only; user id **0** on the wire). Honest nodes that can connect to the seed
-(directly or via the mesh) share one active-node set. Unsigned, unverified,
-or sticky-violating heartbeats are ignored for that set.
+(directly or via the mesh) share one active-node set. Before block 149,624,
+unsigned, unverified, or sticky-violating heartbeats are ignored for that
+set. From block 149,624, an unverified account at least 30 days old with at
+least 10 followers can take an unverified seat. Unsigned or sticky-violating
+heartbeats are still ignored.
 
 ## X Verified fair lottery
 
@@ -301,8 +304,10 @@ contrib/xcoin/smoke-sabotage.sh
 Unlinked node is not eligible; signed-in but not X Verified can send and
 receive. Before block 149,624 it cannot enter the lottery (zero chance).
 From block 149,624, an unverified account at least 30 days old with at
-least 10 followers can take an unverified seat. `registeractivenode` is rejected until
-the session is X Verified (blue check), also from block 149,624. A verified running wallet cannot
+least 10 followers can take an unverified seat. Before block 149,624,
+`registeractivenode` is rejected until the session is X Verified (blue check).
+From block 149,624, `registeractivenode` accepts an unverified account at least
+30 days old with at least 10 followers. A verified running wallet cannot
 be excluded by the invite list. `smoke-xsession.sh` proves typed handles cannot
 claim a root. `smoke-gui.sh` needs `XDG_RUNTIME_DIR` (the script sets
 it); do not `pkill -f xcoin-qt`.

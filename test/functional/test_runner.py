@@ -84,6 +84,7 @@ BASE_SCRIPTS= [
     'feature_rewards.py',
     'feature_open_lottery.py',
     'feature_open_lottery_unverified.py',
+    'feature_open_lottery_register.py',
     'wallet_basic.py',
     'wallet_sweep.py',
     'mempool_limit.py',

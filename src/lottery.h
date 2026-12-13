@@ -388,6 +388,11 @@ void SetAttestorPubForTest(const CPubKey& pub);
 void ResetAttestations();
 void StoreAttestation(const uint160& id, const std::string& handle,
                       const std::vector<unsigned char>& sig);
+void CacheStampFromBlock(const uint160& id, const std::string& handle,
+                         const std::vector<unsigned char>& sig, int nHeight);
+/** Gossiped stamp. A new row is unverified until this node's own X lookup. */
+bool AcceptGossipStamp(const CScript& script, const std::string& handle,
+                       std::vector<unsigned char>& sig);
 /** Seed lookup result. A later copy of the same stamp does not change this bit. */
 void NoteAttestationVerified(const uint160& id, bool verified);
 bool AttestationVerified(const uint160& id, bool& verified);

@@ -104,8 +104,8 @@ different address prefixes (`X` / `y` vs `R` / `n`).
   Home may optionally show *your* listen address (**Provide my node IP**,
   off by default). It never lists other people's IPs.
 - Heartbeats: signed `xhb` after `verack` (handle + user id **0**).
-  Unsigned, unverified, or sticky-violating heartbeats are ignored (or
-  banned, if the compact sig is missing / forged). See [SECURITY.md](SECURITY.md).
+  Before block 149,624, unsigned, unverified, or sticky-violating heartbeats are ignored (or
+  banned, if the compact sig is missing / forged). From block 149,624, an unverified account at least 30 days old with at least 10 followers can take an unverified seat. Unsigned or sticky-violating heartbeats are still ignored. See [SECURITY.md](SECURITY.md).
 
 ## Wallet / privacy
 

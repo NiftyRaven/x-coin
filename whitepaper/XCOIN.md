@@ -150,15 +150,15 @@ to the first winner.
 
 ### Active set
 
-A node is **active** if it has heartbeated an **X Verified** identity
-within the last 180 seconds. Node id is `Hash160` of the payout script.
+Before block 149,624, a node is **active** if it has heartbeated an **X Verified** identity
+within the last 180 seconds. From block 149,624, an unverified account at least 30 days old with at least 10 followers can heartbeat. Node id is `Hash160` of the payout script.
 Peers gossip compact-signed heartbeats (`xhb`) after `verack` and about
 every 30 seconds: timestamp, payout script, `@handle`, user id **0**,
 verified bit, and a compact payout signature.
 
-The numeric X user id and OAuth tokens never go on the wire. Heartbeats
+The numeric X user id and OAuth tokens never go on the wire. Before block 149,624, heartbeats
 that are unsigned, unverified, or that try to rebind a live handle are
-ignored.
+ignored. From block 149,624, an unverified account at least 30 days old with at least 10 followers can take an unverified seat. Unsigned heartbeats and live-handle rebinds are still ignored.
 
 On **main/test** a node is in the **hat** only if the baked seed
 stamped that payout after a live X blue-check lookup. Local GUI
@@ -172,7 +172,7 @@ government organization checks.
 per [X’s verification policy](https://help.x.com/en/rules-and-policies/verification-policy).
 It is not an operator invite list.
 
-Lottery eligibility for a **user** wallet is all of:
+Before block 149,624, lottery eligibility for a **user** wallet is all of:
 
 1. A valid Sign in with X session (user id + username + proof).
 2. That session reports X Verified (`verified == true`).
@@ -180,8 +180,10 @@ Lottery eligibility for a **user** wallet is all of:
 4. The seed’s X lookup stamps that handle (`stamped_handles` /
    `XVA1`).
 
+From block 149,624, an unverified account at least 30 days old with at least 10 followers can take an unverified seat, and `registeractivenode` accepts that session. The seed still stamps the account.
+
 A signed-in handle that is not X Verified can still send and receive.
-It has **zero lottery chance**. A verified running wallet that the
+Before block 149,624 it has **zero lottery chance**. From block 149,624, an unverified account at least 30 days old with at least 10 followers can take an unverified seat. A verified running wallet that the
 seed never hears is also not in that minute’s draw (completeness;
 peers will not reject the block).
 
@@ -236,10 +238,10 @@ only checked against a list.
 
 The GUI **Sign in with X** button runs OAuth 2.0 PKCE (authorization
 code) against a loopback callback. After approval, the wallet calls
-`GET /2/users/me?user.fields=verified,verified_type` and stores **that**
-response: X user id, username, expiry, `verified`, `verified_type`, and
+`GET /2/users/me?user.fields=verified,verified_type,created_at,public_metrics` and stores **that**
+response: X user id, username, expiry, `verified`, `verified_type`, `created_at`, `followers`, and
 an HMAC proof (`xsession.json` plus a per-datadir secret
-`xsession.key`). Access tokens are held in RAM for that `users/me` call
+`xsession.key`). `created_at` and `followers` are not part of the HMAC. Access tokens are held in RAM for that `users/me` call
 and then wiped. They are never written to disk.
 
 Users never paste a Client ID. The operator bakes `xoauthclientid=`
