@@ -53,7 +53,9 @@ derives the root name `NFTRVN`. Operators confirm the public profile
 offline (see [LOTTERY.md](LOTTERY.md) and [XSIGNIN.md](XSIGNIN.md)).
 Signing in is what stops impersonation. X Verified (blue check from
 `users/me`) plus a running wallet is the lottery gate. Unverified
-accounts have zero chance. The invite list is optional pins / invites
+accounts have zero chance before block 149,624. From block 149,624, an
+unverified account at least 30 days old with at least 10 followers can
+take an unverified seat. The invite list is optional pins / invites
 and cannot exclude a verified wallet.
 
 ## Naming

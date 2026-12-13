@@ -55,8 +55,10 @@ User-wallet eligibility:
 4. The seed stamped that payout (`getlotteryinfo.stamped_handles`).
 
 Local GUI “eligible” is (1)–(3). The draw is (4). The operator invite
-list is **not** a lottery gate. A session that is **not** X Verified has
-**zero chance**. A patched `verified=true` without a seed stamp has
+list is **not** a lottery gate. Before block 149,624, a session that is
+**not** X Verified has **zero chance**. From block 149,624, an unverified
+account at least 30 days old with at least 10 followers can take an
+unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
 zero chance on main/test.
 
 See [XSIGNIN.md](XSIGNIN.md).

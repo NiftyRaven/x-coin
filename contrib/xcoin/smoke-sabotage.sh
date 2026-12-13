@@ -107,7 +107,8 @@ if "${CLI[@]}" registeractivenode "$EVE_ADDR" alice >/tmp/xcoin-sabotage-rebind.
   cat /tmp/xcoin-sabotage-rebind.err >&2
   exit 1
 fi
-"${CLI[@]}" registeractivenode "$EVE_ADDR" eve >/dev/null
+# eve heartbeats her own payout (the one her sign-in bound), not a new address.
+"${CLI[@]}" registeractivenode >/dev/null
 NODES="$("${CLI[@]}" getactivenodes)"
 echo "$NODES" | python3 -c '
 import json,sys

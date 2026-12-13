@@ -27,8 +27,8 @@ mkdir -p "$A_DIR" "$B_DIR" "$C_DIR" "$PKG" "$EMPTY_PKG"
 # Shipped template has addnode commented — no invented host.
 # Operator Client ID is baked so Sign in with X works; still not a seed.
 cp "$ROOT/contrib/xcoin/xcoin.conf" "$EMPTY_PKG/xcoin.conf"
-if grep -E '^[[:space:]]*addnode=' "$EMPTY_PKG/xcoin.conf"; then
-  echo "shipped xcoin.conf must not contain an uncommented addnode" >&2
+if ! grep -qx 'addnode=172.191.195.221:38443' "$EMPTY_PKG/xcoin.conf"; then
+  echo "shipped xcoin.conf must add the baked seed" >&2
   exit 1
 fi
 if ! grep -E '^[[:space:]]*xoauthclientid=MTZoYmdtX3JwbHEyNGlacHNEZ2o6MTpjaQ[[:space:]]*$' "$EMPTY_PKG/xcoin.conf"; then
@@ -56,9 +56,9 @@ done
 "$XCOIND" -regtest -datadir="$B_DIR" -server -daemon -listen=0 -port=29453 -rpcport=29452 \
   -dnsseed=0 -packageconf="$PKG/xcoin.conf" -xoauthmock=bob:verified
 
-# C uses the shipped commented template: must sit alone (no invented seed).
+# C uses the shipped template with its baked seed turned off: must sit alone.
 "$XCOIND" -regtest -datadir="$C_DIR" -server -daemon -listen=0 -port=29463 -rpcport=29462 \
-  -dnsseed=0 -packageconf="$EMPTY_PKG/xcoin.conf" -connect=0 -xoauthmock=carol:verified
+  -dnsseed=0 -packageconf="$EMPTY_PKG/xcoin.conf" -connect=0 -addnode=0 -seednode=0 -xoauthmock=carol:verified
 
 cleanup() {
   "${A_CLI[@]}" stop >/dev/null 2>&1 || true
