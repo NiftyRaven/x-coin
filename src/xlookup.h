@@ -5,6 +5,7 @@
 #ifndef XCOIN_XLOOKUP_H
 #define XCOIN_XLOOKUP_H
 
+#include <cstdint>
 #include <string>
 
 /**
@@ -47,6 +48,8 @@ Profile LookupProfile(const std::string& handle, std::string& err);
 void SetLookupMock(const std::string& handle, Status status);
 void SetLookupMockProfile(const std::string& handle, Status status, int64_t createdAt, int64_t followers);
 void ClearLookupMocks();
+uint64_t LookupCallCount();
+void ResetLookupCallCount();
 
 } // namespace xlookup
 

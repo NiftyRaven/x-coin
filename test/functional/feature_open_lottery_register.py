@@ -71,6 +71,54 @@ class OpenLotteryRegisterTest(RavenTestFramework):
         node.mockxsignin(users_me("quiet", old, 9, "44"))
         assert_raises_rpc_error(-8, INELIGIBLE, node.registeractivenode)
 
+        tip_time = node.getblock(node.getbestblockhash())["time"]
+        base = tip_time + 1
+        node.setmocktime(base)
+        held = node.getnewaddress()
+        gone = node.getnewaddress()
+        node.mocklotteryseat("held", held, True)
+        node.mocklotteryseat("gone", gone, True)
+        seated = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(seated)["seats"]]
+        assert "held" in names
+        assert "gone" in names
+
+        node.setmocktime(base + 181)
+        node.mocklotteryseat("held", held, True)
+        still = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(still)["seats"]]
+        assert "held" in names
+        assert "gone" in names
+
+        node.setmocktime(base + 601)
+        kept = None
+        for _ in range(12):
+            node.mocklotteryseat("held", held, True)
+            kept = node.generate(1)[0]
+        names = [row["handle"] for row in node.getlotteryblock(kept)["seats"]]
+        assert "held" in names
+        assert "gone" in names
+
+        node.mocklotteryseat("gone", gone, True)
+        returned = node.generate(1)[0]
+        back = {row["handle"]: row for row in node.getlotteryblock(returned)["seats"]}
+        assert "gone" in back
+        assert "source" not in back["gone"]
+        live = {row["handle"]: row for row in node.getlotteryinfo()["tip_seats"]}
+        assert live["gone"]["source"] == "desktop"
+
+        phone = node.mockphoneheartbeat("phoebe", 99)
+        phoned = node.generate(1)[0]
+        seats = {row["handle"]: row for row in node.getlotteryblock(phoned)["seats"]}
+        assert "phoebe" in seats
+        assert "source" not in seats["phoebe"]
+        assert_equal(seats["phoebe"]["id"], phone["id"])
+        assert_equal(seats["phoebe"]["script"], phone["script"])
+        live = {row["handle"]: row for row in node.getlotteryinfo()["tip_seats"]}
+        assert live["phoebe"]["source"] == "phone"
+        assert_raises_rpc_error(-8, "heartbeat rejected", node.relayphonehb,
+                                 "phoebe", phone["address"], base + 601, "11" * 65, "22" * 83)
+
 
 if __name__ == "__main__":
     OpenLotteryRegisterTest().main()

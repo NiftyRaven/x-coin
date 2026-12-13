@@ -83,7 +83,7 @@ BOOST_AUTO_TEST_CASE(subsidy_does_not_increase_and_halves_on_the_new_interval)
     BOOST_CHECK_EQUAL(reg->GetConsensus().nOpenLotteryActivationHeight, 120);
     BOOST_CHECK_EQUAL(reg->GetConsensus().nOpenLotteryHalvingInterval, 150);
     const auto test = CreateChainParams(CBaseChainParams::TESTNET);
-    BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryActivationHeight, 10080);
+    BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryActivationHeight, 5000000);
     BOOST_CHECK_EQUAL(test->GetConsensus().nOpenLotteryHalvingInterval, 1051200);
 }
 
@@ -177,9 +177,31 @@ BOOST_AUTO_TEST_CASE(full_quarter_replaces_the_longest_held_unverified_seat)
     BOOST_CHECK_EQUAL(replaced.line[0].handle, "old");
     BOOST_CHECK(lottery::OpenStateMatches(seated, 160, replaced));
 
+    for (auto& s : seated.seats)
+        s.lastHeard = 159;
+    for (auto& s : seated.line)
+        s.lastHeard = 159;
+    BOOST_CHECK(lottery::BuildOpenState(seated, 160, admitted, replaced));
     lottery::OpenState dropped = replaced;
     dropped.seats.erase(dropped.seats.begin());
     BOOST_CHECK(!lottery::OpenStateMatches(seated, 160, dropped));
+}
+
+BOOST_AUTO_TEST_CASE(silence_drop_needs_an_old_last_heard)
+{
+    lottery::OpenState parent;
+    lottery::OpenSeat vera;
+    vera.id = Account(1, "vera", true).id;
+    vera.handle = "vera";
+    vera.verified = true;
+    vera.seatedAt = 1;
+    vera.lastHeard = 159;
+    parent.seats.push_back(vera);
+    lottery::OpenState gone;
+    BOOST_CHECK(!lottery::OpenStateMatches(parent, 160, gone));
+    parent.seats[0].lastHeard = 160 - lottery::SeatSilenceBlocks();
+    BOOST_CHECK(lottery::OpenStateMatches(parent, 160, gone));
+    BOOST_CHECK_EQUAL(lottery::SeatSilenceBlocks(), (int)(lottery::SEAT_SILENCE_SECONDS / lottery::SLOT_SECONDS));
 }
 
 BOOST_AUTO_TEST_CASE(replacement_tie_goes_to_the_smaller_id)
@@ -305,6 +327,8 @@ struct OpenLotteryChainSetup : public TestingSetup {
         lottery::ResetAttestations();
         lottery::SetAttestorPubForTest(CPubKey());
         lottery::SetAttestorKeyForTest(CKey());
+        lottery::ResetHatBind();
+        SetMockTime(0);
         delete passetsdb;
         passetsdb = nullptr;
     }
@@ -332,6 +356,17 @@ static CBlock NextBlock(const CChainParams& params, const CScript& coinbase)
     }
     BOOST_REQUIRE(tmpl);
     return tmpl->block;
+}
+
+/** Put the mock clock inside the next height's slot so the producer is not catching up. */
+static void AlignSlot(const CChainParams& params, int extra)
+{
+    int height;
+    {
+        LOCK(cs_main);
+        height = chainActive.Height() + 1;
+    }
+    SetMockTime(lottery::SlotStartTime(height, params.GenesisBlock().nTime) + extra);
 }
 
 static uint256 Submit(const CChainParams& params, CBlock block, bool& onTip)
@@ -531,6 +566,234 @@ BOOST_AUTO_TEST_CASE(mutated_seat_witness_does_not_burn_the_block)
     }
 }
 
+static bool SeatHandle(const CBlock& block, const std::string& handle)
+{
+    lottery::OpenState state;
+    if (!lottery::ParseOpenState(block, state))
+        return false;
+    for (const auto& s : state.seats) {
+        if (s.handle == handle)
+            return true;
+    }
+    for (const auto& s : state.line) {
+        if (s.handle == handle)
+            return true;
+    }
+    return false;
+}
+
+BOOST_AUTO_TEST_CASE(silent_seat_drops_after_grace_and_can_return)
+{
+    const CChainParams& params = GetParams();
+    CKey aliceKey;
+    aliceKey.MakeNewKey(true);
+    CKey bobKey;
+    bobKey.MakeNewKey(true);
+    const CScript alice = PayoutScript(aliceKey);
+    const CScript bob = PayoutScript(bobKey);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    AlignSlot(params, 1);
+    lottery::SetProducerStartForTest(GetTime() - 1000);
+    CBlock seated;
+    while (chainActive.Height() < activation) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(alice, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        seated = NextBlock(params, alice);
+        Submit(params, seated, onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_CHECK(SeatHandle(seated, "alice"));
+
+    AlignSlot(params, 1);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(bob, GetTime(), "bob", 0, true));
+    CBlock held = NextBlock(params, alice);
+    bool onTip = false;
+    Submit(params, held, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(held, "alice"));
+    BOOST_CHECK(SeatHandle(held, "bob"));
+
+    // The receipt window is 180s, so three slot-aligned blocks still count as heard
+    // and move lastHeard. Silence is then 600s of block time after that bump.
+    CBlock dropped;
+    for (int i = 0; i < 2 + lottery::SeatSilenceBlocks(); i++) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(bob, GetTime(), "bob", 0, true));
+        dropped = NextBlock(params, alice);
+        Submit(params, dropped, onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_CHECK(!SeatHandle(dropped, "alice"));
+    BOOST_CHECK(SeatHandle(dropped, "bob"));
+
+    AlignSlot(params, 1);
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(alice, GetTime(), "alice", 0, true));
+    CBlock back = NextBlock(params, alice);
+    Submit(params, back, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(back, "alice"));
+    SetMockTime(0);
+}
+
+BOOST_AUTO_TEST_CASE(restart_right_after_activation_keeps_three_verified_seats)
+{
+    const CChainParams& params = GetParams();
+    CKey producer;
+    producer.MakeNewKey(true);
+    const CScript producerScript = PayoutScript(producer);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    while (chainActive.Height() < activation - 1) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(producerScript, GetTime(), "miner", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, producerScript), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    CKey va, vb, vc;
+    va.MakeNewKey(true);
+    vb.MakeNewKey(true);
+    vc.MakeNewKey(true);
+    const int64_t now = GetTime();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(va), now, "va", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(vb), now, "vb", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(vc), now, "vc", 0, true));
+    bool onTip = false;
+    CBlock seated = NextBlock(params, producerScript);
+    Submit(params, seated, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(seated, "va"));
+    BOOST_CHECK(SeatHandle(seated, "vb"));
+    BOOST_CHECK(SeatHandle(seated, "vc"));
+    lottery::GetRegistry().Reset();
+    CBlock next = NextBlock(params, producerScript);
+    Submit(params, next, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(next, "va"));
+    BOOST_CHECK(SeatHandle(next, "vb"));
+    BOOST_CHECK(SeatHandle(next, "vc"));
+}
+
+BOOST_AUTO_TEST_CASE(restart_keeps_seats_until_last_heard_ages_out)
+{
+    const CChainParams& params = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    AlignSlot(params, 1);
+    lottery::SetProducerStartForTest(GetTime() - 1000);
+    CBlock seated;
+    while (chainActive.Height() < activation) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        seated = NextBlock(params, script);
+        Submit(params, seated, onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_CHECK(SeatHandle(seated, "alice"));
+    CKey bobKey;
+    bobKey.MakeNewKey(true);
+    const CScript bob = PayoutScript(bobKey);
+    lottery::GetRegistry().Reset();
+    AlignSlot(params, 1);
+    bool onTip = false;
+    CBlock next = NextBlock(params, script);
+    Submit(params, next, onTip);
+    BOOST_REQUIRE(onTip);
+    BOOST_CHECK(SeatHandle(next, "alice"));
+    CBlock dropped;
+    for (int i = 0; i < lottery::SeatSilenceBlocks() - 1; i++) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(bob, GetTime(), "bob", 0, true));
+        dropped = NextBlock(params, script);
+        Submit(params, dropped, onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    BOOST_CHECK(!SeatHandle(dropped, "alice"));
+    BOOST_CHECK(SeatHandle(dropped, "bob"));
+    SetMockTime(0);
+}
+
+BOOST_AUTO_TEST_CASE(twelve_catchup_blocks_after_reset_keep_seats)
+{
+    const CChainParams& params = GetParams();
+    CKey producer;
+    producer.MakeNewKey(true);
+    const CScript producerScript = PayoutScript(producer);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    AlignSlot(params, 1);
+    lottery::SetProducerStartForTest(GetTime() - 1000);
+    while (chainActive.Height() < activation - 1) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(producerScript, GetTime(), "miner", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, producerScript), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    CKey va, vb, vc;
+    va.MakeNewKey(true);
+    vb.MakeNewKey(true);
+    vc.MakeNewKey(true);
+    AlignSlot(params, 1);
+    const int64_t seatedAt = GetTime();
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(va), seatedAt, "va", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(vb), seatedAt, "vb", 0, true));
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(PayoutScript(vc), seatedAt, "vc", 0, true));
+    bool onTip = false;
+    CBlock seated = NextBlock(params, producerScript);
+    Submit(params, seated, onTip);
+    BOOST_REQUIRE(onTip);
+    lottery::GetRegistry().Reset();
+    AlignSlot(params, 3600);
+    lottery::SetProducerStartForTest(GetTime() - 1000);
+    CBlock block;
+    for (int i = 0; i < 12; i++) {
+        SetMockTime(GetTime() + 2);
+        block = NextBlock(params, producerScript);
+        Submit(params, block, onTip);
+        BOOST_REQUIRE(onTip);
+        BOOST_CHECK(SeatHandle(block, "va"));
+        BOOST_CHECK(SeatHandle(block, "vb"));
+        BOOST_CHECK(SeatHandle(block, "vc"));
+    }
+    SetMockTime(0);
+}
+
+BOOST_AUTO_TEST_CASE(slow_clock_heartbeat_keeps_the_seat)
+{
+    const CChainParams& params = GetParams();
+    CKey aliceKey;
+    aliceKey.MakeNewKey(true);
+    const CScript alice = PayoutScript(aliceKey);
+    const int activation = params.GetConsensus().nOpenLotteryActivationHeight;
+    AlignSlot(params, 1);
+    lottery::SetProducerStartForTest(GetTime() - 1000);
+    while (chainActive.Height() < activation) {
+        AlignSlot(params, 1);
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(alice, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, alice), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    bool onTip = false;
+    for (int i = 0; i < lottery::SeatSilenceBlocks(); i++) {
+        AlignSlot(params, 1);
+        const int64_t now = GetTime();
+        const int64_t signedTime = now - 120;
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(lottery::SignHeartbeat(aliceKey, signedTime, alice, "alice", 0, sig, true));
+        BOOST_CHECK(lottery::SubmitHeartbeat(alice, signedTime, "alice", 0, true, sig, {},
+                                             lottery::EntrySource::Desktop, false) == lottery::HbStatus::Ok);
+        BOOST_CHECK(lottery::GetRegistry().Heard(lottery::IdFromScript(alice), "alice", now, 0));
+        CBlock block = NextBlock(params, alice);
+        Submit(params, block, onTip);
+        BOOST_REQUIRE(onTip);
+        BOOST_CHECK(SeatHandle(block, "alice"));
+    }
+    SetMockTime(0);
+}
+
 BOOST_AUTO_TEST_CASE(renamed_handle_does_not_stop_block_production)
 {
     const CChainParams& params = GetParams();
@@ -552,6 +815,35 @@ BOOST_AUTO_TEST_CASE(renamed_handle_does_not_stop_block_production)
     bool built = false;
     Submit(params, NextBlock(params, script), built);
     BOOST_CHECK(built);
+}
+
+BOOST_AUTO_TEST_CASE(rejected_open_lottery_block_is_reconsidered)
+{
+    const CChainParams& params = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    while (chainActive.Height() < params.GetConsensus().nOpenLotteryActivationHeight) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, script), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    uint256 tip;
+    {
+        LOCK(cs_main);
+        tip = chainActive.Tip()->GetBlockHash();
+        CValidationState state;
+        BOOST_CHECK(InvalidateBlock(state, params, chainActive.Tip()));
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() != tip);
+    }
+    BOOST_CHECK(RecoverRejectedOpenLotteryBlocks());
+    CValidationState state;
+    ActivateBestChain(state, params);
+    LOCK(cs_main);
+    BOOST_CHECK(chainActive.Tip()->GetBlockHash() == tip);
+    BOOST_CHECK((chainActive.Tip()->nStatus & BLOCK_FAILED_VALID) == 0);
+    BOOST_CHECK(lottery::ConsumeOpenLotteryBanClear());
 }
 
 BOOST_AUTO_TEST_CASE(replayed_stamp_does_not_promote_an_unverified_account)

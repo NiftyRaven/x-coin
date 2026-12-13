@@ -143,8 +143,18 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     if (chainparams.MineBlocksOnDemand())
         pblock->nVersion = gArgs.GetArg("-blockversion", pblock->nVersion);
 
+    pblock->hashPrevBlock = pindexPrev->GetBlockHash();
     pblock->nTime = GetAdjustedTime();
+    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
     const int64_t nMedianTimePast = pindexPrev->GetMedianTimePast();
+    if (!chainparams.MineBlocksOnDemand()) {
+        // The coinbase seat list is built from this time. Clamp before that
+        // so the committed last-heard block time matches the header.
+        pblock->nTime = lottery::ClampTimeToSlot(nHeight,
+                                                 chainparams.GenesisBlock().nTime,
+                                                 pblock->GetBlockTime(),
+                                                 nMedianTimePast);
+    }
 
     nLockTimeCutoff = (STANDARD_LOCKTIME_VERIFY_FLAGS & LOCKTIME_MEDIAN_TIME_PAST)
                        ? nMedianTimePast
@@ -187,19 +197,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
 
     LogPrintf("CreateNewBlock(): block weight: %u txs: %u fees: %ld sigops %d\n", GetBlockWeight(*pblock), nBlockTx, nFees, nBlockSigOpsCost);
 
-    // Fill in header
-    pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
-    UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    if (!chainparams.MineBlocksOnDemand()) {
-        // Lottery slot lock: height N may only carry a time inside its own
-        // 60-second slot. After an outage the wall clock is past the next
-        // height's slot, so clamp before TestBlockValidity (consensus is
-        // unchanged; this only stops the template from failing its own check).
-        pblock->nTime = lottery::ClampTimeToSlot(nHeight,
-                                                 chainparams.GenesisBlock().nTime,
-                                                 pblock->GetBlockTime(),
-                                                 nMedianTimePast);
-    }
+    // Header time was set before the coinbase so the seat list uses the same nTime.
     pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
     pblock->nNonce         = 0;
     pblock->nNonce64         = 0;

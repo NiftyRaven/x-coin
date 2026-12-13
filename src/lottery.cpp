@@ -5,6 +5,7 @@
 
 #include "lottery.h"
 
+#include "assets/xaccount.h"
 #include "base58.h"
 #include "chain.h"
 #include "chainparams.h"
@@ -21,14 +22,19 @@
 #include "script/standard.h"
 #include "util.h"
 #include "utilstrencodings.h"
+#include "crypto/common.h"
 #include "crypto/sha256.h"
 #include "validation.h"
 #include "hostshare.h"
 #include "xlookup.h"
 #include "xsession.h"
 
+#include <algorithm>
 #include <exception>
 #include <map>
+#include <set>
+#include <thread>
+#include <utility>
 
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
@@ -69,6 +75,7 @@ struct AttestRow {
 };
 static std::map<uint160, AttestRow> g_attest;
 static std::atomic<int64_t> g_seedNotifyUntil{0};
+static bool g_forceBindRules = false;
 static CWallet* FirstWalletOrNull();
 static bool WalletAllowsHeartbeat()
 {
@@ -467,6 +474,18 @@ void InitEligibility()
 uint160 IdFromScript(const CScript& script)
 {
     return Hash160(script);
+}
+
+bool PayoutKeyId(const CScript& script, uint160& keyId)
+{
+    CTxDestination dest;
+    if (!ExtractDestination(script, dest))
+        return false;
+    const CKeyID* id = boost::get<CKeyID>(&dest);
+    if (!id)
+        return false;
+    keyId = *id;
+    return true;
 }
 
 bool RequireXAttestation()
@@ -1078,6 +1097,171 @@ bool VerifyHeartbeatSig(const CScript& script, int64_t timestamp,
     return pub.GetID() == *keyID;
 }
 
+const char* EntrySourceName(EntrySource source)
+{
+    return source == EntrySource::Phone ? "phone" : "desktop";
+}
+
+static bool OpenLotteryActiveNow()
+{
+    LOCK(cs_main);
+    if (!chainActive.Tip())
+        return false;
+    return OpenLotteryActive(chainActive.Height() + 1, GetParams().GetConsensus().nOpenLotteryActivationHeight);
+}
+
+bool HatBindRules()
+{
+    if (g_forceBindRules)
+        return true;
+    if (!XClaimProofEnforced())
+        return false;
+    return OpenLotteryActiveNow();
+}
+
+bool HatBindEnforcedAt(int nHeight)
+{
+    if (g_forceBindRules)
+        return true;
+    if (!XClaimProofEnforced())
+        return false;
+    return OpenLotteryActive(nHeight, GetParams().GetConsensus().nOpenLotteryActivationHeight);
+}
+
+uint256 HatBindDigest(uint8_t keyId, uint64_t userId, const uint160& payoutId,
+                      const std::string& handle, uint32_t expiry)
+{
+    CHash256 hasher;
+    hasher.Write(reinterpret_cast<const unsigned char*>(HAT_BIND_DIGEST_MAGIC),
+                 sizeof(HAT_BIND_DIGEST_MAGIC) - 1);
+    hasher.Write(&keyId, 1);
+    unsigned char uid[8];
+    WriteLE64(uid, userId);
+    hasher.Write(uid, 8);
+    hasher.Write(payoutId.begin(), payoutId.size());
+    const unsigned char hlen = static_cast<unsigned char>(handle.size());
+    hasher.Write(&hlen, 1);
+    if (!handle.empty())
+        hasher.Write(reinterpret_cast<const unsigned char*>(handle.data()), handle.size());
+    unsigned char exp[4];
+    WriteLE32(exp, expiry);
+    hasher.Write(exp, 4);
+    uint256 out;
+    hasher.Finalize(out.begin());
+    return out;
+}
+
+bool BuildHatBindPayload(uint8_t keyId, uint64_t userId, uint32_t expiry,
+                         const std::vector<unsigned char>& sig, std::vector<unsigned char>& out)
+{
+    out.clear();
+    if (sig.size() != 65)
+        return false;
+    out.insert(out.end(), HAT_BIND_MAGIC, HAT_BIND_MAGIC + 4);
+    out.push_back(1);
+    out.push_back(keyId);
+    unsigned char uid[8];
+    WriteLE64(uid, userId);
+    out.insert(out.end(), uid, uid + 8);
+    unsigned char exp[4];
+    WriteLE32(exp, expiry);
+    out.insert(out.end(), exp, exp + 4);
+    out.insert(out.end(), sig.begin(), sig.end());
+    return true;
+}
+
+bool ParseHatBindPayload(const std::vector<unsigned char>& raw, HatBind& out)
+{
+    out = HatBind();
+    if (raw.size() != 83)
+        return false;
+    if (raw[0] != HAT_BIND_MAGIC[0] || raw[1] != HAT_BIND_MAGIC[1] ||
+        raw[2] != HAT_BIND_MAGIC[2] || raw[3] != HAT_BIND_MAGIC[3])
+        return false;
+    if (raw[4] != 1)
+        return false;
+    out.keyId = raw[5];
+    out.userId = ReadLE64(&raw[6]);
+    out.expiry = ReadLE32(&raw[14]);
+    out.sig.assign(raw.begin() + 18, raw.end());
+    return out.sig.size() == 65;
+}
+
+bool VerifyHatBind(const std::vector<unsigned char>& payload, const uint160& payoutId,
+                   const std::string& handle, int64_t now, HatBind& out)
+{
+    if (!ParseHatBindPayload(payload, out))
+        return false;
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    if ((int64_t)out.expiry <= now)
+        return false;
+    if ((int64_t)out.expiry > now + HAT_BIND_TTL_SECONDS + SEAT_SILENCE_SECONDS)
+        return false;
+    const std::map<uint8_t, CPubKey>& pubs = XClaimProofPubs();
+    auto it = pubs.find(out.keyId);
+    if (it == pubs.end() || !it->second.IsFullyValid())
+        return false;
+    const uint256 digest = HatBindDigest(out.keyId, out.userId, payoutId, norm, out.expiry);
+    CPubKey rec;
+    if (!rec.RecoverCompact(digest, out.sig))
+        return false;
+    return rec == it->second;
+}
+
+void SetHatBindRulesForTest(bool on)
+{
+    g_forceBindRules = on;
+}
+
+void ResetHatBind()
+{
+    g_forceBindRules = false;
+    SetXClaimProofPubsForTest(std::map<uint8_t, CPubKey>());
+}
+
+static bool g_clearBans = false;
+static int64_t g_producerStart = 0;
+
+void NoteOpenLotteryRecovery()
+{
+    g_clearBans = true;
+}
+
+void SetProducerStartForTest(int64_t unixTime)
+{
+    g_producerStart = unixTime;
+}
+
+int64_t BindFetchNotBefore(bool fetched, int64_t now, uint32_t expiry)
+{
+    if (!fetched)
+        return now + 300;
+    const int64_t refresh = (int64_t)expiry - 600;
+    if (refresh > now)
+        return refresh;
+    return now + 300;
+}
+
+bool HatBindFetchDue(bool haveCurrent, uint32_t expiry, int64_t now, int64_t notBefore)
+{
+    if (now < notBefore)
+        return false;
+    if (haveCurrent && (int64_t)expiry > now + 600)
+        return false;
+    return true;
+}
+
+bool ConsumeOpenLotteryBanClear()
+{
+    if (!g_clearBans)
+        return false;
+    g_clearBans = false;
+    return true;
+}
+
 bool SignLocalHeartbeat(int64_t timestamp, std::vector<unsigned char>& sigOut)
 {
     sigOut.clear();
@@ -1165,7 +1349,8 @@ bool Registry::LocalEligible() const
 }
 
 bool Registry::Heartbeat(const CScript& script, int64_t now,
-                         const std::string& xHandle, uint64_t xUserId, bool xVerified)
+                         const std::string& xHandle, uint64_t xUserId, bool xVerified,
+                         bool proven, EntrySource source, int64_t signedTime, bool enforceMonotonic)
 {
     if (IsBakedSeed() && IdFromScript(script) == LocalId() && !LocalId().IsNull())
         return false; // printer stays out of the hat
@@ -1184,43 +1369,164 @@ bool Registry::Heartbeat(const CScript& script, int64_t now,
     if (!pin.empty() && pin != script)
         return false;
 
+    const bool rules = HatBindRules();
+    const bool alreadyListed = rules && !proven && KnownLotteryEntry(script, norm);
     LOCK(cs);
+    if (!rules) {
+        auto hit = byHandle.find(norm);
+        if (hit != byHandle.end() && hit->second != id) {
+            auto existing = nodes.find(hit->second);
+            if (existing != nodes.end() &&
+                now - existing->second.lastSeen <= HEARTBEAT_TTL_SECONDS) {
+                // Live handle already bound — unsigned/spoofed gossip cannot steal it.
+                return false;
+            }
+            if (existing != nodes.end())
+                nodes.erase(existing);
+            byHandle.erase(hit);
+        }
+        auto nit = nodes.find(id);
+        int64_t joined = now;
+        int64_t seen = now;
+        if (nit != nodes.end() && nit->second.x.handle != norm) {
+            if (now - nit->second.lastSeen <= HEARTBEAT_TTL_SECONDS)
+                return false;
+            byHandle.erase(nit->second.x.handle);
+        } else if (nit != nodes.end()) {
+            joined = nit->second.joined;
+            seen = std::max(nit->second.lastSeen, now);
+        }
+        XAccount x;
+        x.handle = norm;
+        x.userId = xUserId;
+        nodes[id] = ActiveNode{id, script, seen, joined, x, xVerified, proven, source, signedTime};
+        byHandle[norm] = id;
+        if (enforceMonotonic)
+            lastSigned[id] = signedTime;
+        if (nodes.size() > MAX_ACTIVE_NODES) {
+            auto oldest = nodes.begin();
+            for (auto it = nodes.begin(); it != nodes.end(); ++it) {
+                if (it->second.lastSeen < oldest->second.lastSeen)
+                    oldest = it;
+            }
+            if (oldest->first != localId) {
+                byHandle.erase(oldest->second.x.handle);
+                nodes.erase(oldest);
+            }
+        }
+        return true;
+    }
+
+    if (enforceMonotonic) {
+        auto ts = lastSigned.find(id);
+        if (ts != lastSigned.end() && signedTime <= ts->second)
+            return false;
+    }
+
+    auto live = [&](const ActiveNode& n) {
+        return now - n.lastSeen <= HEARTBEAT_TTL_SECONDS;
+    };
+    ActiveNode handleHolder;
+    bool haveHandle = false;
     auto hit = byHandle.find(norm);
     if (hit != byHandle.end() && hit->second != id) {
         auto existing = nodes.find(hit->second);
-        if (existing != nodes.end() &&
-            now - existing->second.lastSeen <= HEARTBEAT_TTL_SECONDS) {
-            // Live handle already bound — unsigned/spoofed gossip cannot steal it.
-            return false;
+        if (existing != nodes.end()) {
+            haveHandle = true;
+            handleHolder = existing->second;
         }
-        if (existing != nodes.end())
-            nodes.erase(existing);
-        byHandle.erase(hit);
     }
+    if (haveHandle && live(handleHolder) && !(proven && !handleHolder.proven))
+        return false;
+
+    ActiveNode idHolder;
+    bool haveId = false;
     auto nit = nodes.find(id);
-    int64_t joined = now;
-    if (nit != nodes.end() && nit->second.x.handle != norm) {
-        if (now - nit->second.lastSeen <= HEARTBEAT_TTL_SECONDS)
+    if (nit != nodes.end()) {
+        haveId = true;
+        idHolder = nit->second;
+        if (idHolder.x.handle != norm && live(idHolder) && !(proven && !idHolder.proven))
             return false;
-        byHandle.erase(nit->second.x.handle);
-    } else if (nit != nodes.end()) {
-        joined = nit->second.joined;
     }
+    uint160 userOther;
+    bool dropUserOther = false;
+    if (xUserId != 0) {
+        auto u = byUserId.find(xUserId);
+        if (u != byUserId.end() && u->second != id) {
+            auto other = nodes.find(u->second);
+            if (other != nodes.end() && live(other->second) && (other->second.proven || !proven))
+                return false;
+            if (other != nodes.end()) {
+                userOther = u->second;
+                dropUserOther = true;
+            }
+        }
+    }
+    if (!haveId && !proven && !alreadyListed)
+        return false;
+
+    auto dropId = [&](const uint160& drop) {
+        auto it = nodes.find(drop);
+        if (it == nodes.end())
+            return;
+        if (it->second.x.userId != 0) {
+            auto u = byUserId.find(it->second.x.userId);
+            if (u != byUserId.end() && u->second == drop)
+                byUserId.erase(u);
+        }
+        byHandle.erase(it->second.x.handle);
+        nodes.erase(it);
+    };
+    const uint160 handleId = haveHandle ? hit->second : uint160();
+    if (haveHandle)
+        dropId(handleId);
+    if (dropUserOther && userOther != handleId)
+        dropId(userOther);
+
+    int64_t joined = now;
+    int64_t lastSeen = now;
+    if (haveId && idHolder.x.handle == norm)
+        lastSeen = std::max(idHolder.lastSeen, now);
+    bool keepProven = proven || alreadyListed;
+    EntrySource src = source;
+    int64_t seenTime = signedTime;
+    if (haveId && idHolder.x.handle == norm) {
+        joined = idHolder.joined;
+        if (idHolder.proven)
+            keepProven = true;
+        if (idHolder.source == EntrySource::Phone && source == EntrySource::Desktop &&
+            (signedTime == 0 || signedTime <= idHolder.signedTime))
+            src = EntrySource::Phone;
+        if (xUserId == 0)
+            xUserId = idHolder.x.userId;
+        if (signedTime == 0)
+            seenTime = idHolder.signedTime;
+    } else if (haveId) {
+        byHandle.erase(idHolder.x.handle);
+        if (idHolder.x.userId != 0 && idHolder.x.userId != xUserId) {
+            auto u = byUserId.find(idHolder.x.userId);
+            if (u != byUserId.end() && u->second == id)
+                byUserId.erase(u);
+        }
+    }
+
     XAccount x;
     x.handle = norm;
     x.userId = xUserId;
-    nodes[id] = ActiveNode{id, script, now, joined, x, xVerified};
+    nodes[id] = ActiveNode{id, script, lastSeen, joined, x, xVerified, keepProven, src, seenTime};
     byHandle[norm] = id;
+    if (xUserId != 0)
+        byUserId[xUserId] = id;
+    if (enforceMonotonic)
+        lastSigned[id] = signedTime;
     if (nodes.size() > MAX_ACTIVE_NODES) {
         auto oldest = nodes.begin();
         for (auto it = nodes.begin(); it != nodes.end(); ++it) {
             if (it->second.lastSeen < oldest->second.lastSeen)
                 oldest = it;
         }
-        if (oldest->first != localId) {
-            byHandle.erase(oldest->second.x.handle);
-            nodes.erase(oldest);
-        }
+        if (oldest->first != localId)
+            dropId(oldest->first);
     }
     return true;
 }
@@ -1230,6 +1536,268 @@ void Registry::Reset()
     LOCK(cs);
     nodes.clear();
     byHandle.clear();
+    byUserId.clear();
+    lastSigned.clear();
+}
+
+bool Registry::IsSameEntry(const CScript& script, const std::string& handle) const
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    const uint160 id = IdFromScript(script);
+    LOCK(cs);
+    auto it = nodes.find(id);
+    return it != nodes.end() && it->second.x.handle == norm;
+}
+
+bool Registry::SignedTimeOk(const uint160& id, int64_t signedTime) const
+{
+    LOCK(cs);
+    auto it = lastSigned.find(id);
+    return it == lastSigned.end() || signedTime > it->second;
+}
+
+bool Registry::EntrySourceFor(const std::string& handle, EntrySource& out) const
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    LOCK(cs);
+    auto it = byHandle.find(norm);
+    if (it == byHandle.end())
+        return false;
+    auto nit = nodes.find(it->second);
+    if (nit == nodes.end())
+        return false;
+    out = nit->second.source;
+    return true;
+}
+
+bool Registry::Heard(const uint160& id, const std::string& handle, int64_t now, int64_t window) const
+{
+    LOCK(cs);
+    auto it = nodes.find(id);
+    if (it == nodes.end() || it->second.x.handle != handle)
+        return false;
+    return now - it->second.lastSeen <= window;
+}
+
+void Registry::SetLocalBind(const std::vector<unsigned char>& bind)
+{
+    LOCK(cs);
+    localBind = bind;
+}
+
+static bool BindPayloadCurrent(const std::vector<unsigned char>& payload, int64_t now)
+{
+    HatBind parsed;
+    if (!ParseHatBindPayload(payload, parsed))
+        return false;
+    if ((int64_t)parsed.expiry <= now)
+        return false;
+    if ((int64_t)parsed.expiry > now + HAT_BIND_TTL_SECONDS + SEAT_SILENCE_SECONDS)
+        return false;
+    return true;
+}
+
+std::vector<unsigned char> Registry::LocalBind() const
+{
+    LOCK(cs);
+    if (!BindPayloadCurrent(localBind, GetTime()))
+        return std::vector<unsigned char>();
+    return localBind;
+}
+
+bool LocalBindCurrent(std::vector<unsigned char>& out)
+{
+    out = GetRegistry().LocalBind();
+    return !out.empty();
+}
+
+struct TipSeatCache {
+    uint256 hash;
+    std::set<std::pair<uint160, std::string>> entries;
+};
+
+static TipSeatCache g_tipSeats;
+static CCriticalSection cs_tipSeats;
+
+static bool TipListsEntry(const CScript& script, const std::string& handle)
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return false;
+    const uint160 id = IdFromScript(script);
+    uint256 tipHash;
+    CBlockIndex* tip = nullptr;
+    {
+        LOCK(cs_main);
+        tip = chainActive.Tip();
+        if (!tip)
+            return false;
+        const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+        if (!OpenLotteryActive(tip->nHeight, activation))
+            return false;
+        if (!(tip->nStatus & BLOCK_HAVE_DATA))
+            return false;
+        tipHash = tip->GetBlockHash();
+    }
+    {
+        LOCK(cs_tipSeats);
+        if (g_tipSeats.hash == tipHash)
+            return g_tipSeats.entries.count(std::make_pair(id, norm)) > 0;
+    }
+    CBlock block;
+    if (!ReadBlockFromDisk(block, tip, GetParams().GetConsensus()))
+        return false;
+    OpenState state;
+    std::set<std::pair<uint160, std::string>> entries;
+    if (ParseOpenState(block, state)) {
+        for (const auto& s : state.seats)
+            entries.insert(std::make_pair(s.id, s.handle));
+        for (const auto& s : state.line)
+            entries.insert(std::make_pair(s.id, s.handle));
+    }
+    LOCK(cs_tipSeats);
+    g_tipSeats.hash = tipHash;
+    g_tipSeats.entries.swap(entries);
+    return g_tipSeats.entries.count(std::make_pair(id, norm)) > 0;
+}
+
+bool KnownLotteryEntry(const CScript& script, const std::string& handle)
+{
+    if (GetRegistry().IsSameEntry(script, handle))
+        return true;
+    if (!HatBindRules())
+        return false;
+    return TipListsEntry(script, handle);
+}
+
+HbStatus SubmitHeartbeat(const CScript& script, int64_t signedTime,
+                         const std::string& handle, uint64_t wireUserId, bool verified,
+                         const std::vector<unsigned char>& sig,
+                         const std::vector<unsigned char>& bind,
+                         EntrySource source, bool doLookup)
+{
+    std::string norm;
+    std::string err;
+    if (!NormalizeXHandle(handle, norm, err))
+        return HbStatus::BadSig;
+    if (!VerifyHeartbeatSig(script, signedTime, norm, wireUserId, sig, verified))
+        return HbStatus::BadSig;
+    const uint160 id = IdFromScript(script);
+    uint160 keyId;
+    if (!PayoutKeyId(script, keyId))
+        return HbStatus::BadSig;
+    const bool rules = HatBindRules();
+    const int64_t now = GetTime();
+    HatBind parsed;
+    bool bindOk = false;
+    uint64_t userId = wireUserId;
+    std::vector<unsigned char> bindBytes = bind;
+    if (rules && !bindBytes.empty()) {
+        if (VerifyHatBind(bindBytes, keyId, norm, now, parsed)) {
+            bindOk = true;
+            userId = parsed.userId;
+        } else if (!KnownLotteryEntry(script, norm)) {
+            return HbStatus::BadBind;
+        } else {
+            bindBytes.clear();
+        }
+    }
+    if (rules && !bindOk && !KnownLotteryEntry(script, norm))
+        return HbStatus::Ignored;
+    if (signedTime > 0 && !GetRegistry().SignedTimeOk(id, signedTime))
+        return HbStatus::Replay;
+    if (doLookup && !(rules && !bindOk) && RequireXAttestation() && !HasAttestation(id)) {
+        std::vector<unsigned char> attest;
+        if (!LookupAndAttest(script, norm, attest) && IsXLookupNode())
+            return HbStatus::Ignored;
+    }
+    // Signed within the last 180s: heard at receipt time. Older than that,
+    // including a phone timestamp of 0, is stored at the signed time and
+    // falls outside the live window.
+    const int64_t seen = (now - signedTime <= HEARTBEAT_TTL_SECONDS) ? now : signedTime;
+    const bool ok = GetRegistry().Heartbeat(script, seen, norm, userId, verified,
+                                            bindOk, source, signedTime, signedTime > 0);
+    return ok ? HbStatus::Ok : HbStatus::Ignored;
+}
+
+static bool g_bindFetchInFlight = false;
+static bool g_bindFetchStop = false;
+static int64_t g_bindFetchNotBefore = 0;
+static std::thread g_bindFetchThread;
+static CCriticalSection cs_bindFetch;
+
+bool BindFetchStopping()
+{
+    LOCK(cs_bindFetch);
+    return g_bindFetchStop;
+}
+
+static void MaybeFetchHatBind(const CScript& script)
+{
+    if (GetParams().NetworkIDString() != CBaseChainParams::MAIN)
+        return;
+    if (!OpenLotteryRulesActive() || !xsession::HasValidSession())
+        return;
+    bool have = false;
+    uint32_t expiry = 0;
+    std::vector<unsigned char> haveBytes;
+    if (LocalBindCurrent(haveBytes)) {
+        HatBind parsed;
+        if (ParseHatBindPayload(haveBytes, parsed)) {
+            have = true;
+            expiry = parsed.expiry;
+        }
+    }
+    const int64_t now = GetTime();
+    std::thread finished;
+    {
+        LOCK(cs_bindFetch);
+        if (g_bindFetchStop || g_bindFetchInFlight)
+            return;
+        if (!HatBindFetchDue(have, expiry, now, g_bindFetchNotBefore))
+            return;
+        if (g_bindFetchThread.joinable())
+            finished = std::move(g_bindFetchThread);
+        g_bindFetchInFlight = true;
+        g_bindFetchNotBefore = now + 300;
+    }
+    if (finished.joinable())
+        finished.join();
+    CTxDestination dest;
+    if (!ExtractDestination(script, dest)) {
+        LOCK(cs_bindFetch);
+        g_bindFetchInFlight = false;
+        return;
+    }
+    const std::string address = EncodeDestination(dest);
+    LOCK(cs_bindFetch);
+    if (g_bindFetchStop) {
+        g_bindFetchInFlight = false;
+        return;
+    }
+    g_bindFetchThread = std::thread([address] {
+        std::vector<unsigned char> payload;
+        std::string err;
+        const bool ok = FetchHatBind(address, payload, err);
+        uint32_t gotExpiry = 0;
+        HatBind parsed;
+        const bool store = ok && !BindFetchStopping() && ParseHatBindPayload(payload, parsed);
+        if (store) {
+            gotExpiry = parsed.expiry;
+            GetRegistry().SetLocalBind(payload);
+        }
+        LOCK(cs_bindFetch);
+        if (!g_bindFetchStop)
+            g_bindFetchNotBefore = BindFetchNotBefore(store, GetTime(), gotExpiry);
+        g_bindFetchInFlight = false;
+    });
 }
 
 bool Registry::HeartbeatLocal(int64_t now)
@@ -1246,6 +1814,7 @@ bool Registry::HeartbeatLocal(int64_t now)
     }
     if (s.empty() || x.handle.empty())
         return false;
+    MaybeFetchHatBind(s);
     const bool verified = xsession::SessionIsXVerified();
     if (!verified && !OpenLotteryRulesActive())
         return false;
@@ -1576,6 +2145,7 @@ static void SerializeOpenSeat(const OpenSeat& s, bool line, std::vector<unsigned
         v.push_back(s.verified ? 1 : 0);
         AppendU32(v, (uint32_t)s.seatedAt);
     }
+    AppendU32(v, (uint32_t)s.lastHeard);
     v.push_back((unsigned char)s.handle.size());
     v.insert(v.end(), s.handle.begin(), s.handle.end());
     AppendScript(v, s.script);
@@ -1590,7 +2160,8 @@ static uint256 HashOpenEntry(const std::vector<unsigned char>& entry)
 
 static bool SeatsEqual(const OpenSeat& a, const OpenSeat& b)
 {
-    return a.id == b.id && a.handle == b.handle && a.verified == b.verified && a.seatedAt == b.seatedAt && a.script == b.script;
+    return a.id == b.id && a.handle == b.handle && a.verified == b.verified && a.seatedAt == b.seatedAt &&
+           a.lastHeard == b.lastHeard && a.script == b.script;
 }
 
 bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<OpenAccount>& admitted, OpenState& next)
@@ -1661,6 +2232,7 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
             }
             prior.verified = true;
             prior.seatedAt = nHeight;
+            prior.lastHeard = nHeight;
             seated[prior.id] = prior;
             byHandle[prior.handle] = prior.id;
             continue;
@@ -1675,6 +2247,7 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
         s.handle = a.handle;
         s.verified = a.verified;
         s.seatedAt = a.verified ? nHeight : 0;
+        s.lastHeard = nHeight;
         s.script = a.script;
         if (a.verified) {
             seated[s.id] = s;
@@ -1700,6 +2273,8 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
         onLine.erase(s.id);
         s.verified = false;
         s.seatedAt = nHeight;
+        if (s.lastHeard == 0)
+            s.lastHeard = nHeight;
         seated[s.id] = s;
         unverifiedCount++;
         total++;
@@ -1723,11 +2298,33 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
             line.erase(line.begin());
             s.verified = false;
             s.seatedAt = nHeight;
+            if (s.lastHeard == 0)
+                s.lastHeard = nHeight;
             seated[s.id] = s;
             dropped.verified = false;
             dropped.seatedAt = 0;
             line.push_back(dropped);
         }
+    }
+
+    while ((int64_t)unverifiedCount * 4 > (int64_t)total && unverifiedCount > 0) {
+        const OpenSeat* victim = nullptr;
+        for (const auto& kv : seated) {
+            if (kv.second.verified)
+                continue;
+            if (!victim || kv.second.seatedAt < victim->seatedAt ||
+                (kv.second.seatedAt == victim->seatedAt && kv.second.id < victim->id))
+                victim = &kv.second;
+        }
+        if (!victim)
+            break;
+        OpenSeat moved = *victim;
+        seated.erase(moved.id);
+        moved.verified = false;
+        moved.seatedAt = 0;
+        line.push_back(moved);
+        unverifiedCount--;
+        total--;
     }
 
     for (const auto& kv : seated)
@@ -1742,23 +2339,107 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
     return (int64_t)unverified * 4 <= (int64_t)next.seats.size();
 }
 
-bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child)
+static int64_t TimeOfHeardBlock(int lastHeard, int nHeight, int64_t blockTime, const uint256& prevHash)
 {
+    const int64_t genesis = GetParams().GenesisBlock().nTime;
+    if (lastHeard >= nHeight)
+        return blockTime > 0 ? blockTime : SlotStartTime(nHeight, genesis);
+    if (blockTime > 0 && !prevHash.IsNull()) {
+        LOCK(cs_main);
+        BlockMap::iterator it = mapBlockIndex.find(prevHash);
+        if (it != mapBlockIndex.end() && it->second) {
+            CBlockIndex* at = it->second->GetAncestor(lastHeard);
+            if (at)
+                return (int64_t)at->GetBlockTime();
+        }
+    }
+    return SlotStartTime(std::max(lastHeard, 0), genesis);
+}
+
+static bool SilenceDue(int lastHeard, int nHeight, int64_t blockTime, const uint256& prevHash)
+{
+    if (lastHeard <= 0)
+        return false;
+    const int64_t genesis = GetParams().GenesisBlock().nTime;
+    const int64_t nowTime = blockTime > 0 ? blockTime : SlotStartTime(nHeight, genesis);
+    return nowTime - TimeOfHeardBlock(lastHeard, nHeight, blockTime, prevHash) >= SEAT_SILENCE_SECONDS;
+}
+
+static int64_t ProducerStart()
+{
+    if (g_producerStart == 0)
+        g_producerStart = GetTime();
+    return g_producerStart;
+}
+
+static bool HoldSilentSeats(int nHeight, int64_t genesisTime, int64_t now)
+{
+    if (now - ProducerStart() < HEARTBEAT_TTL_SECONDS)
+        return true;
+    const int64_t slot = SlotFromHeight(nHeight, genesisTime);
+    return slot < SlotFromTime(now) - 1;
+}
+
+bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& child, int64_t blockTime, const uint256& prevHash)
+{
+    auto findChild = [&](const OpenSeat& s, OpenSeat& out) {
+        for (const auto& c : child.seats) {
+            if (c.id == s.id && c.handle == s.handle) {
+                out = c;
+                return true;
+            }
+        }
+        for (const auto& c : child.line) {
+            if (c.id == s.id && c.handle == s.handle) {
+                out = c;
+                return true;
+            }
+        }
+        return false;
+    };
+    auto silenceDue = [&](const OpenSeat& s) {
+        return SilenceDue(s.lastHeard, nHeight, blockTime, prevHash);
+    };
+    auto take = [&](const OpenSeat& s, std::vector<OpenSeat>& into) {
+        OpenSeat heard;
+        if (!findChild(s, heard)) {
+            if (!silenceDue(s))
+                return false;
+            return true;
+        }
+        OpenSeat kept = s;
+        if (heard.lastHeard == nHeight)
+            kept.lastHeard = nHeight;
+        else if (heard.lastHeard != s.lastHeard)
+            return false;
+        into.push_back(kept);
+        return true;
+    };
+    OpenState base;
+    base.pot = parent.pot;
+    for (const auto& s : parent.seats) {
+        if (!take(s, base.seats))
+            return false;
+    }
+    for (const auto& s : parent.line) {
+        if (!take(s, base.line))
+            return false;
+    }
     std::set<uint160> parentIds;
-    for (const auto& s : parent.seats)
+    for (const auto& s : base.seats)
         parentIds.insert(s.id);
-    for (const auto& s : parent.line)
+    for (const auto& s : base.line)
         parentIds.insert(s.id);
     std::vector<OpenAccount> admitted;
     std::set<uint160> seen;
     auto findUnverified = [&](const uint160& id, OpenSeat& out) {
-        for (const auto& s : parent.seats) {
+        for (const auto& s : base.seats) {
             if (s.id == id && !s.verified) {
                 out = s;
                 return true;
             }
         }
-        for (const auto& s : parent.line) {
+        for (const auto& s : base.line) {
             if (s.id == id) {
                 out = s;
                 return true;
@@ -1800,7 +2481,7 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
         admitted.push_back(a);
     }
     OpenState built;
-    if (!BuildOpenState(parent, nHeight, admitted, built))
+    if (!BuildOpenState(base, nHeight, admitted, built))
         return false;
     if (built.seats.size() != child.seats.size() || built.line.size() != child.line.size())
         return false;
@@ -1810,7 +2491,7 @@ bool OpenStateMatches(const OpenState& parent, int nHeight, const OpenState& chi
     }
     for (size_t i = 0; i < built.line.size(); i++) {
         if (built.line[i].id != child.line[i].id || built.line[i].handle != child.line[i].handle ||
-            built.line[i].script != child.line[i].script ||
+            built.line[i].script != child.line[i].script || built.line[i].lastHeard != child.line[i].lastHeard ||
             built.line[i].verified || child.line[i].verified || child.line[i].seatedAt != 0)
             return false;
     }
@@ -1924,6 +2605,10 @@ static bool ParseStateBody(const std::vector<unsigned char>& raw, OpenState& sta
             s.verified = false;
             s.seatedAt = 0;
         }
+        if (off + 4 > raw.size())
+            return false;
+        s.lastHeard = (int32_t)ReadU32(raw, off);
+        off += 4;
         if (off >= raw.size())
             return false;
         const unsigned hlen = raw[off++];
@@ -2072,6 +2757,17 @@ static ParentLoad LoadParentOpenState(const uint256& prevHash, int nHeight, Open
     return PARENT_OK;
 }
 
+bool OpenBlockFollowsParent(const CBlock& block, int nHeight, const uint256& prevHash)
+{
+    OpenState committed;
+    if (ReadOpenBody(block, committed) != 1)
+        return false;
+    OpenState parent;
+    if (LoadParentOpenState(prevHash, nHeight, parent) != PARENT_OK)
+        return false;
+    return OpenStateMatches(parent, nHeight, committed, block.GetBlockTime(), prevHash);
+}
+
 static std::vector<OpenAccount> LiveOpenAccounts()
 {
     std::vector<OpenAccount> live;
@@ -2084,6 +2780,7 @@ static std::vector<OpenAccount> LiveOpenAccounts()
         a.id = node.id;
         a.handle = node.x.handle;
         a.verified = node.verified;
+        a.proven = node.proven;
         a.script = node.script;
         bool attested = false;
         if (AttestationVerified(node.id, attested))
@@ -2164,7 +2861,7 @@ struct OpenDraw {
     std::vector<CAmount> pay;
 };
 
-static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesisTime, CAmount subsidy, CAmount fees, OpenDraw& out)
+static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesisTime, CAmount subsidy, CAmount fees, int64_t blockTime, OpenDraw& out)
 {
     const Consensus::Params& params = GetParams().GetConsensus();
     OpenState parent;
@@ -2173,6 +2870,28 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
         return false;
     }
     out.potIn = parent.pot;
+    std::set<uint160> dropped;
+    if (OpenLotteryActive(nHeight, params.nOpenLotteryActivationHeight)) {
+        const int64_t now = GetTime();
+        const bool hold = HoldSilentSeats(nHeight, genesisTime, now);
+        auto trim = [&](std::vector<OpenSeat>& rows) {
+            std::vector<OpenSeat> kept;
+            kept.reserve(rows.size());
+            for (auto& s : rows) {
+                if (GetRegistry().Heard(s.id, s.handle, now, HEARTBEAT_TTL_SECONDS))
+                    s.lastHeard = nHeight;
+                if (!hold && SilenceDue(s.lastHeard, nHeight, blockTime, prevHash)) {
+                    dropped.insert(s.id);
+                    continue;
+                }
+                kept.push_back(s);
+            }
+            rows.swap(kept);
+        };
+        trim(parent.seats);
+        trim(parent.line);
+    }
+    const bool bindOn = HatBindEnforcedAt(nHeight);
     std::set<std::string> takenHandles;
     for (const auto& s : parent.seats)
         takenHandles.insert(s.handle);
@@ -2190,7 +2909,11 @@ static bool ComputeOpenDraw(int nHeight, const uint256& prevHash, int64_t genesi
     }
     std::vector<OpenAccount> admitted;
     for (const auto& a : LiveOpenAccounts()) {
+        if (bindOn && !a.proven)
+            continue;
         auto known = wasVerified.find(a.id);
+        if (dropped.count(a.id))
+            continue;
         if (known == wasVerified.end()) {
             if (takenHandles.count(a.handle))
                 continue;
@@ -2234,7 +2957,7 @@ static void ApplyOpenCoinbase(CBlock& block, int nHeight, const uint256& prevHas
     GetRegistry().HeartbeatLocal(now);
 
     OpenDraw draw;
-    if (!ComputeOpenDraw(nHeight, prevHash, genesisTime, subsidy, nFees, draw)) {
+    if (!ComputeOpenDraw(nHeight, prevHash, genesisTime, subsidy, nFees, block.GetBlockTime(), draw)) {
         LogPrintf("lottery: open draw failed at height %d\n", nHeight);
         return;
     }
@@ -2352,7 +3075,7 @@ static bool CheckOpenCoinbase(const CBlock& block, int nHeight, const uint256& p
     if (parentLoad != PARENT_OK)
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-parent", false,
                          "parent lottery state unavailable");
-    if (!OpenStateMatches(parent, nHeight, committed))
+    if (!OpenStateMatches(parent, nHeight, committed, block.GetBlockTime(), prevHash))
         return state.DoS(100, false, REJECT_INVALID, "bad-cb-lottery-seats", false,
                          "seat list does not follow the parent");
 
@@ -2449,7 +3172,7 @@ Draw ComputeDraw(int nNextHeight,
         OpenDraw open;
         d.nHeight = nNextHeight;
         d.slot = SlotFromHeight(nNextHeight, genesisTime);
-        if (ComputeOpenDraw(nNextHeight, prevBlockHash, genesisTime, subsidy, 0, open)) {
+        if (ComputeOpenDraw(nNextHeight, prevBlockHash, genesisTime, subsidy, 0, now, open)) {
             d.winnerCount = open.winnerCount;
             d.seed = open.seed;
             for (const auto& s : open.state.seats)
@@ -2949,6 +3672,10 @@ static void ProducerThread(const CChainParams& chainparams)
 
 void StartProducer(const CChainParams& chainparams)
 {
+    {
+        LOCK(cs_bindFetch);
+        g_bindFetchStop = false;
+    }
     LOCK(cs_producer);
     if (g_producerThreads)
         return;
@@ -2962,12 +3689,28 @@ void StartProducer(const CChainParams& chainparams)
 
 void StopProducer()
 {
-    LOCK(cs_producer);
-    if (!g_producerThreads)
-        return;
-    g_producerThreads->interrupt_all();
-    delete g_producerThreads;
-    g_producerThreads = nullptr;
+    {
+        LOCK(cs_bindFetch);
+        g_bindFetchStop = true;
+    }
+    {
+        LOCK(cs_producer);
+        if (g_producerThreads) {
+            g_producerThreads->interrupt_all();
+            delete g_producerThreads;
+            g_producerThreads = nullptr;
+        }
+    }
+    std::thread running;
+    {
+        LOCK(cs_bindFetch);
+        if (g_bindFetchThread.joinable())
+            running = std::move(g_bindFetchThread);
+    }
+    if (running.joinable())
+        running.join();
+    LOCK(cs_bindFetch);
+    g_bindFetchInFlight = false;
 }
 
 bool IsProducerRunning()

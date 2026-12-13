@@ -1,10 +1,12 @@
 # X Coin 1.0.33
 
+Superseded by 1.0.34, a required upgrade before block 149,624.
+
 Lottery join and docs update. Lottery seat handling fixes.
 
 ## Lottery join
 
-`registeractivenode` accepts an unverified Sign in with X session once the open-lottery rules are active, when that account is at least 30 days old and has at least 10 followers. Before block 149,624 the same call still refuses an unverified session. Mainnet activation is block 149,624. Testnet activation is block 10,080. Regtest activation is block 120. The unverified-seat quarter and the line are unchanged. This is not a consensus change.
+`registeractivenode` accepts an unverified Sign in with X session once the open-lottery rules are active, when that account is at least 30 days old and has at least 10 followers. Before block 149,624 the same call still refuses an unverified session. Mainnet activation is block 149,624. Testnet activation is block 10,080. Regtest activation is block 120. The unverified-seat quarter and the line are unchanged.
 
 ## Docs
 

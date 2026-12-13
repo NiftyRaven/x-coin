@@ -306,9 +306,12 @@ public:
     CTestNetParams() {
         strNetworkID = "test";
         consensus.nSubsidyHalvingInterval = 2100000;  //~ 4 yrs at 1 min block time
-        // No public testnet peer, seed, or checkpoint. 10080 is one week of
-        // 1-minute blocks above genesis, not height 1.
-        consensus.nOpenLotteryActivationHeight = 10080;
+        // No public testnet peer, seed, or checkpoint. Genesis is 2018-09-20,
+        // so a chain that has been producing is long past 10,080. 1.0.33 XHB2
+        // bodies have no lastHeard word, and 1.0.34 cannot parse them. 5,000,000
+        // is about fifteen months of 1-minute blocks past an estimated
+        // December 2026 height near 4.3 million. Mainnet stays 149,624.
+        consensus.nOpenLotteryActivationHeight = 5000000;
         consensus.nOpenLotteryHalvingInterval = 1051200;
         consensus.nBIP34Enabled = true;
         consensus.nBIP65Enabled = true; // 000000000000000004c2b624ed5d7756c508d90fd0da2c7c679febfa6c4735f0

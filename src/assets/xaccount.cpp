@@ -24,6 +24,7 @@
 #include "univalue.h"
 #include "util.h"
 #include "utilstrencodings.h"
+#include "utiltime.h"
 #include "validation.h"
 #include "xsession.h"
 
@@ -36,6 +37,10 @@
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+
+#ifndef WIN32
+#include <poll.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -795,19 +800,86 @@ bool XClaimProofFromSignerJson(const std::string& json, const std::string& handl
     return true;
 }
 
+static bool WaitForBio(BIO* bio, int timeoutMs, std::string& err)
+{
+    int fd = -1;
+    if (!bio || BIO_get_fd(bio, &fd) <= 0 || fd < 0) {
+        err = "connect failed";
+        return false;
+    }
+#ifdef WIN32
+    fd_set rfds;
+    fd_set wfds;
+    FD_ZERO(&rfds);
+    FD_ZERO(&wfds);
+    FD_SET((SOCKET)fd, &rfds);
+    FD_SET((SOCKET)fd, &wfds);
+    struct timeval tv;
+    tv.tv_sec = timeoutMs / 1000;
+    tv.tv_usec = (timeoutMs % 1000) * 1000;
+    if (select(0, &rfds, &wfds, nullptr, &tv) <= 0) {
+        err = "connect timeout";
+        return false;
+    }
+#else
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN | POLLOUT;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, timeoutMs) <= 0) {
+        err = "connect timeout";
+        return false;
+    }
+#endif
+    return true;
+}
+
+static void ApplySocketTimeout(BIO* bio);
+
+/** Connect and, for TLS, finish the handshake, within 8 seconds. Reads use the same limit. */
+static bool ConnectWithTimeout(BIO* bio, std::string& err)
+{
+    const int64_t deadline = GetTimeMillis() + 8000;
+    BIO_set_nbio(bio, 1);
+    while (BIO_do_connect(bio) <= 0) {
+        if (lottery::BindFetchStopping()) {
+            err = "stopping";
+            return false;
+        }
+        if (!BIO_should_retry(bio)) {
+            err = "connect failed";
+            return false;
+        }
+        const int64_t left = deadline - GetTimeMillis();
+        if (left <= 0) {
+            err = "connect timeout";
+            return false;
+        }
+        const int slice = left > 200 ? 200 : (int)left;
+        std::string waitErr;
+        if (!WaitForBio(bio, slice, waitErr) && GetTimeMillis() >= deadline) {
+            err = "connect timeout";
+            return false;
+        }
+    }
+    BIO_set_nbio(bio, 0);
+    ApplySocketTimeout(bio);
+    return true;
+}
+
 static void ApplySocketTimeout(BIO* bio)
 {
     int fd = -1;
     if (!bio || BIO_get_fd(bio, &fd) <= 0 || fd < 0)
         return;
 #ifdef WIN32
-    DWORD ms = 8000;
+    DWORD ms = 200;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ms), sizeof(ms));
 #else
     struct timeval tv;
-    tv.tv_sec = 8;
-    tv.tv_usec = 0;
+    tv.tv_sec = 0;
+    tv.tv_usec = 200000;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 #endif
@@ -819,11 +891,18 @@ static bool ReadHttpBody(BIO* bio, int& httpStatus, std::string& body, std::stri
     body.clear();
     std::string raw;
     char buf[2048];
+    const int64_t deadline = GetTimeMillis() + 8000;
     for (;;) {
+        if (lottery::BindFetchStopping()) {
+            err = "stopping";
+            return false;
+        }
         const int n = BIO_read(bio, buf, sizeof(buf));
-        if (n > 0)
+        if (n > 0) {
             raw.append(buf, buf + n);
-        else
+            continue;
+        }
+        if (!BIO_should_retry(bio) || GetTimeMillis() >= deadline)
             break;
     }
     const size_t hdrEnd = raw.find("\r\n\r\n");
@@ -947,15 +1026,12 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
             return false;
         }
     }
-    ApplySocketTimeout(bio);
-    if (BIO_do_connect(bio) <= 0) {
-        err = "connect failed";
+    if (!ConnectWithTimeout(bio, err)) {
         BIO_free_all(bio);
         if (ctx)
             SSL_CTX_free(ctx);
         return false;
     }
-    ApplySocketTimeout(bio);
     std::string req = "POST " + path + " HTTP/1.0\r\nHost: " + host + "\r\n";
     if (!bearer.empty())
         req += "Authorization: Bearer " + bearer + "\r\n";
@@ -1017,6 +1093,61 @@ bool FetchXClaimProof(const std::string& handle, uint64_t userId, const std::str
     payload.clear();
     err = sawSignIn ? XClaimSignInAgainMessage() : XClaimSignerUnreachableMessage();
     return false;
+}
+
+bool FetchHatBind(const std::string& address, std::vector<unsigned char>& payload, std::string& err)
+{
+    payload.clear();
+    err.clear();
+    if (lottery::BindFetchStopping()) {
+        err = "stopping";
+        return false;
+    }
+    if (GetParams().NetworkIDString() != CBaseChainParams::MAIN)
+        return false;
+    const std::string bearer = xsession::ClaimBearer();
+    if (bearer.empty()) {
+        err = XClaimSignInAgainMessage();
+        return false;
+    }
+    if (address.empty() || address.find('"') != std::string::npos || address.find('\\') != std::string::npos) {
+        err = "bad address";
+        return false;
+    }
+    const std::string body = std::string("{\"address\":\"") + address + "\"}";
+    int httpStatus = 0;
+    std::string response;
+    const XClaimHttpPostFn post = g_xclaimHttpPost ? g_xclaimHttpPost : DefaultXClaimHttpPost;
+    if (!post("https://xferchain.net/api/hat/bind", bearer, body, httpStatus, response, err) || httpStatus != 200) {
+        if (err.empty())
+            err = XClaimSignerUnreachableMessage();
+        return false;
+    }
+    const size_t key = response.find("\"bind\"");
+    if (key == std::string::npos) {
+        err = "bind missing";
+        return false;
+    }
+    const size_t colon = response.find(':', key);
+    const size_t q1 = colon == std::string::npos ? std::string::npos : response.find('"', colon);
+    const size_t q2 = q1 == std::string::npos ? std::string::npos : response.find('"', q1 + 1);
+    if (q1 == std::string::npos || q2 == std::string::npos || q2 <= q1 + 1) {
+        err = "bind missing";
+        return false;
+    }
+    const std::string hex = response.substr(q1 + 1, q2 - q1 - 1);
+    if (!IsHex(hex) || hex.size() < 2) {
+        err = "bind missing";
+        return false;
+    }
+    payload = ParseHex(hex);
+    lottery::HatBind parsed;
+    if (!lottery::ParseHatBindPayload(payload, parsed) || (int64_t)parsed.expiry <= GetTime()) {
+        payload.clear();
+        err = "bind rejected";
+        return false;
+    }
+    return true;
 }
 
 std::string TopLevelRootName(const std::string& assetName)

@@ -107,6 +107,8 @@ void SetXClaimHttpPostForTest(XClaimHttpPostFn fn);
 bool XClaimProofFromSignerJson(const std::string& json, const std::string& handle, uint64_t userId, const std::string& address, const std::string& root, int64_t now, std::vector<unsigned char>& payload, std::string& err);
 /** POST the claim fields to the URL list and attach a proof. Does not broadcast. */
 bool FetchXClaimProof(const std::string& handle, uint64_t userId, const std::string& address, const std::string& root, std::vector<unsigned char>& payload, std::string& err);
+/** POST the payout address to https://xferchain.net/api/hat/bind using the signed-in bearer. Mainnet only. */
+bool FetchHatBind(const std::string& address, std::vector<unsigned char>& payload, std::string& err);
 /** Policy: skip this tx in the block template when enforcement rejects it. */
 bool XClaimProofBlocksInclusion(const CTransaction& tx);
 /** True when an oversized null-data script is an identity claim with structural XPF1. */

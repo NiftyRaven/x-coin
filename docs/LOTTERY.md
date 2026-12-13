@@ -27,7 +27,7 @@ Lottery pools (`XPL1`, create / join / leave) were removed.
 | Slot length | 60 seconds (one lottery minute) |
 | Height mapping | height `h` uses slot `floor(genesisTime / 60) + h`. Main `genesisTime` is **1789197360** (2026-09-12 03:16:00 ET, John 3:16). |
 | Target spacing | 1 block per minute (no hashing) |
-| Subsidy | 5000 XFER at height **1**. Halvings are `floor(height / interval)`, counted from block 0. Before open-lottery activation the interval is `nSubsidyHalvingInterval` (2,100,000 on main and test, 150 on regtest). From activation it is `nOpenLotteryHalvingInterval` (1,051,200 on main and test, 150 on regtest). Activation is mainnet 149,624, testnet 10,080, regtest 120. The first mainnet halving is block **1,051,200** (2,500 XFER). The subsidy is 1 xferon at block **40,996,799** and 0 from block 40,996,800. Height 0 pays **0**. |
+| Subsidy | 5000 XFER at height **1**. Halvings are `floor(height / interval)`, counted from block 0. Before open-lottery activation the interval is `nSubsidyHalvingInterval` (2,100,000 on main and test, 150 on regtest). From activation it is `nOpenLotteryHalvingInterval` (1,051,200 on main and test, 150 on regtest). Activation is mainnet 149,624, testnet 5,000,000, regtest 120. The first mainnet halving is block **1,051,200** (2,500 XFER). The subsidy is 1 xferon at block **40,996,799** and 0 from block 40,996,800. Height 0 pays **0**. |
 | Max supply | **10,511,994,999.863344 XFER** on main, replacing 20,999,994,999.727. This is the sum of `GetBlockSubsidy` on the 1,051,200-block interval from height 1 through 40,996,799. An unverified win burns 65% of its share plus rounding leftovers, so the minted total can be lower. |
 
 Genesis (height 0) is not a lottery block and is not a payday. The serialized genesis coinbase is never added to the UTXO set (`ConnectBlock` skips it).
@@ -56,7 +56,7 @@ User-wallet eligibility:
 
 Local GUI “eligible” is (1)–(3). The draw is (4). The operator invite
 list is **not** a lottery gate. Before mainnet block 149,624 (testnet
-10,080), a session that is **not** X Verified has **zero chance**. From
+5,000,000), a session that is **not** X Verified has **zero chance**. From
 those heights, an unverified account at least 30 days old with at least 10
 followers can take an unverified seat (see [After block 149,624](#after-block-149624)). A patched `verified=true` without a seed stamp has
 zero chance on main and test, before those blocks and from them.
@@ -195,8 +195,27 @@ An account on the line, or in an unverified seat, becomes a verified seat
 when a verified heartbeat arrives for the same id and the same handle.
 
 The block is built from the parent seats plus accounts admitted in that
-block. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
+block. Each seat and line entry records the height it was last heard.
+Heard at this height is the seed's word. The seed is the only block producer.
+The producer moves that height forward when a heartbeat for the same id
+and handle arrived in the last 180 seconds. A check-in counts from when
+it arrives if it was signed within the last 180 s, so a clock more than
+180 s slow loses its seat. The signed time only has to increase.
+A seat or line entry may be left out when this block's time is at least
+600 seconds after the block recorded in that height. The producer does not
+leave entries out while it is catching up to the wall clock, or in the
+first 180 seconds after the process starts. Every other removal is the
+60-block unverified replacement or a promotion. If a silence drop would
+put unverified seats over one quarter, the longest-held extra unverified
+seat moves to the line. A new seat still needs a heartbeat in the last
+180 seconds, and an id left out in a block is not admitted again in that
+same block. From this height, when `-xclaimproofpubkey` is set,
+a new handle also needs a site bind signed by those same keys before the
+seed asks X. The digest tag is `xcoin-hpf-v1`, which is not the claim
+digest. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
 seats and the line, and the pot. The seat body is in the coinbase witness.
+Whether a heartbeat arrived from a phone relay or a desktop node is a
+label on that node. It is not part of the block.
 
 ## Deterministic seed
 

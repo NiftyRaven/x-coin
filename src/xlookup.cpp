@@ -10,6 +10,7 @@
 #include "utiltime.h"
 #include "xsession.h"
 
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,7 @@ struct MockRow {
 static CCriticalSection cs_lookup;
 static std::map<std::string, CacheRow> g_cache;
 static std::map<std::string, MockRow> g_mock;
+static std::atomic<uint64_t> g_lookupCalls{0};
 
 static std::string AsciiLower(const std::string& in)
 {
@@ -99,6 +101,16 @@ void ClearLookupMocks()
     LOCK(cs_lookup);
     g_mock.clear();
     g_cache.clear();
+}
+
+uint64_t LookupCallCount()
+{
+    return g_lookupCalls.load();
+}
+
+void ResetLookupCallCount()
+{
+    g_lookupCalls.store(0);
 }
 
 static bool DecodeChunkedBody(const std::string& in, std::string& out)
@@ -228,6 +240,7 @@ static bool HttpsGetTwitter(const std::string& path, const std::string& bearer,
 
 Profile LookupProfile(const std::string& handle, std::string& err)
 {
+    g_lookupCalls.fetch_add(1);
     err.clear();
     Profile out;
     const std::string norm = AsciiLower(handle);

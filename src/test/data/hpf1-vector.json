@@ -1,0 +1,20 @@
+{
+  "tag": "xcoin-hpf-v1",
+  "version": 1,
+  "keyId": 1,
+  "handle": "nftrvn",
+  "userId": 42,
+  "hash160": "00112233445566778899aabbccddeeff00112233",
+  "expiry": 1700003600,
+  "digest": "bb846a759eb2d2163efcaa39d1add283e9795f35cd53242d5408386b35272567",
+  "heartbeat": {
+    "tag": "xcoin-xhb-v2",
+    "time": 1700000000,
+    "script": "76a91400112233445566778899aabbccddeeff0011223388ac",
+    "handle": "nftrvn",
+    "userId": 0,
+    "verified": true,
+    "digest": "e3471edb0c9dd428d0c81acffed6af9a7a0bfdf5dd90b231015c9a42c9050b6f"
+  },
+  "note": "Bind digest is SHA256d of tag || keyId u8 || userId u64 LE || hash160 || handleLen u8 || handle || expiry u32 LE. Heartbeat digest is one SHA256 of tag || time i64 LE || script || handle || userId u64 LE || verified byte. Hex is hash byte 0 first. No private key."
+}
