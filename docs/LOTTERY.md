@@ -177,7 +177,7 @@ block 149,624, unverified gossip is dropped (zero chance).
 
 A verified account is seated at once. An unverified account waits on the
 line until unverified seats are at most one quarter of the seats. When
-that quarter is full, a new unverified account can replace the
+that quarter is full, the unverified account at the front of the line can replace the
 longest-held unverified seat once that seat has been held for 60 blocks.
 If two seats have been held the same number of blocks, the smaller id is
 replaced. The replaced account goes to the back of the line.

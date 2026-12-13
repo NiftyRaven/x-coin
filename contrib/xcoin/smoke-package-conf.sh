@@ -24,7 +24,7 @@ fi
 rm -rf "$BASE"
 mkdir -p "$A_DIR" "$B_DIR" "$C_DIR" "$PKG" "$EMPTY_PKG"
 
-# Shipped template has addnode commented — no invented host.
+# Shipped template adds the baked seed.
 # Operator Client ID is baked so Sign in with X works; still not a seed.
 cp "$ROOT/contrib/xcoin/xcoin.conf" "$EMPTY_PKG/xcoin.conf"
 if ! grep -qx 'addnode=172.191.195.221:38443' "$EMPTY_PKG/xcoin.conf"; then
@@ -56,9 +56,9 @@ done
 "$XCOIND" -regtest -datadir="$B_DIR" -server -daemon -listen=0 -port=29453 -rpcport=29452 \
   -dnsseed=0 -packageconf="$PKG/xcoin.conf" -xoauthmock=bob:verified
 
-# C uses the shipped template with its baked seed turned off: must sit alone.
+# C ignores the package conf (-packageconf=0): must sit alone (no seed).
 "$XCOIND" -regtest -datadir="$C_DIR" -server -daemon -listen=0 -port=29463 -rpcport=29462 \
-  -dnsseed=0 -packageconf="$EMPTY_PKG/xcoin.conf" -connect=0 -addnode=0 -seednode=0 -xoauthmock=carol:verified
+  -dnsseed=0 -packageconf=0 -connect=0 -xoauthmock=carol:verified
 
 cleanup() {
   "${A_CLI[@]}" stop >/dev/null 2>&1 || true
@@ -111,8 +111,13 @@ if [[ "$ok" -ne 1 ]]; then
 fi
 
 peers_c=$("${C_CLI[@]}" getconnectioncount)
+added_c=$("${C_CLI[@]}" getaddednodeinfo | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+if [[ "$added_c" -ne 0 ]]; then
+  echo "C has added nodes with -packageconf=0: $("${C_CLI[@]}" getaddednodeinfo)" >&2
+  exit 1
+fi
 if [[ "$peers_c" -ne 0 ]]; then
-  echo "commented package conf invented a seed (C has $peers_c peers)" >&2
+  echo "C connected to a peer with -packageconf=0 (C has $peers_c peers)" >&2
   "${C_CLI[@]}" getpeerinfo >&2 || true
   exit 1
 fi

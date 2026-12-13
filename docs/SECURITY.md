@@ -69,7 +69,10 @@ lot. That completeness gap is still there. Say that plainly.
   grind; `CheckProofOfWork` is a no-op. Lottery pools were removed.
 - **Identity on this node:** root claim requires a session HMAC.
   Send and receive do not. A typed handle cannot pass `RequireHandle`.
-- **Lottery membership:** unsigned / unverified gossip is dropped. The
+- **Lottery membership:** unsigned gossip is dropped. Before block
+  149,624, unverified gossip is dropped too. From block 149,624, an
+  unverified account at least 30 days old with at least 10 followers can
+  take an unverified seat. The
   baked seed checks X and stamps (`XVA1`). User wallets Sign in with X.
   The seed has no session and is not in the hat. A custom app that only
   flips `verified=true` is not eligible.

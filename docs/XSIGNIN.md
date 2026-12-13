@@ -8,7 +8,7 @@ Signing in is what stops impersonation and **proves asset ownership**.
 A typed handle is not an identity. The wallet uses OAuth 2.0 PKCE, then
 `GET /2/users/me`, and binds **that** user id + username to this node's
 datadir. Send and receive do **not** require that session (normal wallet).
-Claiming the free root does. Only **X Verified**
+Claiming the free root does. Before block 149,624, only **X Verified**
 signed-in handles enter the lottery, and only after the **baked seed**
 looks that handle up on X and stamps it (`XVA1`). Local Home
 “eligible” is this session. The draw is the seed’s stamp.
@@ -102,7 +102,9 @@ to asset ownership — it proves it is you.** Send and receive
 (`getnewaddress`, `sendtoaddress`, `sendrawtransaction`, `transfer`)
 do not. Lottery also requires
 **X Verified** from that `users/me` response. A signed-in handle that is
-not X Verified can still send and receive, but has **zero lottery chance**.
+not X Verified can still send and receive. Before block 149,624 it has
+**zero lottery chance**. From block 149,624, an unverified account at
+least 30 days old with at least 10 followers can take an unverified seat.
 A verified host may invite that handle as a **guest** (`Share lottery wins`)
 after they claim a root; that is a wallet send of a percent of the host’s
 mature payout, not a second lottery.
