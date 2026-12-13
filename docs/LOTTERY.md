@@ -1,9 +1,12 @@
 # X Coin lottery consensus
 
 X Coin does **not** use Proof-of-Work. Every **minute** a lottery picks who
-may produce the next block and who shares that minute’s subsidy. Only nodes
-linked to an **X Verified** account are lottery-eligible. An unlinked node
-still syncs and relays; it cannot enter the active set, win, or produce.
+may produce the next block and who shares that minute’s subsidy. Before
+the open-lottery activation height, only an **X Verified** account can
+enter. From that height, any X account at least 30 days old with at least
+10 followers can take one seat. Those two checks run when the seed stamps
+the account. A verified account is always seated. Unverified seats are at
+most one quarter of the seats. An unlinked node still syncs and relays.
 
 **X Verified** is X’s blue check / X Premium (and business / government
 org checks): a user X itself marks verified via `GET /2/users/me`
@@ -24,8 +27,8 @@ Lottery pools (`XPL1`, create / join / leave) were removed.
 | Slot length | 60 seconds (one lottery minute) |
 | Height mapping | height `h` uses slot `floor(genesisTime / 60) + h`. Main `genesisTime` is **1789197360** (2026-09-12 03:16:00 ET, John 3:16). |
 | Target spacing | 1 block per minute (no hashing) |
-| Subsidy | 5000 XFER at height **1**, halved every `nSubsidyHalvingInterval` blocks (2,100,000 on main/test, 150 on regtest). Height 0 pays **0**. |
-| Spendable lifetime | **20,999,994,999.727 XFER** (integer `>>=` halvings; ~21B minus unpaid genesis and shift dust) |
+| Subsidy | 5000 XFER at height **1**. Halvings are `floor(height / interval)`, counted from block 0. Before open-lottery activation the interval is `nSubsidyHalvingInterval` (2,100,000 on main and test, 150 on regtest). From activation it is `nOpenLotteryHalvingInterval` (1,051,200 on main and test, 150 on regtest). Activation is mainnet 149,624, testnet 10,080, regtest 120. The first mainnet halving is block **1,051,200** (2,500 XFER). The subsidy is 1 xferon at block **40,996,799** and 0 from block 40,996,800. Height 0 pays **0**. |
+| Max supply | **10,511,994,999.863344 XFER** on main, replacing 20,999,994,999.727. This is the sum of `GetBlockSubsidy` on the 1,051,200-block interval from height 1 through 40,996,799. An unverified win burns 65% of its share plus rounding leftovers, so the minted total can be lower. |
 
 Genesis (height 0) is not a lottery block and is not a payday. The serialized genesis coinbase is never added to the UTXO set (`ConnectBlock` skips it).
 
@@ -77,12 +80,13 @@ it cannot drop a blue-check wallet from the draw. Only `users/me` does.
 The owner handle for this private chain is **`NFTRVN`**. On `-regtest`
 without live OAuth, `-xoauthmock=NFTRVN` mocks `verified=true`.
 
-A node is lottery-eligible only when **session + X Verified + a running
-wallet** are true. Unverified heartbeats from this node are **ignored**
-for the active set (zero chance). The local producer refuses to produce
-if this node is not X Verified — except the **baked seed**, which
-produces without Sign-in (attestor key + X lookup + `XSD1`). The invite
-list cannot exclude a verified running wallet.
+Before block 149,624, a node is lottery-eligible only when **session +
+X Verified + a running wallet** are true. Before block 149,624, unverified
+heartbeats from this node are **ignored** for the active set (zero chance).
+Before block 149,624, the local producer refuses to produce if this node
+is not X Verified — except the **baked seed**, which produces without
+Sign-in (attestor key + X lookup + `XSD1`). The invite list cannot
+exclude a verified running wallet.
 
 ### Link an X account (every operator)
 
@@ -145,8 +149,9 @@ src/xcoin-cli loadxverified
 
 ## Active node
 
-A node is **active** if it has heartbeated an **X Verified** local identity
-within the last **180 seconds**. Unverified gossip is dropped (zero chance).
+Before block 149,624, a node is **active** if it has heartbeated an
+**X Verified** local identity within the last **180 seconds**. Before
+block 149,624, unverified gossip is dropped (zero chance).
 
 - Node **id** = `Hash160(payout script)`. The script is what coinbase will pay.
 - One verified X handle maps to one active node (a later heartbeat for the
@@ -166,6 +171,22 @@ within the last **180 seconds**. Unverified gossip is dropped (zero chance).
   live-handle-rebind heartbeats are not added to the active set. Forged
   signatures cost banscore.
 
+## After block 149,624
+
+A verified account is seated at once. An unverified account waits on the
+line until unverified seats are at most one quarter of the seats. When
+that quarter is full, a new unverified account can replace the
+longest-held unverified seat once that seat has been held for 60 blocks.
+If two seats have been held the same number of blocks, the smaller id is
+replaced. The replaced account goes to the back of the line.
+
+An account on the line, or in an unverified seat, becomes a verified seat
+when a verified heartbeat arrives for the same id and the same handle.
+
+The block is built from the parent seats plus accounts admitted in that
+block. The coinbase `OP_RETURN` is magic `XHB2`, the merkle root of the
+seats and the line, and the pot. The seat body is in the coinbase witness.
+
 ## Deterministic seed
 
 ```
@@ -179,14 +200,16 @@ therefore agree on `seed`.
 ## Winner count (halvings)
 
 ```
-winnerCount(height) = 1 + floor(height / nSubsidyHalvingInterval)
+winnerCount(height) = 1 + floor(height / interval)
 ```
 
-| Heights (mainnet interval 2,100,000) | Winners that minute |
+`interval` is the halving interval for that height. The count starts at block 0. After open-lottery activation on main and test, `interval` is 1,051,200, so the first extra winner is at block 1,051,200.
+
+| Heights (mainnet interval 1,051,200) | Winners that minute |
 | --- | --- |
-| 1 … 2,099,999 | 1 |
-| 2,100,000 … 4,199,999 | 2 |
-| 4,200,000 … 6,299,999 | 3 |
+| 1 … 1,051,199 | 1 |
+| 1,051,200 … 2,102,399 | 2 |
+| 2,102,400 … 3,153,599 | 3 |
 | … | +1 per completed halving |
 
 If the active set is smaller than `winnerCount`, every active node wins.
@@ -205,16 +228,19 @@ Same active set + same seed ⇒ same winner list on every honest node.
 
 ## Rewards and coinbase
 
-`GetBlockSubsidy(h)` is 0 at `h < 1`, else `5000 XFER >> floor(h / interval)`,
-forced to 0 after 64 shifts (same 64-shift cap as the imported engine; XFER’s 5000·COIN
-already reaches 0 xferons at shift 39). That amount is split across the winners:
+`GetBlockSubsidy(h)` is 0 at `h < 1`, else `5000 XFER >> floor(h / interval)`.
+The halving count starts at block 0, so on the 1,051,200-block interval the
+first halving is block 1,051,200. The subsidy is 1 xferon at block 40,996,799
+and 0 from block 40,996,800. That amount is split across the winners:
 
 ```
 base = total / k
 remainder = total % k   // extra xferons go to the first `remainder` winners
 ```
 
-Fees (if any) are added to the **first** winner’s output.
+Fees (if any) are added to the **first** winner’s output. They are not part of the unverified split.
+
+From the open-lottery activation height, an unverified winner is paid `share / 4` now. `share / 10` is paid to a verified winner in the same block when there is one, and is otherwise carried in the pot. The burn is `share - share/4 - share/10`: 65% of the share plus any rounding leftovers from those divisions. Those xferons are not minted. A verified winner is paid the full share.
 
 The producer writes:
 
@@ -298,8 +324,9 @@ Honest write-up: [SECURITY.md](SECURITY.md). This is not hacker-proof.
   payout; eclipse of a node that only talks to attacker peers.
 - **Unsigned-in wallets:** Send and receive work without Sign in with X
   (`sendrawtransaction` included). Claiming the free root needs a session.
-  Lottery additionally requires the session to be **X Verified** (blue check).
-  Unverified = zero chance. The invite list is not a lottery gate.
+  Before block 149,624, lottery additionally requires the session to be
+  **X Verified** (blue check). Before block 149,624, unverified means
+  zero chance. The invite list is not a lottery gate.
 - Clock skew can delay a slot; height still maps 1:1 (`slot = genesisSlot + h`).
   You cannot skip or double-pay a height on one chain. MAIN catch-up is
   latched to one block per wall-clock minute. `generatetoaddress` is
