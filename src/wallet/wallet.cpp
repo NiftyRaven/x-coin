@@ -3486,9 +3486,11 @@ bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWall
             CAmount nValueIn = 0;
 
             // Start with no fee and loop until there is enough fee
+            // The asset amounts of the selected asset inputs. They belong to the selection, so they are kept for a
+            // pass that keeps the inputs (pick_new_inputs false) and still owes their change.
+            std::map<std::string, CAmount> mapAssetsIn;
             while (true)
             {
-                std::map<std::string, CAmount> mapAssetsIn;
                 nChangePosInOut = nChangePosRequest;
                 txNew.vin.clear();
                 txNew.vout.clear();
