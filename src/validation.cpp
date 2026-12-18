@@ -2263,8 +2263,10 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
 
                     } else if (prevout.scriptPubKey.IsPayToPublicKey()) {
                         uint160 hashBytes(Hash160(prevout.scriptPubKey.begin()+1, prevout.scriptPubKey.end()-1));
-                        addressIndex.push_back(std::make_pair(CAddressIndexKey(1, hashBytes, pindex->nHeight, i, hash, j, false), prevout.nValue));
-                        addressUnspentIndex.push_back(std::make_pair(CAddressUnspentKey(1, hashBytes, hash, j), CAddressUnspentValue()));
+                        // undo spending activity and restore the unspent entry, as for P2PKH: ConnectBlock wrote the
+                        // spending key with the spent outpoint's unspent entry erased
+                        addressIndex.push_back(std::make_pair(CAddressIndexKey(1, hashBytes, pindex->nHeight, i, hash, j, true), prevout.nValue * -1));
+                        addressUnspentIndex.push_back(std::make_pair(CAddressUnspentKey(1, hashBytes, input.prevout.hash, input.prevout.n), CAddressUnspentValue(prevout.nValue, prevout.scriptPubKey, undo.nHeight)));
                     } else {
                         /** XCOIN START */
                         if (AreAssetsDeployed()) {
@@ -2311,6 +2313,12 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
             error("Failed to write address unspent index");
             return DISCONNECT_FAILED;
         }
+    }
+
+    // The spent index entries built above are null, which erases them: these coins are unspent again
+    if (!ignoreAddressIndex && fSpentIndex && !pblocktree->UpdateSpentIndex(spentIndex)) {
+        error("Failed to update spent index");
+        return DISCONNECT_FAILED;
     }
 
     return fClean ? DISCONNECT_OK : DISCONNECT_UNCLEAN;
