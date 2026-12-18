@@ -4,6 +4,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 #include "addrman.h"
 #include "test/test_raven.h"
+#include <cstring>
+#include <new>
 #include <string>
 #include <boost/test/unit_test.hpp>
 #include "hash.h"
@@ -197,5 +199,18 @@ BOOST_FIXTURE_TEST_SUITE(net_tests, BasicTestingSetup)
         BOOST_CHECK(pnode2->fInbound == true);
         BOOST_CHECK(pnode2->fFeeler == false);
     }
+
+BOOST_AUTO_TEST_CASE(cconnman_byte_counters_start_at_zero)
+{
+    // The totals are read (GUI traffic graph, getnettotals) before Start() runs, so they must be
+    // set when the object is built. Build it over memory that is not zero, so a counter left
+    // uninitialised shows up as a non-zero total instead of passing by luck (#1161).
+    alignas(CConnman) unsigned char buffer[sizeof(CConnman)];
+    memset(buffer, 0xff, sizeof(buffer));
+    CConnman* connman = new (buffer) CConnman(0x1337, 0x1337);
+    BOOST_CHECK_EQUAL(connman->GetTotalBytesRecv(), 0U);
+    BOOST_CHECK_EQUAL(connman->GetTotalBytesSent(), 0U);
+    connman->~CConnman();
+}
 
 BOOST_AUTO_TEST_SUITE_END()
