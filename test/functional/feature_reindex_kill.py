@@ -49,6 +49,8 @@ class ReindexKillTest(RavenTestFramework):
         self.kill_node()
 
         self.start_node(0)
+        # The index survives the kill; blocks not yet connected at the kill are connected again after the start
+        wait_until(lambda: node.getblockcount() == height, timeout=120, err_msg="the node did not return to its tip")
         assert_equal(node.getblockcount(), height)
         assert_equal(node.getbestblockhash(), tip)
 
