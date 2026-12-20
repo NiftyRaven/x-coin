@@ -183,6 +183,7 @@ QT_MOC_CPP = \
   qt/moc_xreceive.cpp \
   qt/moc_xsend.cpp \
   qt/moc_xrewardshare.cpp \
+  qt/moc_xlotterycharts.cpp \
   qt/moc_xrewarddividend.cpp \
   qt/moc_xnodepage.cpp \
   qt/moc_xswap.cpp \
@@ -294,6 +295,7 @@ RAVEN_QT_H = \
   qt/xsend.h \
   qt/xcoinsend.h \
   qt/xrewardshare.h \
+  qt/xlotterycharts.h \
   qt/xrewarddividend.h \
   qt/xnodepage.h \
   qt/xtheme.h \
@@ -490,6 +492,7 @@ RAVEN_QT_WALLET_CPP = \
   qt/xcoinsend.cpp \
   qt/xtheme.cpp \
   qt/xrewardshare.cpp \
+  qt/xlotterycharts.cpp \
   qt/xrewarddividend.cpp \
   qt/xnodepage.cpp \
   qt/xswap.cpp

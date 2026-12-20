@@ -9,6 +9,10 @@
 #include <QString>
 
 class WalletView;
+class XLotteryOddsRing;
+class XLotteryPulseBar;
+class XLotterySparkline;
+class XLotteryWinTimeline;
 
 class QCheckBox;
 class QLabel;
@@ -36,6 +40,8 @@ private:
     void applyTheme();
     QString rpc(const QString& method, const QStringList& args = QStringList()) const;
     void showRpcOutcome(const QString& raw, const QString& okPrefix);
+    void refreshTelemetry();
+    QLabel* makeTile(const QString& caption);
 
     WalletView* walletView;
     QCheckBox* shareChk;
@@ -44,6 +50,15 @@ private:
     QLabel* previewLabel;
     QLabel* statusLabel;
     QTableWidget* guestTable;
+    XLotteryOddsRing* oddsRing;
+    XLotteryPulseBar* pulseBar;
+    XLotteryWinTimeline* winTimeline;
+    XLotterySparkline* sparkline;
+    QLabel* nodesTile;
+    QLabel* oddsTile;
+    QLabel* winsTile;
+    QLabel* totalTile;
+    QString telemetryKey;
 };
 
 #endif

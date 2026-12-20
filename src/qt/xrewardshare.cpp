@@ -5,8 +5,15 @@
 #include "xrewardshare.h"
 
 #include "amount.h"
+#include "chain.h"
 #include "hostshare.h"
+#include "sync.h"
+#include "utiltime.h"
+#include "validation.h"
+#include "wallet/sweep.h"
+#include "walletmodel.h"
 #include "walletview.h"
+#include "xlotterycharts.h"
 #include "xtheme.h"
 
 #include <QAbstractItemView>
@@ -25,6 +32,7 @@
 #include <QVBoxLayout>
 
 #include <univalue.h>
+#include <vector>
 
 XRewardShare::XRewardShare(WalletView* walletViewIn, QWidget* parent)
     : QWidget(parent)
@@ -35,6 +43,14 @@ XRewardShare::XRewardShare(WalletView* walletViewIn, QWidget* parent)
     , previewLabel(0)
     , statusLabel(0)
     , guestTable(0)
+    , oddsRing(0)
+    , pulseBar(0)
+    , winTimeline(0)
+    , sparkline(0)
+    , nodesTile(0)
+    , oddsTile(0)
+    , winsTile(0)
+    , totalTile(0)
 {
     applyTheme();
 
@@ -57,6 +73,53 @@ XRewardShare::XRewardShare(WalletView* walletViewIn, QWidget* parent)
     hint->setObjectName("xhint");
     hint->setWordWrap(true);
     root->addWidget(hint);
+
+    QLabel* telemetryHead = new QLabel("TELEMETRY");
+    telemetryHead->setObjectName("xsection");
+    root->addWidget(telemetryHead);
+
+    QHBoxLayout* commandRow = new QHBoxLayout;
+    commandRow->setSpacing(12);
+    oddsRing = new XLotteryOddsRing;
+    commandRow->addWidget(oddsRing, 0, Qt::AlignTop);
+
+    QVBoxLayout* tiles = new QVBoxLayout;
+    tiles->setSpacing(8);
+    QHBoxLayout* tileRow1 = new QHBoxLayout;
+    tileRow1->setSpacing(8);
+    nodesTile = makeTile("Active Nodes");
+    oddsTile = makeTile("Per-Block Odds");
+    tileRow1->addWidget(nodesTile, 1);
+    tileRow1->addWidget(oddsTile, 1);
+    QHBoxLayout* tileRow2 = new QHBoxLayout;
+    tileRow2->setSpacing(8);
+    winsTile = makeTile("30-Day Wins");
+    totalTile = makeTile("Total Lottery XFER");
+    tileRow2->addWidget(winsTile, 1);
+    tileRow2->addWidget(totalTile, 1);
+    tiles->addLayout(tileRow1);
+    tiles->addLayout(tileRow2);
+    tiles->addStretch(1);
+    commandRow->addLayout(tiles, 1);
+    root->addLayout(commandRow);
+
+    QLabel* pulseHead = new QLabel("Next draw");
+    pulseHead->setObjectName("xhint");
+    root->addWidget(pulseHead);
+    pulseBar = new XLotteryPulseBar;
+    root->addWidget(pulseBar);
+
+    QLabel* winsHead = new QLabel("30-DAY WINS");
+    winsHead->setObjectName("xsection");
+    root->addWidget(winsHead);
+    winTimeline = new XLotteryWinTimeline;
+    root->addWidget(winTimeline);
+
+    QLabel* sparkHead = new QLabel("CUMULATIVE LOTTERY XFER");
+    sparkHead->setObjectName("xsection");
+    root->addWidget(sparkHead);
+    sparkline = new XLotterySparkline;
+    root->addWidget(sparkline);
 
     shareChk = new QCheckBox("Share lottery wins");
     shareChk->setObjectName("xcheck");
@@ -135,6 +198,23 @@ XRewardShare::XRewardShare(WalletView* walletViewIn, QWidget* parent)
 void XRewardShare::applyTheme()
 {
     ApplyXPageTheme(this);
+    if (oddsRing)
+        oddsRing->update();
+    if (pulseBar)
+        pulseBar->update();
+    if (winTimeline)
+        winTimeline->update();
+    if (sparkline)
+        sparkline->update();
+}
+
+QLabel* XRewardShare::makeTile(const QString& caption)
+{
+    QLabel* tile = new QLabel(caption + QStringLiteral("\n—"));
+    tile->setObjectName("xcard");
+    tile->setWordWrap(true);
+    tile->setMinimumHeight(72);
+    return tile;
 }
 
 QString XRewardShare::rpc(const QString& method, const QStringList& args) const
@@ -159,8 +239,88 @@ void XRewardShare::showRpcOutcome(const QString& raw, const QString& okPrefix)
     QMessageBox::warning(this, "X-Coin", msg);
 }
 
+void XRewardShare::refreshTelemetry()
+{
+    UniValue info;
+    const bool haveInfo = info.read(rpc("getlotteryinfo").toStdString()) && info.isObject() && !info.exists("error");
+    const int winners = haveInfo && info["winner_count"].isNum() ? info["winner_count"].get_int() : 0;
+    const int nodes = haveInfo && info["active_nodes"].isNum() ? info["active_nodes"].get_int() : 0;
+    const XLotteryOdds odds = XLotteryComputeOdds(winners, nodes);
+
+    QString handle;
+    bool eligible = false;
+    if (haveInfo) {
+        handle = QString::fromStdString(info["local_xaccount"].getValStr());
+        eligible = info["local_eligible"].isTrue();
+    }
+
+    qint64 tipTime = 0;
+    {
+        LOCK(cs_main);
+        if (chainActive.Tip())
+            tipTime = chainActive.Tip()->GetBlockTime();
+    }
+
+    QVector<XLotteryWin> wins;
+    WalletModel* model = walletView ? walletView->getWalletModel() : 0;
+    if (model && model->getWallet()) {
+        std::vector<CLotteryCredit> credits;
+        ListLotteryCredits(*model->getWallet(), credits);
+        wins.reserve(int(credits.size()));
+        for (size_t i = 0; i < credits.size(); ++i) {
+            XLotteryWin win;
+            win.time = credits[i].time;
+            win.amount = credits[i].amount;
+            win.mature = credits[i].mature;
+            wins.push_back(win);
+        }
+    }
+
+    const qint64 now = GetTime();
+    const QVector<XLotteryDay> days = XLotteryBucketDays(wins, now, 30);
+    const QVector<XLotteryPoint> series = XLotteryCumulative(wins, true);
+    const int wins30 = XLotteryDayWins(days);
+    const qint64 matureTotal = XLotteryMatureTotal(wins);
+
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8")
+                            .arg(winners)
+                            .arg(nodes)
+                            .arg(handle)
+                            .arg(eligible ? 1 : 0)
+                            .arg(tipTime)
+                            .arg(wins30)
+                            .arg(matureTotal)
+                            .arg(wins.size());
+    if (key == telemetryKey && pulseBar) {
+        pulseBar->setTipTime(tipTime);
+        return;
+    }
+    telemetryKey = key;
+
+    if (oddsRing) {
+        oddsRing->setOdds(odds);
+        oddsRing->setParticipation(handle, eligible);
+    }
+    if (pulseBar)
+        pulseBar->setTipTime(tipTime);
+    if (winTimeline)
+        winTimeline->setDays(days);
+    if (sparkline)
+        sparkline->setSeries(series);
+    if (nodesTile)
+        nodesTile->setText(QStringLiteral("Active Nodes\n%1").arg(nodes));
+    if (oddsTile)
+        oddsTile->setText(QStringLiteral("Per-Block Odds\n%1  ·  %2").arg(odds.oneInText, odds.percentText));
+    if (winsTile)
+        winsTile->setText(QStringLiteral("30-Day Wins\n%1").arg(wins30));
+    if (totalTile)
+        totalTile->setText(QStringLiteral("Total Lottery XFER\n%1").arg(XLotteryFormatXfer(matureTotal)));
+}
+
 void XRewardShare::refresh()
 {
+    refreshTelemetry();
+
     UniValue g;
     if (!g.read(rpc("listguests").toStdString()) || !g.isObject() || g.exists("error")) {
         previewLabel->setText("Open a wallet, then Sign in with X (verified) to share a win.");
