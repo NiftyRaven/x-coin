@@ -21,6 +21,7 @@ private Q_SLOTS:
     void navSectionsStartExpanded();
     void styleChrome();
     void qrModulesAreCrisp();
+    void qrReceiveRequestHiDpi();
 };
 
 #endif

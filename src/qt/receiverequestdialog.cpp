@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QRectF>
 #if QT_VERSION < 0x050000
 #include <QUrl>
 #endif
@@ -177,7 +178,7 @@ void ReceiveRequestDialog::update()
             qrAddrImage.fill(0xffffff);
             QPainter painter(&qrAddrImage);
             painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-            painter.drawImage(0, 0, qrImage);
+            painter.drawImage(QRectF(0, 0, qrPx, qrPx), qrImage);
             QFont font = GUIUtil::fixedPitchFont();
             font.setPixelSize(int(12 * dpr + 0.5));
             painter.setFont(font);

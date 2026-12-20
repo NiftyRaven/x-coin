@@ -89,7 +89,7 @@ QComboBox::drop-down {
   background: transparent;
 }
 QComboBox::down-arrow {
-  image: url(@comboDown@);
+  image: url("@comboDown@");
   width: 12px;
   height: 8px;
 }
@@ -121,12 +121,12 @@ QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
   width: 16px;
 }
 QAbstractSpinBox::up-arrow {
-  image: url(@spinUp@);
+  image: url("@spinUp@");
   width: 10px;
   height: 6px;
 }
 QAbstractSpinBox::down-arrow {
-  image: url(@spinDown@);
+  image: url("@spinDown@");
   width: 10px;
   height: 6px;
 }
@@ -193,32 +193,32 @@ QTreeView::indicator, QTreeWidget::indicator {
   background: #0a0a0a;
 }
 QTreeView::indicator:unchecked, QTreeWidget::indicator:unchecked {
-  image: url(@treeOff@);
+  image: url("@treeOff@");
 }
 QTreeView::indicator:unchecked:hover, QTreeWidget::indicator:unchecked:hover {
-  image: url(@treeOffHover@);
+  image: url("@treeOffHover@");
 }
 QTreeView::indicator:checked, QTreeWidget::indicator:checked {
-  image: url(@treeOn@);
+  image: url("@treeOn@");
 }
 QTreeView::indicator:checked:hover, QTreeWidget::indicator:checked:hover {
-  image: url(@treeOnHover@);
+  image: url("@treeOnHover@");
 }
 QTreeView::indicator:indeterminate, QTreeWidget::indicator:indeterminate {
-  image: url(@treePartial@);
+  image: url("@treePartial@");
 }
 QTreeView::indicator:indeterminate:hover, QTreeWidget::indicator:indeterminate:hover {
-  image: url(@treePartialHover@);
+  image: url("@treePartialHover@");
 }
 QTreeView::indicator:disabled, QTreeWidget::indicator:disabled {
-  image: url(@treeOffDisabled@);
+  image: url("@treeOffDisabled@");
   border-color: #666666;
 }
 QTreeView::indicator:checked:disabled, QTreeWidget::indicator:checked:disabled {
-  image: url(@treeOnDisabled@);
+  image: url("@treeOnDisabled@");
 }
 QTreeView::indicator:indeterminate:disabled, QTreeWidget::indicator:indeterminate:disabled {
-  image: url(@treePartialDisabled@);
+  image: url("@treePartialDisabled@");
 }
 QScrollBar:vertical {
   background: #000000;
