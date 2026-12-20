@@ -29,7 +29,6 @@ RAVEN_TESTS =\
   test/assets/xaccount_tests.cpp \
   test/xsession_tests.cpp \
   test/xrelease_tests.cpp \
-  test/xprice_tests.cpp \
   test/lottery_security_tests.cpp \
   test/lottery_open_tests.cpp \
   test/lottery_bind_tests.cpp \

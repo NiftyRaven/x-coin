@@ -167,7 +167,11 @@ void ThemeTests::palettesAndStyles()
     QVERIFY(!app.contains(QStringLiteral("#C70EA4")));
     QVERIFY(!app.contains(QStringLiteral("#E01B24")));
     QVERIFY(!pages.contains(QStringLiteral("qlineargradient")));
-    QVERIFY(!pages.contains(QStringLiteral("border-radius")));
+    QVERIFY(pages.contains(QStringLiteral("QComboBox::down-arrow")));
+    QVERIFY(pages.contains(QStringLiteral("QAbstractSpinBox")));
+    QVERIFY(pages.contains(QStringLiteral("QTreeView::indicator")));
+    QVERIFY(!pages.contains(QStringLiteral("border-radius: 12px")));
+    QVERIFY(!pages.contains(QStringLiteral("border-radius: 8px")));
     QVERIFY(!XNavStyleSheet().contains(QStringLiteral("border-radius")));
     QVERIFY(pages.contains(QStringLiteral("color: #000000")));
 
@@ -423,5 +427,87 @@ void ThemeTests::navSectionsStartExpanded()
             QFAIL(qPrintable(QStringLiteral("%1 scrollbar %2 on %3 contrast %4")
                                  .arg(XThemeId(), handle.name(), track.name())
                                  .arg(Contrast(handle, track))));
+    }
+}
+
+void ThemeTests::styleChrome()
+{
+    ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
+    QVERIFY(XThemeCount() >= 9);
+    for (int i = 0; i < XThemeCount(); ++i) {
+        XThemeUse(XThemeIdAt(i));
+        const QString app = XAppStyleSheet();
+        const QString pages = XPageStyleSheet();
+        QVERIFY2(!app.contains(QLatin1Char('@')), qPrintable(XThemeId() + QStringLiteral(" app leftover token")));
+        QVERIFY2(!pages.contains(QLatin1Char('@')), qPrintable(XThemeId() + QStringLiteral(" pages leftover token")));
+        QVERIFY2(app.contains(QStringLiteral("QComboBox::down-arrow")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QAbstractSpinBox")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QTreeView::indicator")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QComboBox::down-arrow")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QAbstractSpinBox")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QTreeView::indicator")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QTreeWidget::indicator")), qPrintable(XThemeId()));
+        if (XThemeId() == QLatin1String("default")) {
+            QVERIFY(app.contains(QStringLiteral("border-radius: 0px")));
+            QVERIFY(!pages.contains(QStringLiteral("border-radius: 12px")));
+        } else {
+            QVERIFY2(pages.contains(QStringLiteral("border-radius: 12px")), qPrintable(XThemeId()));
+            QVERIFY2(app.contains(QStringLiteral("border-radius: 12px")), qPrintable(XThemeId()));
+        }
+        QVERIFY2(app.contains(XThemeCss("fieldFocus")), qPrintable(XThemeId() + QStringLiteral(" missing fieldFocus")));
+    }
+}
+
+void ThemeTests::qrModulesAreCrisp()
+{
+    const QImage image = GUIUtil::MakeQrImage(QStringLiteral("XCoinQR"), 220, 1.0);
+    QVERIFY(!image.isNull());
+    QVERIFY(image.width() == image.height());
+    QCOMPARE(image.pixel(0, 0), qRgb(255, 255, 255));
+    QCOMPARE(image.pixel(image.width() - 1, image.height() - 1), qRgb(255, 255, 255));
+
+    int module = image.width();
+    bool sawDark = false;
+    for (int y = 0; y < image.height(); ++y) {
+        int run = 1;
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = image.pixel(x, y);
+            QVERIFY(pixel == qRgb(0, 0, 0) || pixel == qRgb(255, 255, 255));
+            if (pixel == qRgb(0, 0, 0))
+                sawDark = true;
+            if (x + 1 < image.width() && image.pixel(x + 1, y) == pixel) {
+                ++run;
+            } else {
+                module = qMin(module, run);
+                run = 1;
+            }
+        }
+    }
+    QVERIFY(sawDark);
+    QVERIFY(module >= 1);
+    QCOMPARE(image.width() % module, 0);
+    const int quiet = 4 * module;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < quiet; ++x) {
+            QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+            QCOMPARE(image.pixel(image.width() - 1 - x, y), qRgb(255, 255, 255));
+        }
+    }
+    for (int x = 0; x < image.width(); ++x) {
+        for (int y = 0; y < quiet; ++y) {
+            QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+            QCOMPARE(image.pixel(x, image.height() - 1 - y), qRgb(255, 255, 255));
+        }
+    }
+
+    for (int y = 0; y < image.height(); y += module) {
+        for (int x = 0; x < image.width(); x += module) {
+            const QRgb first = image.pixel(x, y);
+            for (int dy = 0; dy < module; ++dy) {
+                for (int dx = 0; dx < module; ++dx)
+                    QCOMPARE(image.pixel(x + dx, y + dy), first);
+            }
+        }
     }
 }

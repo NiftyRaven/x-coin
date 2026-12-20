@@ -19,8 +19,6 @@
 #include "walletmodel.h"
 #include "assetrecord.h"
 #include "lottery.h"
-#include "xprice.h"
-#include "xpriceclient.h"
 #include "xcoinsend.h"
 #include "walletview.h"
 #include "xidentity.h"
@@ -181,7 +179,7 @@ public:
         const QColor text = XThemeColor("ink");
         const QColor muted = XThemeColor("muted");
 
-        QRect cardRect = option.rect.adjusted(2, 4, -10, -4);
+        QRect cardRect = option.rect.adjusted(2, 2, -10, -2);
         QPainterPath path;
         path.addRoundedRect(cardRect, 10, 10);
         painter->fillPath(path, card);
@@ -234,14 +232,14 @@ public:
                               Qt::AlignLeft | Qt::AlignVCenter, shown);
         } else {
             painter->setPen(text);
-            painter->drawText(QRect(left, cardRect.top() + 6, nameWidth, cardRect.height() / 2),
+            painter->drawText(QRect(left, cardRect.top() + 1, nameWidth, cardRect.height() / 2),
                               Qt::AlignLeft | Qt::AlignVCenter, shown);
             QFont metaFont = nameFont;
             metaFont.setPixelSize(11);
             metaFont.setWeight(QFont::Normal);
             painter->setFont(metaFont);
             painter->setPen(muted);
-            painter->drawText(QRect(left, cardRect.center().y() - 2, nameWidth, cardRect.height() / 2),
+            painter->drawText(QRect(left, cardRect.center().y() - 1, nameWidth, cardRect.height() / 2),
                               Qt::AlignLeft | Qt::AlignVCenter, meta);
         }
 
@@ -252,7 +250,7 @@ public:
     {
         Q_UNUSED(option);
         Q_UNUSED(index);
-        return QSize(280, 58);
+        return QSize(280, 40);
     }
 
     int unit;
@@ -279,7 +277,6 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     lotteryTitle(0),
     lotteryStatus(0),
     lotteryDetail(0),
-    usdtLabel(0),
     assetEmpty(0),
     coinSummary(0),
     sendStatus(0),
@@ -291,7 +288,6 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     coinControlCheck(0),
     resolveCheck(0),
     chooseCoinsBtn(0),
-    priceClient(0),
     balanceStyle(platformStyle)
 {
     ui->setupUi(this);
@@ -362,13 +358,6 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     connect(ui->labelAssetStatus, SIGNAL(clicked()), this, SLOT(handleOutOfSyncWarningClicks()));
     connect(ui->labelTransactionsStatus, SIGNAL(clicked()), this, SLOT(handleOutOfSyncWarningClicks()));
 
-    usdtLabel = new QLabel(ui->frame);
-    usdtLabel->setObjectName("usdtLabel");
-    usdtLabel->setWordWrap(true);
-    usdtLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    usdtLabel->hide();
-    ui->verticalLayout_4->addWidget(usdtLabel);
-
     assetEmpty = new QLabel(ui->assetFrame);
     assetEmpty->setObjectName("assetEmpty");
     assetEmpty->setAlignment(Qt::AlignCenter);
@@ -378,9 +367,6 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->verticalLayout_5->addWidget(assetEmpty);
 
     buildSendCard();
-
-    priceClient = new XPriceClient(this);
-    priceClient->setOnUpdate([this]() { updateUsdt(); });
 
     /** Update the labels font */
     identityLabel = new QLabel(ui->frame);
@@ -578,7 +564,6 @@ void OverviewPage::setBalance(const CAmount& balance, const CAmount& unconfirmed
     ui->labelImmature->setVisible(true);
     ui->labelImmatureText->setVisible(true);
     ui->labelWatchImmature->setVisible(watchImmatureBalance != 0);
-    updateUsdt();
     refreshLotteryWins();
 }
 
@@ -699,17 +684,14 @@ void OverviewPage::showAssets()
         ui->assetBalanceLabel->show();
         ui->labelAssetStatus->show();
 
-        // Disable the vertical space so that listAssets goes to the bottom of the screen
         ui->assetVerticalSpaceWidget->hide();
         ui->assetVerticalSpaceWidget2->hide();
     } else {
         ui->assetFrame->hide();
         ui->assetBalanceLabel->hide();
         ui->labelAssetStatus->hide();
-
-        // This keeps the RVN balance grid from expanding and looking terrible when asset balance is hidden
-        ui->assetVerticalSpaceWidget->show();
-        ui->assetVerticalSpaceWidget2->show();
+        ui->assetVerticalSpaceWidget->hide();
+        ui->assetVerticalSpaceWidget2->hide();
     }
 }
 
@@ -771,7 +753,6 @@ void OverviewPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     syncCoinControl();
-    updateUsdt();
     updateAssetEmpty();
     refreshIdentity();
     refreshLotteryWins();
@@ -793,10 +774,12 @@ void OverviewPage::applyChrome()
 
     setStyleSheet(QStringLiteral("QWidget#OverviewPage { background-color: %1; }").arg(page));
 
+    const int cardRadius = XThemeId() == QLatin1String("default") ? 0 : 12;
     auto cardCss = [&](const char* name) {
         return QStringLiteral(
-            "QFrame#%1 { background-color: %2; border: 1px solid %3; border-radius: 14px; }")
-            .arg(QLatin1String(name), card, border);
+            "QFrame#%1 { background-color: %2; border: 1px solid %3; border-radius: %4px; }")
+            .arg(QLatin1String(name), card, border)
+            .arg(cardRadius);
     };
 
     ui->frame->setGraphicsEffect(nullptr);
@@ -813,6 +796,12 @@ void OverviewPage::applyChrome()
     ui->frame->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     ui->assetFrame->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     ui->frame_2->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    ui->listAssets->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    ui->listTransactions->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    ui->assetVerticalSpaceWidget->hide();
+    ui->assetVerticalSpaceWidget2->hide();
+    ui->verticalLayout_2->setStretchFactor(ui->assetFrame, 1);
+    ui->verticalLayout_3->setStretch(0, 1);
 
     ui->horizontalLayout->setSpacing(16);
     ui->horizontalLayout->setContentsMargins(24, 20, 24, 20);
@@ -847,8 +836,6 @@ void OverviewPage::applyChrome()
     ui->labelImmatureText->setStyleSheet(quiet);
     ui->labelSpendable->setStyleSheet(quiet);
     ui->labelWatchonly->setStyleSheet(quiet);
-    if (usdtLabel)
-        usdtLabel->setStyleSheet(quiet);
     if (assetEmpty)
         assetEmpty->setStyleSheet(quiet);
     if (identityLabel)
@@ -888,12 +875,6 @@ void OverviewPage::applyChrome()
     totalFont.setWeight(QFont::DemiBold);
     ui->labelTotal->setFont(totalFont);
     ui->labelWatchTotal->setFont(totalFont);
-
-    if (usdtLabel) {
-        QFont usdtFont = caption;
-        usdtFont.setPixelSize(13);
-        usdtLabel->setFont(usdtFont);
-    }
 
     QFrame* lotteryFrame = findChild<QFrame*>(QStringLiteral("lotteryFrame"));
     if (lotteryFrame) {
@@ -952,8 +933,9 @@ void OverviewPage::applyChrome()
     QFrame* sendCard = findChild<QFrame*>(QStringLiteral("balanceSendCard"));
     if (sendCard) {
         sendCard->setStyleSheet(QStringLiteral(
-            "QFrame#balanceSendCard { background-color: %1; border: 1px solid %2; border-radius: 14px; }")
-            .arg(card, border));
+            "QFrame#balanceSendCard { background-color: %1; border: 1px solid %2; border-radius: %3px; }")
+            .arg(card, border)
+            .arg(cardRadius));
         sendCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     }
     if (QLabel* sendTitle = findChild<QLabel*>(QStringLiteral("balanceSendTitle"))) {
@@ -1003,7 +985,7 @@ void OverviewPage::applyChrome()
         ui->labelTotalText, ui->labelSpendable, ui->labelWatchonly,
         ui->labelBalance, ui->labelUnconfirmed, ui->labelImmature, ui->labelTotal,
         ui->labelWatchAvailable, ui->labelWatchPending, ui->labelWatchImmature, ui->labelWatchTotal,
-        lotteryTitle, lotteryStatus, lotteryDetail, lotteryWins, usdtLabel, identityLabel,
+        lotteryTitle, lotteryStatus, lotteryDetail, lotteryWins, identityLabel,
         findChild<QLabel*>(QStringLiteral("balanceSendTitle")),
         sendDest, sendAmount, handlePreview, coinControlCheck, resolveCheck,
         chooseCoinsBtn, coinSummary, sendStatus
@@ -1103,25 +1085,6 @@ void OverviewPage::clearSendForm()
     if (sendStatus)
         sendStatus->clear();
     syncCoinControl();
-}
-
-void OverviewPage::updateUsdt()
-{
-    if (!usdtLabel)
-        return;
-    if (!priceClient || !priceClient->hasPrice()
-        || currentBalance < 0 || currentUnconfirmedBalance < 0 || currentImmatureBalance < 0) {
-        usdtLabel->hide();
-        return;
-    }
-    const double px = priceClient->lastPrice();
-    const CAmount total = currentBalance + currentUnconfirmedBalance + currentImmatureBalance;
-    const double xfer = static_cast<double>(total) / static_cast<double>(COIN);
-    const double usdt = xfer * px;
-    usdtLabel->setText(tr("XFER/USDT  %1\nWallet total  %2 USDT")
-        .arg(QString::fromStdString(xprice::FormatPrice(px)))
-        .arg(QString::fromStdString(xprice::FormatUsdt(usdt))));
-    usdtLabel->show();
 }
 
 void OverviewPage::updateAssetEmpty()

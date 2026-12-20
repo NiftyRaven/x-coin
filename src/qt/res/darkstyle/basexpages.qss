@@ -18,17 +18,34 @@ QPushButton#xprimary:hover { background: #e4e4e7; }
 QPushButton#xprimary:disabled { background: #27272a; color: #71717a; }
 QPushButton#xghost { background: #000000; color: #ffffff; border: 1px solid #52525b; padding: 10px 18px; font-weight: 600; }
 QPushButton#xghost:hover { border-color: #ffffff; }
-QCheckBox#xcheck { color: #a1a1aa; font-size: 13px; spacing: 8px; }
+QLabel, QCheckBox, QRadioButton { background: transparent; }
+QCheckBox#xcheck { color: #a1a1aa; font-size: 13px; spacing: 8px; background: transparent; }
 QCheckBox#xcheck:hover { color: #ffffff; }
 QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid #52525b; background: #000000; }
 QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: #ffffff; }
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox { background: #0a0a0a; color: #ffffff; border: 1px solid #3f3f46; padding: 10px 12px; min-height: 22px; selection-background-color: #ffffff; selection-color: #000000; }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #ffffff; }
-QComboBox::drop-down { border: none; width: 22px; background: #0a0a0a; }
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QAbstractSpinBox { background: #0a0a0a; color: #ffffff; border: 1px solid #3f3f46; padding: 10px 12px; min-height: 22px; selection-background-color: #ffffff; selection-color: #000000; }
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QAbstractSpinBox:focus { border-color: @fieldFocus@; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; border: none; width: 22px; background: transparent; }
+QComboBox::down-arrow { image: url(@comboDown@); width: 12px; height: 8px; }
+QComboBox QLineEdit { background: transparent; border: none; padding: 0px 2px; margin: 0px; min-height: 0px; }
 QComboBox QAbstractItemView { background: #000000; color: #ffffff; selection-background-color: #ffffff; selection-color: #000000; border: 1px solid #ffffff; outline: 0; }
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 6px 12px; }
+QAbstractSpinBox { padding-right: 18px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { background: transparent; border: none; width: 16px; }
+QAbstractSpinBox::up-arrow { image: url(@spinUp@); width: 10px; height: 6px; }
+QAbstractSpinBox::down-arrow { image: url(@spinDown@); width: 10px; height: 6px; }
+QTreeView::indicator, QTreeWidget::indicator { width: 16px; height: 16px; border: 1px solid #ffffff; border-radius: 4px; background: #0a0a0a; }
+QTreeView::indicator:unchecked, QTreeWidget::indicator:unchecked { image: url(@treeOff@); }
+QTreeView::indicator:unchecked:hover, QTreeWidget::indicator:unchecked:hover { image: url(@treeOffHover@); }
+QTreeView::indicator:checked, QTreeWidget::indicator:checked { image: url(@treeOn@); }
+QTreeView::indicator:checked:hover, QTreeWidget::indicator:checked:hover { image: url(@treeOnHover@); }
+QTreeView::indicator:indeterminate, QTreeWidget::indicator:indeterminate { image: url(@treePartial@); }
+QTreeView::indicator:indeterminate:hover, QTreeWidget::indicator:indeterminate:hover { image: url(@treePartialHover@); }
+QTreeView::indicator:disabled, QTreeWidget::indicator:disabled { image: url(@treeOffDisabled@); border-color: #666666; }
+QTreeView::indicator:checked:disabled, QTreeWidget::indicator:checked:disabled { image: url(@treeOnDisabled@); }
+QTreeView::indicator:indeterminate:disabled, QTreeWidget::indicator:indeterminate:disabled { image: url(@treePartialDisabled@); }
 QTableWidget { background: #000000; color: #ffffff; gridline-color: #27272a; border: 1px solid #27272a; }
 QTableWidget::item:selected { background: #ffffff; color: #000000; }
 QHeaderView::section { background: #0a0a0a; color: #a1a1aa; border: none; padding: 8px; font-weight: 700; }
-QGroupBox { color: #ffffff; border: 1px solid #27272a; margin-top: 16px; padding: 12px 8px 8px 8px; }
+QGroupBox { color: #ffffff; border: 1px solid #27272a; margin-top: 16px; padding: 12px 8px 8px 8px; background: transparent; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 6px; color: #a1a1aa; font-weight: 700; letter-spacing: 1px; }

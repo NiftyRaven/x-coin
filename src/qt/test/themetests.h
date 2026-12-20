@@ -19,6 +19,8 @@ private Q_SLOTS:
     void progressFill();
     void restoresNavPage();
     void navSectionsStartExpanded();
+    void styleChrome();
+    void qrModulesAreCrisp();
 };
 
 #endif

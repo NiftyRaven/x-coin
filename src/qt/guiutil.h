@@ -11,6 +11,7 @@
 
 #include <QEvent>
 #include <QHeaderView>
+#include <QImage>
 #include <QMessageBox>
 #include <QObject>
 #include <QProgressBar>
@@ -301,6 +302,9 @@ namespace GUIUtil
      */
     bool HasPixmap(const QLabel* label);
     QImage GetImage(const QLabel* label);
+
+    /** Crisp QR with high error correction, integer module scale, and a 4-module quiet zone. */
+    QImage MakeQrImage(const QString& payload, int targetPx, qreal dpr = 1.0);
 
     /** Home / My node: Master Seed Node vs public peers. Empty if nSeed+nPublic==0. */
     QString FormatXCoinPeerLine(int nLaunchSeed, int nPublic);

@@ -34,10 +34,6 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
-#ifdef USE_QRCODE
-#include <qrencode.h>
-#endif
-
 XReceive::XReceive(WalletView* walletViewIn, QWidget* parent)
     : QWidget(parent)
     , walletView(walletViewIn)
@@ -169,22 +165,12 @@ void XReceive::setQr(const QString& payload)
         qrLabel->setPixmap(QPixmap());
         return;
     }
-    QRcode* code = QRcode_encodeString(payload.toUtf8().constData(), 0, QR_ECLEVEL_L, QR_MODE_8, 1);
-    if (!code) {
+    const QImage qrImage = GUIUtil::MakeQrImage(payload, 220, qrLabel->devicePixelRatioF());
+    if (qrImage.isNull()) {
         qrLabel->setText("Could not make a QR code.");
         return;
     }
-    QImage qrImage(code->width + 8, code->width + 8, QImage::Format_RGB32);
-    qrImage.fill(0xffffff);
-    unsigned char* p = code->data;
-    for (int y = 0; y < code->width; y++) {
-        for (int x = 0; x < code->width; x++) {
-            qrImage.setPixel(x + 4, y + 4, ((*p & 1) ? 0x0 : 0xffffff));
-            p++;
-        }
-    }
-    QRcode_free(code);
-    qrLabel->setPixmap(QPixmap::fromImage(qrImage.scaled(220, 220, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    qrLabel->setPixmap(QPixmap::fromImage(qrImage));
 #else
     Q_UNUSED(payload);
     qrLabel->setText("");
@@ -354,21 +340,11 @@ void XReceive::onShowQr()
     big->setAlignment(Qt::AlignCenter);
     lay->addWidget(big);
 #ifdef USE_QRCODE
-    QRcode* code = QRcode_encodeString(currentAddress.toUtf8().constData(), 0, QR_ECLEVEL_L, QR_MODE_8, 1);
-    if (!code) {
+    const QImage qrImage = GUIUtil::MakeQrImage(currentAddress, 320, big->devicePixelRatioF());
+    if (qrImage.isNull()) {
         big->setText("Could not make a QR code.");
     } else {
-        QImage qrImage(code->width + 8, code->width + 8, QImage::Format_RGB32);
-        qrImage.fill(0xffffff);
-        unsigned char* p = code->data;
-        for (int y = 0; y < code->width; y++) {
-            for (int x = 0; x < code->width; x++) {
-                qrImage.setPixel(x + 4, y + 4, ((*p & 1) ? 0x0 : 0xffffff));
-                p++;
-            }
-        }
-        QRcode_free(code);
-        big->setPixmap(QPixmap::fromImage(qrImage.scaled(320, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        big->setPixmap(QPixmap::fromImage(qrImage));
     }
 #else
     big->setText("This build has no QR support. Copy the address instead.");
