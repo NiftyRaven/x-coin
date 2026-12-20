@@ -60,6 +60,8 @@
 #include <QThread>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QStyle>
 #include <QStyleOption>
 
@@ -1556,7 +1558,34 @@ QImage MakeQrImage(const QString& payload, int targetPx, qreal dpr)
             ++p;
         }
     }
+    const int dataPx = code->width * scale;
     QRcode_free(code);
+
+    const QImage logo = XHeroLogoPixmap().toImage();
+    if (!logo.isNull() && dataPx > 0) {
+        const int plate = dataPx * 19 / 100;
+        if (plate >= 8) {
+            image = image.convertToFormat(QImage::Format_ARGB32);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            const int x0 = (image.width() - plate) / 2;
+            const int y0 = (image.height() - plate) / 2;
+            QPainterPath path;
+            const qreal radius = plate * 0.18;
+            path.addRoundedRect(QRectF(x0, y0, plate, plate), radius, radius);
+            painter.fillPath(path, QColor(255, 255, 255));
+            const int inset = qMax(2, plate / 10);
+            const QSize logoBox(plate - 2 * inset, plate - 2 * inset);
+            const QImage scaled = logo.scaled(logoBox, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            const int lx = x0 + (plate - scaled.width()) / 2;
+            const int ly = y0 + (plate - scaled.height()) / 2;
+            painter.drawImage(lx, ly, scaled);
+            painter.end();
+            image = image.convertToFormat(QImage::Format_RGB32);
+        }
+    }
+
     image.setDevicePixelRatio(dpr);
     return image;
 #else

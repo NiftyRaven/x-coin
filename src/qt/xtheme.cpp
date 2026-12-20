@@ -699,11 +699,138 @@ XTheme ThemeOcean()
     return t;
 }
 
+XTheme ThemeLampy()
+{
+    XTheme t = {};
+    t.id = "lampy";
+    t.label = "Lampy";
+    t.window = 0x000000;
+    t.windowText = 0xF4F6FA;
+    t.base = 0x0A0B0E;
+    t.altBase = 0x121418;
+    t.button = 0x121418;
+    t.text = 0xF4F6FA;
+    t.disabledColor = 0x6B7280;
+    t.tooltipBase = 0x0A0B0E;
+    t.tooltipText = 0xF4F6FA;
+    t.link = 0xE5C158;
+    t.highlight = 0xE5C158;
+    t.highlightedText = 0x000000;
+    t.disabledHighlight = 0x3A3420;
+    t.bg = "#000000";
+    t.panel = "#0A0B0E";
+    t.alt = "#121418";
+    t.textCss = "#F4F6FA";
+    t.textOn = "#000000";
+    t.ink = "#F4F6FA";
+    t.muted = "#9EA6B5";
+    t.hint = "#9EA6B5";
+    t.status = "#9EA6B5";
+    t.disabledCss = "#6B7280";
+    t.tabMuted = "#9EA6B5";
+    t.cardText = "#F4F6FA";
+    t.border = "#3A3F4A";
+    t.borderSoft = "#1C1F26";
+    t.cardBorder = "#E5C158";
+    t.borderMid = "#3A3F4A";
+    t.ghostBorder = "#E5C158";
+    t.strong = "#E5C158";
+    t.fill = "#E5C158";
+    t.hoverFill = "#F0D27A";
+    t.pressed = "#C9A63E";
+    t.disabledFill = "#1C1F26";
+    t.error = "#F0A0A0";
+    t.navHover = "#121418";
+    t.page = "#000000";
+    t.overviewCard = "#0A0B0E";
+    t.overviewBorder = "#E5C158";
+    t.field = "#0A0B0E";
+    t.fieldFocus = "#E5C158";
+    t.handle = "#E5C158";
+    t.btnBg = "#E5C158";
+    t.btnFg = "#000000";
+    t.btnHover = "#F0D27A";
+    t.assetCard = "#121418";
+    t.assetBorder = "#E5C158";
+    t.negative = "#FFB4B4";
+    t.select = "#E5C158";
+    t.selectText = "#000000";
+    t.pending = "#E5C158";
+    t.txLine = "#1C1F26";
+    t.accent = "#E5C158";
+    t.scroll = "#E5C158";
+    return t;
+}
+
+XTheme ThemeCorvus()
+{
+    XTheme t = {};
+    t.id = "corvus";
+    t.label = "Corvus";
+    t.window = 0x050608;
+    t.windowText = 0xE8D8BE;
+    t.base = 0x0D1017;
+    t.altBase = 0x141925;
+    t.button = 0x141925;
+    t.text = 0xE8D8BE;
+    t.disabledColor = 0x6F6A62;
+    t.tooltipBase = 0x0D1017;
+    t.tooltipText = 0xE8D8BE;
+    t.link = 0x9BAE98;
+    t.highlight = 0x9BAE98;
+    t.highlightedText = 0x050608;
+    t.disabledHighlight = 0x2A3330;
+    t.bg = "#050608";
+    t.panel = "#0D1017";
+    t.alt = "#141925";
+    t.textCss = "#E8D8BE";
+    t.textOn = "#050608";
+    t.ink = "#E8D8BE";
+    t.muted = "#9E978B";
+    t.hint = "#9E978B";
+    t.status = "#9E978B";
+    t.disabledCss = "#6F6A62";
+    t.tabMuted = "#9E978B";
+    t.cardText = "#E8D8BE";
+    t.border = "#3A403C";
+    t.borderSoft = "#1C2230";
+    t.cardBorder = "#9BAE98";
+    t.borderMid = "#3A403C";
+    t.ghostBorder = "#9BAE98";
+    t.strong = "#9BAE98";
+    t.fill = "#9BAE98";
+    t.hoverFill = "#D88A72";
+    t.pressed = "#7E927C";
+    t.disabledFill = "#1C2230";
+    t.error = "#E8A090";
+    t.navHover = "#141925";
+    t.page = "#050608";
+    t.overviewCard = "#0D1017";
+    t.overviewBorder = "#9BAE98";
+    t.field = "#0D1017";
+    t.fieldFocus = "#9BAE98";
+    t.handle = "#9BAE98";
+    t.btnBg = "#9BAE98";
+    t.btnFg = "#050608";
+    t.btnHover = "#D88A72";
+    t.assetCard = "#141925";
+    t.assetBorder = "#D88A72";
+    t.negative = "#FFB4B4";
+    t.select = "#9BAE98";
+    t.selectText = "#050608";
+    t.pending = "#B87A4B";
+    t.txLine = "#1C2230";
+    t.accent = "#D88A72";
+    t.scroll = "#9BAE98";
+    return t;
+}
+
 const std::vector<XTheme>& Themes()
 {
     static const std::vector<XTheme> themes{
         ThemeDefault(), ThemeLight(), ThemeNifty(), ThemeRedBlack(),
-        ThemeDracula(), ThemeNord(), ThemeSolarized(), ThemeGruvbox(), ThemeOcean()};
+        ThemeDracula(), ThemeNord(), ThemeSolarized(), ThemeGruvbox(), ThemeOcean(),
+        ThemeLampy(), ThemeCorvus()};
     return themes;
 }
 
@@ -1018,17 +1145,27 @@ QString XNavStyleSheet()
         .arg(XThemeCss("bg"), XThemeCss("text"), XThemeCss("navHover"), XThemeCss("fill"), XThemeCss("textOn"));
 }
 
+static bool XThemeHasOwnLogo()
+{
+    const QString id = XThemeId();
+    return id == QLatin1String("nifty") || id == QLatin1String("lampy") || id == QLatin1String("corvus");
+}
+
 QString XBrandLogoPath()
 {
     if (XThemeId() == QLatin1String("nifty"))
         return QStringLiteral(":/icons/nifty_logo");
+    if (XThemeId() == QLatin1String("lampy"))
+        return QStringLiteral(":/icons/lampy-logo");
+    if (XThemeId() == QLatin1String("corvus"))
+        return QStringLiteral(":/icons/corvus-logo");
     return QStringLiteral(":/icons/xcointext");
 }
 
 QString XHeroLogoPath()
 {
-    if (XThemeId() == QLatin1String("nifty"))
-        return QStringLiteral(":/icons/nifty_logo");
+    if (XThemeHasOwnLogo())
+        return XBrandLogoPath();
     return QStringLiteral(":/icons/xferlogo");
 }
 
@@ -1051,7 +1188,7 @@ static QImage XMarkFromPlate(const QImage& source, const QColor& ink, int fadeFr
 
 QPixmap XBrandLogoPixmap()
 {
-    if (XThemeId() == QLatin1String("nifty")) {
+    if (XThemeHasOwnLogo()) {
         return QPixmap(XBrandLogoPath()).scaled(88, 88, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     if (XThemeId() == QLatin1String("default"))
@@ -1109,7 +1246,7 @@ static QImage XOnDarkDisc(const QImage& mark)
 
 QPixmap XHeroLogoPixmap()
 {
-    if (XThemeId() == QLatin1String("nifty"))
+    if (XThemeHasOwnLogo())
         return QPixmap(XHeroLogoPath());
     const QImage source(QStringLiteral(":/icons/xferlogo"));
     if (XThemeId() == QLatin1String("default"))
