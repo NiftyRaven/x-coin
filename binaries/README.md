@@ -1,12 +1,12 @@
 Download the wallets from GitHub Releases, not **Code → Download ZIP**.
 
-**Heavy 1.0.34** (Market + tree nav) is the only wallet offered.
-[v1.0.34](https://github.com/NiftyRaven/x-coin/releases/tag/v1.0.34)
+**Heavy 1.0.35** (Market + tree nav) is the only wallet offered.
+[v1.0.35](https://github.com/NiftyRaven/x-coin/releases/tag/v1.0.35)
 
-- [Windows Heavy](https://github.com/NiftyRaven/x-coin/releases/download/v1.0.34/X-Coin-1.0.34-Windows.zip) → **X Coin Wallet.exe**
-- [Linux Heavy](https://github.com/NiftyRaven/x-coin/releases/download/v1.0.34/X-Coin-1.0.34-Linux-x86_64.tar.gz) → **X Coin Wallet**
+- [Windows Heavy](https://github.com/NiftyRaven/x-coin/releases/download/v1.0.35/X-Coin-1.0.35-Windows.zip) → **X Coin Wallet.exe**
+- [Linux Heavy](https://github.com/NiftyRaven/x-coin/releases/download/v1.0.35/X-Coin-1.0.35-Linux-x86_64.tar.gz) → **X Coin Wallet**
 
-Claiming a name needs Heavy 1.0.34 and Sign in with X. Light and older
+Claiming a name needs Heavy 1.0.35 and Sign in with X. Light and older
 wallets are no longer supported.
 
 Practice starts are labeled **X Coin Practice Wallet** and always pass
