@@ -22,7 +22,6 @@ class TxViewDelegate;
 class PlatformStyle;
 class WalletModel;
 class AssetFilterProxy;
-class XPriceClient;
 
 class QCheckBox;
 class QLineEdit;
@@ -100,7 +99,6 @@ private:
     QLabel *lotteryTitle;
     QLabel *lotteryStatus;
     QLabel *lotteryDetail;
-    QLabel *usdtLabel;
     QLabel *assetEmpty;
     QLabel *coinSummary;
     QLabel *sendStatus;
@@ -112,7 +110,6 @@ private:
     QCheckBox *coinControlCheck;
     QCheckBox *resolveCheck;
     QPushButton *chooseCoinsBtn;
-    XPriceClient *priceClient;
     const PlatformStyle *balanceStyle;
 
 private Q_SLOTS:
@@ -124,7 +121,6 @@ private Q_SLOTS:
     void handleOutOfSyncWarningClicks();
     void assetSearchChanged();
     void updateLottery();
-    void updateUsdt();
     void updateAssetEmpty();
     void onBalanceSend();
     void onChooseCoins();

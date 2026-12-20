@@ -8,9 +8,14 @@
 #include "xtheme.h"
 
 #include <QColor>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QCoreApplication>
+#include <QPainter>
 #include <QPalette>
+#include <QRectF>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QString>
@@ -167,7 +172,11 @@ void ThemeTests::palettesAndStyles()
     QVERIFY(!app.contains(QStringLiteral("#C70EA4")));
     QVERIFY(!app.contains(QStringLiteral("#E01B24")));
     QVERIFY(!pages.contains(QStringLiteral("qlineargradient")));
-    QVERIFY(!pages.contains(QStringLiteral("border-radius")));
+    QVERIFY(pages.contains(QStringLiteral("QComboBox::down-arrow")));
+    QVERIFY(pages.contains(QStringLiteral("QAbstractSpinBox")));
+    QVERIFY(pages.contains(QStringLiteral("QTreeView::indicator")));
+    QVERIFY(!pages.contains(QStringLiteral("border-radius: 12px")));
+    QVERIFY(!pages.contains(QStringLiteral("border-radius: 8px")));
     QVERIFY(!XNavStyleSheet().contains(QStringLiteral("border-radius")));
     QVERIFY(pages.contains(QStringLiteral("color: #000000")));
 
@@ -424,4 +433,144 @@ void ThemeTests::navSectionsStartExpanded()
                                  .arg(XThemeId(), handle.name(), track.name())
                                  .arg(Contrast(handle, track))));
     }
+}
+
+void ThemeTests::styleChrome()
+{
+    ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
+    QVERIFY(XThemeCount() >= 9);
+    for (int i = 0; i < XThemeCount(); ++i) {
+        XThemeUse(XThemeIdAt(i));
+        const QString app = XAppStyleSheet();
+        const QString pages = XPageStyleSheet();
+        QVERIFY2(!app.contains(QLatin1Char('@')), qPrintable(XThemeId() + QStringLiteral(" app leftover token")));
+        QVERIFY2(!pages.contains(QLatin1Char('@')), qPrintable(XThemeId() + QStringLiteral(" pages leftover token")));
+        QVERIFY2(app.contains(QStringLiteral("QComboBox::down-arrow")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QAbstractSpinBox")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QTreeView::indicator")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QComboBox::down-arrow")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QAbstractSpinBox")), qPrintable(XThemeId()));
+        QVERIFY2(pages.contains(QStringLiteral("QTreeView::indicator")), qPrintable(XThemeId()));
+        QVERIFY2(app.contains(QStringLiteral("QTreeWidget::indicator")), qPrintable(XThemeId()));
+        if (XThemeId() == QLatin1String("default")) {
+            QVERIFY(app.contains(QStringLiteral("border-radius: 0px")));
+            QVERIFY(!pages.contains(QStringLiteral("border-radius: 12px")));
+        } else {
+            QVERIFY2(pages.contains(QStringLiteral("border-radius: 12px")), qPrintable(XThemeId()));
+            QVERIFY2(app.contains(QStringLiteral("border-radius: 12px")), qPrintable(XThemeId()));
+        }
+        QVERIFY2(app.contains(XThemeCss("fieldFocus")), qPrintable(XThemeId() + QStringLiteral(" missing fieldFocus")));
+        QVERIFY2(app.contains(QStringLiteral("url(\"")), qPrintable(XThemeId() + QStringLiteral(" app cache urls must be quoted")));
+        QVERIFY2(pages.contains(QStringLiteral("url(\"")), qPrintable(XThemeId() + QStringLiteral(" pages cache urls must be quoted")));
+        const QRegularExpression quotedUrl(QStringLiteral("url\\(\"([^\"]+)\"\\)"));
+        const QRegularExpressionMatch match = quotedUrl.match(app);
+        QVERIFY2(match.hasMatch(), qPrintable(XThemeId() + QStringLiteral(" missing quoted cache url")));
+        QVERIFY2(QFile::exists(match.captured(1)), qPrintable(match.captured(1)));
+    }
+
+    QTemporaryDir spacedRoot;
+    QVERIFY(spacedRoot.isValid());
+    const QString spacedDir = spacedRoot.filePath(QStringLiteral("First Last"));
+    QVERIFY(QDir().mkpath(spacedDir));
+    XThemeUse(QStringLiteral("default"));
+    const QRegularExpression quotedUrl(QStringLiteral("url\\(\"([^\"]+)\"\\)"));
+    const QRegularExpressionMatch match = quotedUrl.match(XAppStyleSheet());
+    QVERIFY(match.hasMatch());
+    const QString spacedCopy = spacedDir + QStringLiteral("/combo-down.png");
+    QVERIFY(QFile::copy(match.captured(1), spacedCopy));
+    QVERIFY(QFile::exists(spacedCopy));
+    QVERIFY(spacedCopy.contains(QLatin1Char(' ')));
+    const QString spacedCss = QStringLiteral("QComboBox::down-arrow { image: url(\"%1\"); width: 12px; height: 8px; }").arg(spacedCopy);
+    QVERIFY(spacedCss.contains(QStringLiteral("url(\"")));
+    QVERIFY(QImage(spacedCopy).width() > 0);
+    QComboBox combo;
+    combo.addItem(QStringLiteral("asset"));
+    combo.setStyleSheet(spacedCss);
+    QCOMPARE(combo.styleSheet(), spacedCss);
+}
+
+void ThemeTests::qrModulesAreCrisp()
+{
+    const QImage image = GUIUtil::MakeQrImage(QStringLiteral("XCoinQR"), 220, 1.0);
+    QVERIFY(!image.isNull());
+    QVERIFY(image.width() == image.height());
+    QCOMPARE(image.pixel(0, 0), qRgb(255, 255, 255));
+    QCOMPARE(image.pixel(image.width() - 1, image.height() - 1), qRgb(255, 255, 255));
+
+    int module = image.width();
+    bool sawDark = false;
+    for (int y = 0; y < image.height(); ++y) {
+        int run = 1;
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = image.pixel(x, y);
+            QVERIFY(pixel == qRgb(0, 0, 0) || pixel == qRgb(255, 255, 255));
+            if (pixel == qRgb(0, 0, 0))
+                sawDark = true;
+            if (x + 1 < image.width() && image.pixel(x + 1, y) == pixel) {
+                ++run;
+            } else {
+                module = qMin(module, run);
+                run = 1;
+            }
+        }
+    }
+    QVERIFY(sawDark);
+    QVERIFY(module >= 1);
+    QCOMPARE(image.width() % module, 0);
+    const int quiet = 4 * module;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < quiet; ++x) {
+            QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+            QCOMPARE(image.pixel(image.width() - 1 - x, y), qRgb(255, 255, 255));
+        }
+    }
+    for (int x = 0; x < image.width(); ++x) {
+        for (int y = 0; y < quiet; ++y) {
+            QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+            QCOMPARE(image.pixel(x, image.height() - 1 - y), qRgb(255, 255, 255));
+        }
+    }
+
+    for (int y = 0; y < image.height(); y += module) {
+        for (int x = 0; x < image.width(); x += module) {
+            const QRgb first = image.pixel(x, y);
+            for (int dy = 0; dy < module; ++dy) {
+                for (int dx = 0; dx < module; ++dx)
+                    QCOMPARE(image.pixel(x + dx, y + dy), first);
+            }
+        }
+    }
+}
+
+void ThemeTests::qrReceiveRequestHiDpi()
+{
+    const qreal dpr = 2.0;
+    const QImage qrImage = GUIUtil::MakeQrImage(QStringLiteral("XCoinReceiveRequest"), 300, dpr);
+    QVERIFY(!qrImage.isNull());
+    QCOMPARE(qrImage.devicePixelRatio(), dpr);
+
+    const int qrPx = qrImage.width();
+    QImage qrAddrImage(qrPx, qrPx + int(20 * dpr + 0.5), QImage::Format_RGB32);
+    qrAddrImage.fill(0xffffff);
+    QPainter painter(&qrAddrImage);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    painter.drawImage(QRectF(0, 0, qrPx, qrPx), qrImage);
+    painter.end();
+
+    int rightmost = -1;
+    int bottommost = -1;
+    int dark = 0;
+    for (int y = 0; y < qrPx; ++y) {
+        for (int x = 0; x < qrPx; ++x) {
+            if (qrAddrImage.pixel(x, y) != qRgb(0, 0, 0))
+                continue;
+            ++dark;
+            rightmost = qMax(rightmost, x);
+            bottommost = qMax(bottommost, y);
+        }
+    }
+    QVERIFY(dark > 0);
+    QVERIFY2(rightmost > qrPx * 3 / 4, "HiDPI QR was shrunk into the left half of the canvas");
+    QVERIFY2(bottommost > qrPx * 3 / 4, "HiDPI QR was shrunk into the top half of the canvas");
 }

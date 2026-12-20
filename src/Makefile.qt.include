@@ -293,7 +293,6 @@ RAVEN_QT_H = \
   qt/xreceive.h \
   qt/xsend.h \
   qt/xcoinsend.h \
-  qt/xpriceclient.h \
   qt/xrewardshare.h \
   qt/xrewarddividend.h \
   qt/xnodepage.h \
@@ -489,7 +488,6 @@ RAVEN_QT_WALLET_CPP = \
   qt/xreceive.cpp \
   qt/xsend.cpp \
   qt/xcoinsend.cpp \
-  qt/xpriceclient.cpp \
   qt/xtheme.cpp \
   qt/xrewardshare.cpp \
   qt/xrewarddividend.cpp \

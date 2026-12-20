@@ -71,7 +71,7 @@ QMainWindow::separator {
   height: 1px;
   background: @strong@;
 }
-QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit {
+QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QAbstractSpinBox, QComboBox, QDateEdit {
   background-color: @panel@;
   color: @text@;
   border: 1px solid @border@;
@@ -82,9 +82,23 @@ QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QDate
   selection-color: @selectText@;
 }
 QComboBox::drop-down {
+  subcontrol-origin: padding;
+  subcontrol-position: top right;
   border: none;
   width: 22px;
-  background: @panel@;
+  background: transparent;
+}
+QComboBox::down-arrow {
+  image: url("@comboDown@");
+  width: 12px;
+  height: 8px;
+}
+QComboBox QLineEdit {
+  background: transparent;
+  border: none;
+  padding: 0px 2px;
+  margin: 0px;
+  min-height: 0px;
 }
 QComboBox QAbstractItemView {
   background-color: @bg@;
@@ -98,8 +112,26 @@ QComboBox QAbstractItemView::item {
   min-height: 28px;
   padding: 6px 12px;
 }
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {
-  border: 1px solid @strong@;
+QAbstractSpinBox {
+  padding-right: 18px;
+}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+  background: transparent;
+  border: none;
+  width: 16px;
+}
+QAbstractSpinBox::up-arrow {
+  image: url("@spinUp@");
+  width: 10px;
+  height: 6px;
+}
+QAbstractSpinBox::down-arrow {
+  image: url("@spinDown@");
+  width: 10px;
+  height: 6px;
+}
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QAbstractSpinBox:focus, QDateEdit:focus {
+  border: 1px solid @fieldFocus@;
 }
 QPushButton {
   background-color: @bg@;
@@ -159,6 +191,41 @@ QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {
   background: @select@;
   color: @selectText@;
 }
+QTreeView::indicator, QTreeWidget::indicator {
+  width: 16px;
+  height: 16px;
+  border: 1px solid @strong@;
+  border-radius: 4px;
+  background: @panel@;
+}
+QTreeView::indicator:unchecked, QTreeWidget::indicator:unchecked {
+  image: url("@treeOff@");
+}
+QTreeView::indicator:unchecked:hover, QTreeWidget::indicator:unchecked:hover {
+  image: url("@treeOffHover@");
+}
+QTreeView::indicator:checked, QTreeWidget::indicator:checked {
+  image: url("@treeOn@");
+}
+QTreeView::indicator:checked:hover, QTreeWidget::indicator:checked:hover {
+  image: url("@treeOnHover@");
+}
+QTreeView::indicator:indeterminate, QTreeWidget::indicator:indeterminate {
+  image: url("@treePartial@");
+}
+QTreeView::indicator:indeterminate:hover, QTreeWidget::indicator:indeterminate:hover {
+  image: url("@treePartialHover@");
+}
+QTreeView::indicator:disabled, QTreeWidget::indicator:disabled {
+  image: url("@treeOffDisabled@");
+  border-color: @disabled@;
+}
+QTreeView::indicator:checked:disabled, QTreeWidget::indicator:checked:disabled {
+  image: url("@treeOnDisabled@");
+}
+QTreeView::indicator:indeterminate:disabled, QTreeWidget::indicator:indeterminate:disabled {
+  image: url("@treePartialDisabled@");
+}
 QScrollBar:vertical {
   background: @bg@;
   width: 10px;
@@ -192,6 +259,7 @@ QScrollBar::add-line, QScrollBar::sub-line {
 QCheckBox, QRadioButton {
   color: @text@;
   spacing: 8px;
+  background: transparent;
 }
 QRadioButton::indicator, QCheckBox::indicator {
   width: 16px;
@@ -214,8 +282,10 @@ QCheckBox::indicator:checked {
 }
 QGroupBox {
   border: 1px solid @borderSoft@;
+  border-radius: 12px;
   margin-top: 12px;
   color: @text@;
+  background: transparent;
 }
 QGroupBox::title {
   subcontrol-origin: margin;
@@ -237,4 +307,5 @@ QProgressBar::chunk {
 }
 QLabel {
   color: @text@;
+  background: transparent;
 }

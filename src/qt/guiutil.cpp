@@ -5,6 +5,10 @@
 
 #include "guiutil.h"
 
+#if defined(HAVE_CONFIG_H)
+#include "config/raven-config.h"
+#endif
+
 #include "ravenaddressvalidator.h"
 #include "ravenunits.h"
 #include "qvalidatedlineedit.h"
@@ -97,6 +101,7 @@ extern double NSAppKitVersionNumber;
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
+#include <QImage>
 #include <QLabel>
 #include <QPropertyAnimation>
 #include <QTimer>
@@ -104,6 +109,10 @@ extern double NSAppKitVersionNumber;
 #include "guiconstants.h"
 #include "platformstyle.h"
 #include "xtheme.h"
+
+#ifdef USE_QRCODE
+#include <qrencode.h>
+#endif
 
 namespace GUIUtil {
 
@@ -1514,6 +1523,48 @@ void PulseWidget(QWidget* widget)
         widget->setGraphicsEffect(nullptr);
     });
     anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+QImage MakeQrImage(const QString& payload, int targetPx, qreal dpr)
+{
+#ifdef USE_QRCODE
+    if (payload.isEmpty() || targetPx <= 0)
+        return QImage();
+    if (dpr < 1.0)
+        dpr = 1.0;
+    QRcode* code = QRcode_encodeString(payload.toUtf8().constData(), 0, QR_ECLEVEL_H, QR_MODE_8, 1);
+    if (!code)
+        return QImage();
+    const int quiet = 4;
+    const int modules = code->width + quiet * 2;
+    const int pixelTarget = qMax(1, int(targetPx * dpr + 0.5));
+    const int scale = qMax(1, pixelTarget / modules);
+    QImage image(modules * scale, modules * scale, QImage::Format_RGB32);
+    image.fill(0xffffffff);
+    unsigned char* p = code->data;
+    for (int y = 0; y < code->width; ++y) {
+        for (int x = 0; x < code->width; ++x) {
+            if (*p & 1) {
+                const int left = (x + quiet) * scale;
+                const int top = (y + quiet) * scale;
+                for (int dy = 0; dy < scale; ++dy) {
+                    QRgb* line = reinterpret_cast<QRgb*>(image.scanLine(top + dy));
+                    for (int dx = 0; dx < scale; ++dx)
+                        line[left + dx] = 0xff000000;
+                }
+            }
+            ++p;
+        }
+    }
+    QRcode_free(code);
+    image.setDevicePixelRatio(dpr);
+    return image;
+#else
+    Q_UNUSED(payload);
+    Q_UNUSED(targetPx);
+    Q_UNUSED(dpr);
+    return QImage();
+#endif
 }
 
 void styleDarkProgressDialog(QProgressDialog* dialog)

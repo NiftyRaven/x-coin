@@ -14,20 +14,19 @@
 
 #include <QClipboard>
 #include <QDrag>
+#include <QImage>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
+#include <QRectF>
 #if QT_VERSION < 0x050000
 #include <QUrl>
 #endif
 
 #if defined(HAVE_CONFIG_H)
 #include "config/raven-config.h" /* for USE_QRCODE */
-#endif
-
-#ifdef USE_QRCODE
-#include <qrencode.h>
 #endif
 
 QRImageWidget::QRImageWidget(QWidget *parent):
@@ -166,36 +165,28 @@ void ReceiveRequestDialog::update()
         {
             ui->lblQRCode->setText(tr("Resulting URI too long, try to reduce the text for label / message."));
         } else {
-            QRcode *code = QRcode_encodeString(uri.toUtf8().constData(), 0, QR_ECLEVEL_L, QR_MODE_8, 1);
-            if (!code)
+            const qreal dpr = ui->lblQRCode->devicePixelRatioF();
+            const QImage qrImage = GUIUtil::MakeQrImage(uri, QR_IMAGE_SIZE, dpr);
+            if (qrImage.isNull())
             {
                 ui->lblQRCode->setText(tr("Error encoding URI into QR Code."));
                 return;
             }
-            QImage qrImage = QImage(code->width + 8, code->width + 8, QImage::Format_RGB32);
-            qrImage.fill(0xffffff);
-            unsigned char *p = code->data;
-            for (int y = 0; y < code->width; y++)
-            {
-                for (int x = 0; x < code->width; x++)
-                {
-                    qrImage.setPixel(x + 4, y + 4, ((*p & 1) ? 0x0 : 0xffffff));
-                    p++;
-                }
-            }
-            QRcode_free(code);
 
-            QImage qrAddrImage = QImage(QR_IMAGE_SIZE, QR_IMAGE_SIZE+20, QImage::Format_RGB32);
+            const int qrPx = qrImage.width();
+            QImage qrAddrImage = QImage(qrPx, qrPx + int(20 * dpr + 0.5), QImage::Format_RGB32);
             qrAddrImage.fill(0xffffff);
             QPainter painter(&qrAddrImage);
-            painter.drawImage(0, 0, qrImage.scaled(QR_IMAGE_SIZE, QR_IMAGE_SIZE));
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            painter.drawImage(QRectF(0, 0, qrPx, qrPx), qrImage);
             QFont font = GUIUtil::fixedPitchFont();
-            font.setPixelSize(12);
+            font.setPixelSize(int(12 * dpr + 0.5));
             painter.setFont(font);
             QRect paddedRect = qrAddrImage.rect();
-            paddedRect.setHeight(QR_IMAGE_SIZE+12);
+            paddedRect.setHeight(qrPx + int(12 * dpr + 0.5));
             painter.drawText(paddedRect, Qt::AlignBottom|Qt::AlignCenter, info.address);
             painter.end();
+            qrAddrImage.setDevicePixelRatio(dpr);
 
             ui->lblQRCode->setPixmap(QPixmap::fromImage(qrAddrImage));
             ui->btnSaveAs->setEnabled(true);

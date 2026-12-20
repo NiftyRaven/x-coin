@@ -4,13 +4,18 @@
 
 #include "xtheme.h"
 
+#include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPen>
 #include <QRadialGradient>
 #include <QPalette>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QWidget>
 
 #include <vector>
@@ -728,6 +733,99 @@ QString Substitute(const QString& in)
     return out;
 }
 
+QString StyleCacheDir()
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (dir.isEmpty())
+        dir = QDir::tempPath() + QStringLiteral("/xcoin-qt");
+    dir += QStringLiteral("/style");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString CssFileUrl(const QString& path)
+{
+    QString out = path;
+    out.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return out;
+}
+
+QString SaveStyleImage(const QString& name, const QImage& image)
+{
+    static QHash<QString, QString> cached;
+    const QString key = XThemeId() + QLatin1Char('-') + name;
+    if (cached.contains(key) && QFile::exists(cached.value(key)))
+        return CssFileUrl(cached.value(key));
+    const QString path = StyleCacheDir() + QLatin1Char('/') + key + QStringLiteral(".png");
+    image.save(path, "PNG");
+    cached.insert(key, path);
+    return CssFileUrl(path);
+}
+
+QImage PaintChevron(const QColor& color, bool down)
+{
+    QImage img(12, 8, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (down) {
+        painter.drawLine(QPointF(1.5, 2.0), QPointF(6.0, 6.0));
+        painter.drawLine(QPointF(6.0, 6.0), QPointF(10.5, 2.0));
+    } else {
+        painter.drawLine(QPointF(1.5, 6.0), QPointF(6.0, 2.0));
+        painter.drawLine(QPointF(6.0, 2.0), QPointF(10.5, 6.0));
+    }
+    return img;
+}
+
+QImage PaintCheck(const QColor& border, const QColor& fill, const QColor& mark, int state)
+{
+    QImage img(16, 16, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(0.5, 0.5, 15.0, 15.0), 4.0, 4.0);
+    painter.fillPath(path, fill);
+    painter.setPen(QPen(border, 1.2));
+    painter.drawPath(path);
+    if (state == 1) {
+        painter.setPen(QPen(mark, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawLine(QPointF(3.5, 8.2), QPointF(6.6, 11.4));
+        painter.drawLine(QPointF(6.6, 11.4), QPointF(12.4, 4.6));
+    } else if (state == 2) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(mark);
+        painter.drawRoundedRect(QRectF(4.0, 7.0, 8.0, 2.0), 1.0, 1.0);
+    }
+    return img;
+}
+
+QString ApplyStyleImages(QString css)
+{
+    const QColor ink = XThemeColor("text");
+    const QColor muted = XThemeColor("muted");
+    const QColor disabled = XThemeColor("disabled");
+    const QColor panel = XThemeColor("panel");
+    const QColor fill = XThemeColor("fill");
+    const QColor onFill = XThemeColor("textOn");
+    const QColor strong = XThemeColor("strong");
+    css.replace(QStringLiteral("@comboDown@"), SaveStyleImage(QStringLiteral("combo-down"), PaintChevron(ink, true)));
+    css.replace(QStringLiteral("@spinUp@"), SaveStyleImage(QStringLiteral("spin-up"), PaintChevron(ink, false)));
+    css.replace(QStringLiteral("@spinDown@"), SaveStyleImage(QStringLiteral("spin-down"), PaintChevron(ink, true)));
+    css.replace(QStringLiteral("@treeOff@"), SaveStyleImage(QStringLiteral("tree-off"), PaintCheck(strong, panel, onFill, 0)));
+    css.replace(QStringLiteral("@treeOffHover@"), SaveStyleImage(QStringLiteral("tree-off-hover"), PaintCheck(ink, panel, onFill, 0)));
+    css.replace(QStringLiteral("@treeOn@"), SaveStyleImage(QStringLiteral("tree-on"), PaintCheck(strong, fill, onFill, 1)));
+    css.replace(QStringLiteral("@treeOnHover@"), SaveStyleImage(QStringLiteral("tree-on-hover"), PaintCheck(ink, fill, onFill, 1)));
+    css.replace(QStringLiteral("@treePartial@"), SaveStyleImage(QStringLiteral("tree-partial"), PaintCheck(strong, fill, onFill, 2)));
+    css.replace(QStringLiteral("@treePartialHover@"), SaveStyleImage(QStringLiteral("tree-partial-hover"), PaintCheck(ink, fill, onFill, 2)));
+    css.replace(QStringLiteral("@treeOffDisabled@"), SaveStyleImage(QStringLiteral("tree-off-disabled"), PaintCheck(disabled, panel, muted, 0)));
+    css.replace(QStringLiteral("@treeOnDisabled@"), SaveStyleImage(QStringLiteral("tree-on-disabled"), PaintCheck(disabled, muted, panel, 1)));
+    css.replace(QStringLiteral("@treePartialDisabled@"), SaveStyleImage(QStringLiteral("tree-partial-disabled"), PaintCheck(disabled, muted, panel, 2)));
+    return css;
+}
+
 const char* kNavPages[] = {
     "home", "receive", "send", "activity",
     "create", "transfer", "manage", "swap",
@@ -874,7 +972,7 @@ QString XAppStyleSheet()
     if (!file.open(QFile::ReadOnly))
         return QString();
     const QString raw = QString::fromUtf8(file.readAll());
-    return base ? raw : Substitute(raw);
+    return ApplyStyleImages(Substitute(raw));
 }
 
 QString XPageStyleSheet()
@@ -883,12 +981,12 @@ QString XPageStyleSheet()
     QFile file(base ? QStringLiteral(":/darkstyle/basexpages") : QStringLiteral(":/darkstyle/xpages"));
     if (file.open(QFile::ReadOnly)) {
         const QString raw = QString::fromUtf8(file.readAll());
-        return base ? raw : Substitute(raw);
+        return ApplyStyleImages(Substitute(raw));
     }
-    return Substitute(QString::fromLatin1(
+    return ApplyStyleImages(Substitute(QString::fromLatin1(
         "QWidget { background: @bg@; color: @text@; }"
         "QPushButton#xprimary { background: @fill@; color: @textOn@; border: none; padding: 10px 22px; font-weight: 700; }"
-        "QLineEdit, QComboBox, QPlainTextEdit { background: @panel@; color: @text@; border: 1px solid @strong@; }"));
+        "QLineEdit, QComboBox, QPlainTextEdit { background: @panel@; color: @text@; border: 1px solid @strong@; }")));
 }
 
 void ApplyXPageTheme(QWidget* widget)
