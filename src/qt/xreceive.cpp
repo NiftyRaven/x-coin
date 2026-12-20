@@ -149,6 +149,8 @@ XReceive::XReceive(WalletView* walletViewIn, QWidget* parent)
 void XReceive::applyTheme()
 {
     ApplyXPageTheme(this);
+    if (!currentAddress.isEmpty())
+        setQr(currentAddress);
 }
 
 void XReceive::setWalletModel(WalletModel* model)

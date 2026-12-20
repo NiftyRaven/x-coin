@@ -5,6 +5,10 @@
 #ifndef RAVEN_QT_TEST_THEMETESTS_H
 #define RAVEN_QT_TEST_THEMETESTS_H
 
+#if defined(HAVE_CONFIG_H)
+#include "config/raven-config.h"
+#endif
+
 #include <QObject>
 
 class ThemeTests : public QObject
@@ -20,8 +24,11 @@ private Q_SLOTS:
     void restoresNavPage();
     void navSectionsStartExpanded();
     void styleChrome();
+#ifdef USE_QRCODE
     void qrModulesAreCrisp();
     void qrReceiveRequestHiDpi();
+    void qrLogoOverlay();
+#endif
 };
 
 #endif

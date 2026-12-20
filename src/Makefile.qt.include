@@ -319,6 +319,8 @@ RES_ICONS = \
   qt/res/icons/xcoin_testnet.ico \
   qt/res/icons/xcoin.png \
   qt/res/icons/xferlogo.png \
+  qt/res/icons/lampy-logo.png \
+  qt/res/icons/corvus-logo.png \
   qt/res/icons/chevron.png \
   qt/res/icons/clock1.png \
   qt/res/icons/clock2.png \

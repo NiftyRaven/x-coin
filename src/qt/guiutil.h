@@ -303,7 +303,8 @@ namespace GUIUtil
     bool HasPixmap(const QLabel* label);
     QImage GetImage(const QLabel* label);
 
-    /** Crisp QR with high error correction, integer module scale, and a 4-module quiet zone. */
+    /** Crisp QR with high error correction, integer module scale, a 4-module quiet zone,
+     *  and the active theme logo on a white plate no larger than 20% of the data area. */
     QImage MakeQrImage(const QString& payload, int targetPx, qreal dpr = 1.0);
 
     /** Home / My node: Master Seed Node vs public peers. Empty if nSeed+nPublic==0. */

@@ -4,8 +4,16 @@
 
 #include "themetests.h"
 
+#if defined(HAVE_CONFIG_H)
+#include "config/raven-config.h"
+#endif
+
 #include "guiutil.h"
 #include "xtheme.h"
+
+#ifdef USE_QRCODE
+#include <qrencode.h>
+#endif
 
 #include <QColor>
 #include <QComboBox>
@@ -256,6 +264,29 @@ void ThemeTests::logos()
     QVERIFY(brand.height() <= 88);
     QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/nifty_logo"));
 
+    const QImage lampyLogo(QStringLiteral(":/icons/lampy-logo"));
+    const QImage corvusLogo(QStringLiteral(":/icons/corvus-logo"));
+    QVERIFY(!lampyLogo.isNull());
+    QVERIFY(!corvusLogo.isNull());
+    QCOMPARE(lampyLogo.width(), 512);
+    QCOMPARE(lampyLogo.height(), 512);
+    QCOMPARE(corvusLogo.width(), 512);
+    QCOMPARE(corvusLogo.height(), 512);
+
+    XThemeUse(QStringLiteral("lampy"));
+    QCOMPARE(XBrandLogoPath(), QStringLiteral(":/icons/lampy-logo"));
+    QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/lampy-logo"));
+    QVERIFY(!XBrandLogoPixmap().isNull());
+    QVERIFY(XBrandLogoPixmap().height() <= 88);
+    QVERIFY(!XHeroLogoPixmap().isNull());
+
+    XThemeUse(QStringLiteral("corvus"));
+    QCOMPARE(XBrandLogoPath(), QStringLiteral(":/icons/corvus-logo"));
+    QCOMPARE(XHeroLogoPath(), QStringLiteral(":/icons/corvus-logo"));
+    QVERIFY(!XBrandLogoPixmap().isNull());
+    QVERIFY(XBrandLogoPixmap().height() <= 88);
+    QVERIFY(!XHeroLogoPixmap().isNull());
+
     const char* plateThemes[] = {"light", "dracula", "nord", "solarized", "gruvbox", "ocean", "redblack"};
     for (const char* id : plateThemes) {
         XThemeUse(QLatin1String(id));
@@ -316,7 +347,9 @@ void ThemeTests::readableContrast()
     ThemeGuard guard;
     Q_INIT_RESOURCE(raven);
     const QRegularExpression hex(QStringLiteral("#[0-9A-Fa-f]{6}"));
-    QVERIFY(XThemeCount() >= 9);
+    QVERIFY(XThemeCount() >= 11);
+    QVERIFY(XThemeKnown(QStringLiteral("lampy")));
+    QVERIFY(XThemeKnown(QStringLiteral("corvus")));
     for (int i = 0; i < XThemeCount(); ++i) {
         XThemeUse(XThemeIdAt(i));
         QVERIFY(!XThemeLabelAt(i).isEmpty());
@@ -439,7 +472,7 @@ void ThemeTests::styleChrome()
 {
     ThemeGuard guard;
     Q_INIT_RESOURCE(raven);
-    QVERIFY(XThemeCount() >= 9);
+    QVERIFY(XThemeCount() >= 11);
     for (int i = 0; i < XThemeCount(); ++i) {
         XThemeUse(XThemeIdAt(i));
         const QString app = XAppStyleSheet();
@@ -490,35 +523,64 @@ void ThemeTests::styleChrome()
     QCOMPARE(combo.styleSheet(), spacedCss);
 }
 
+#ifdef USE_QRCODE
+static int QrModuleSize(const QImage& image)
+{
+    int firstDark = -1;
+    for (int x = 0; x < image.width(); ++x) {
+        if (image.pixel(x, 0) == qRgb(0, 0, 0))
+            return 0;
+        if (firstDark < 0) {
+            for (int y = 0; y < image.height(); ++y) {
+                if (image.pixel(x, y) == qRgb(0, 0, 0)) {
+                    firstDark = x;
+                    break;
+                }
+            }
+        }
+    }
+    if (firstDark <= 0)
+        return 0;
+    return firstDark / 4;
+}
+
+static bool QrPixelInOverlay(int x, int y, int width, int dataPx)
+{
+    const int plate = dataPx * 20 / 100;
+    const int x0 = (width - plate) / 2;
+    const int y0 = (width - plate) / 2;
+    return x >= x0 && y >= y0 && x < x0 + plate && y < y0 + plate;
+}
+
 void ThemeTests::qrModulesAreCrisp()
 {
+    Q_INIT_RESOURCE(raven);
     const QImage image = GUIUtil::MakeQrImage(QStringLiteral("XCoinQR"), 220, 1.0);
     QVERIFY(!image.isNull());
     QVERIFY(image.width() == image.height());
     QCOMPARE(image.pixel(0, 0), qRgb(255, 255, 255));
     QCOMPARE(image.pixel(image.width() - 1, image.height() - 1), qRgb(255, 255, 255));
 
-    int module = image.width();
+    const int module = QrModuleSize(image);
+    QVERIFY(module >= 1);
+    QCOMPARE(image.width() % module, 0);
+    const int quiet = 4 * module;
+    const int dataPx = image.width() - 2 * quiet;
+    QVERIFY(dataPx > 0);
+
     bool sawDark = false;
     for (int y = 0; y < image.height(); ++y) {
-        int run = 1;
         for (int x = 0; x < image.width(); ++x) {
+            if (QrPixelInOverlay(x, y, image.width(), dataPx))
+                continue;
             const QRgb pixel = image.pixel(x, y);
             QVERIFY(pixel == qRgb(0, 0, 0) || pixel == qRgb(255, 255, 255));
             if (pixel == qRgb(0, 0, 0))
                 sawDark = true;
-            if (x + 1 < image.width() && image.pixel(x + 1, y) == pixel) {
-                ++run;
-            } else {
-                module = qMin(module, run);
-                run = 1;
-            }
         }
     }
     QVERIFY(sawDark);
-    QVERIFY(module >= 1);
-    QCOMPARE(image.width() % module, 0);
-    const int quiet = 4 * module;
+
     for (int y = 0; y < image.height(); ++y) {
         for (int x = 0; x < quiet; ++x) {
             QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
@@ -534,10 +596,16 @@ void ThemeTests::qrModulesAreCrisp()
 
     for (int y = 0; y < image.height(); y += module) {
         for (int x = 0; x < image.width(); x += module) {
+            if (QrPixelInOverlay(x, y, image.width(), dataPx))
+                continue;
             const QRgb first = image.pixel(x, y);
+            QVERIFY(first == qRgb(0, 0, 0) || first == qRgb(255, 255, 255));
             for (int dy = 0; dy < module; ++dy) {
-                for (int dx = 0; dx < module; ++dx)
+                for (int dx = 0; dx < module; ++dx) {
+                    if (QrPixelInOverlay(x + dx, y + dy, image.width(), dataPx))
+                        continue;
                     QCOMPARE(image.pixel(x + dx, y + dy), first);
+                }
             }
         }
     }
@@ -545,6 +613,7 @@ void ThemeTests::qrModulesAreCrisp()
 
 void ThemeTests::qrReceiveRequestHiDpi()
 {
+    Q_INIT_RESOURCE(raven);
     const qreal dpr = 2.0;
     const QImage qrImage = GUIUtil::MakeQrImage(QStringLiteral("XCoinReceiveRequest"), 300, dpr);
     QVERIFY(!qrImage.isNull());
@@ -574,3 +643,123 @@ void ThemeTests::qrReceiveRequestHiDpi()
     QVERIFY2(rightmost > qrPx * 3 / 4, "HiDPI QR was shrunk into the left half of the canvas");
     QVERIFY2(bottommost > qrPx * 3 / 4, "HiDPI QR was shrunk into the top half of the canvas");
 }
+
+static QImage RenderPlainQr(const QString& payload, int targetPx, qreal dpr)
+{
+    QRcode* code = QRcode_encodeString(payload.toUtf8().constData(), 0, QR_ECLEVEL_H, QR_MODE_8, 1);
+    if (!code)
+        return QImage();
+    const int quiet = 4;
+    const int modules = code->width + quiet * 2;
+    const int pixelTarget = qMax(1, int(targetPx * dpr + 0.5));
+    const int scale = qMax(1, pixelTarget / modules);
+    QImage image(modules * scale, modules * scale, QImage::Format_RGB32);
+    image.fill(0xffffffff);
+    unsigned char* p = code->data;
+    for (int y = 0; y < code->width; ++y) {
+        for (int x = 0; x < code->width; ++x) {
+            if (*p & 1) {
+                const int left = (x + quiet) * scale;
+                const int top = (y + quiet) * scale;
+                for (int dy = 0; dy < scale; ++dy) {
+                    QRgb* line = reinterpret_cast<QRgb*>(image.scanLine(top + dy));
+                    for (int dx = 0; dx < scale; ++dx)
+                        line[left + dx] = 0xff000000;
+                }
+            }
+            ++p;
+        }
+    }
+    QRcode_free(code);
+    return image;
+}
+
+static void CheckFinder(const QImage& image, int originX, int originY, int module)
+{
+    for (int my = 0; my < 7; ++my) {
+        for (int mx = 0; mx < 7; ++mx) {
+            const bool dark = mx == 0 || my == 0 || mx == 6 || my == 6 || (mx >= 2 && mx <= 4 && my >= 2 && my <= 4);
+            const QRgb expect = dark ? qRgb(0, 0, 0) : qRgb(255, 255, 255);
+            QCOMPARE(image.pixel(originX + mx * module + module / 2, originY + my * module + module / 2), expect);
+        }
+    }
+}
+
+void ThemeTests::qrLogoOverlay()
+{
+    ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
+    const char* themes[] = {"default", "nifty", "lampy", "corvus"};
+    const qreal dprs[] = {1.0, 2.0};
+    for (const char* id : themes) {
+        XThemeUse(QLatin1String(id));
+        QVERIFY2(!XHeroLogoPixmap().isNull(), id);
+        for (qreal dpr : dprs) {
+            const QString payload = QStringLiteral("XCoinThemeQrLogo");
+            const int targetPx = 240;
+            const QImage image = GUIUtil::MakeQrImage(payload, targetPx, dpr);
+            const QImage plain = RenderPlainQr(payload, targetPx, dpr);
+            QVERIFY2(!image.isNull() && !plain.isNull(), id);
+            QCOMPARE(image.size(), plain.size());
+            QCOMPARE(image.devicePixelRatio(), dpr);
+
+            const int module = QrModuleSize(plain);
+            QVERIFY(module >= 1);
+            const int quiet = 4 * module;
+            const int dataPx = image.width() - 2 * quiet;
+            QVERIFY(dataPx > 0);
+
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < quiet; ++x) {
+                    QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+                    QCOMPARE(image.pixel(image.width() - 1 - x, y), qRgb(255, 255, 255));
+                }
+            }
+            for (int x = 0; x < image.width(); ++x) {
+                for (int y = 0; y < quiet; ++y) {
+                    QCOMPARE(image.pixel(x, y), qRgb(255, 255, 255));
+                    QCOMPARE(image.pixel(x, image.height() - 1 - y), qRgb(255, 255, 255));
+                }
+            }
+
+            CheckFinder(image, quiet, quiet, module);
+            CheckFinder(image, quiet + dataPx - 7 * module, quiet, module);
+            CheckFinder(image, quiet, quiet + dataPx - 7 * module, module);
+
+            int minX = image.width();
+            int minY = image.height();
+            int maxX = -1;
+            int maxY = -1;
+            int changed = 0;
+            bool sawLogo = false;
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    if (image.pixel(x, y) == plain.pixel(x, y))
+                        continue;
+                    ++changed;
+                    minX = qMin(minX, x);
+                    minY = qMin(minY, y);
+                    maxX = qMax(maxX, x);
+                    maxY = qMax(maxY, y);
+                    if (image.pixel(x, y) != qRgb(0, 0, 0) && image.pixel(x, y) != qRgb(255, 255, 255))
+                        sawLogo = true;
+                }
+            }
+            QVERIFY2(changed > 0, id);
+            QVERIFY2(sawLogo, id);
+            const int overlayW = maxX - minX + 1;
+            const int overlayH = maxY - minY + 1;
+            QVERIFY2(overlayW <= dataPx * 20 / 100, id);
+            QVERIFY2(overlayH <= dataPx * 20 / 100, id);
+            QVERIFY2(minX >= quiet && minY >= quiet, id);
+            QVERIFY2(maxX < quiet + dataPx && maxY < quiet + dataPx, id);
+            QVERIFY(qAbs((minX + maxX) / 2 - image.width() / 2) <= module);
+            QVERIFY(qAbs((minY + maxY) / 2 - image.height() / 2) <= module);
+
+            const int cx = image.width() / 2;
+            const int cy = image.height() / 2;
+            QCOMPARE(image.pixel(cx - overlayW / 2 + 1, cy), qRgb(255, 255, 255));
+        }
+    }
+}
+#endif
