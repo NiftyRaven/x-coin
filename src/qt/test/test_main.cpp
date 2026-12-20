@@ -14,6 +14,7 @@
 #include "compattests.h"
 #include "shortcuttests.h"
 #include "themetests.h"
+#include "lotterychartstests.h"
 
 #ifdef ENABLE_WALLET
 #include "paymentservertests.h"
@@ -68,6 +69,9 @@ int main(int argc, char *argv[])
             return 1;
         ThemeTests themeTests;
         if (QTest::qExec(&themeTests) != 0)
+            return 1;
+        LotteryChartsTests lotteryChartsTests;
+        if (QTest::qExec(&lotteryChartsTests) != 0)
             return 1;
     }
 
