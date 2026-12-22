@@ -44,17 +44,23 @@ class IndexDisconnectTest(RavenTestFramework):
 
     def run_test(self):
         node = self.nodes[0]
-        node.generate(432)
+        # X Coin: assets are active from genesis. Stay below the regtest open-lottery height (120): above it this
+        # node brings an invalidated block back on restart, which would hide what the restart below checks.
+        node.generate(110)
         self.test_spent_index_asset_transfer()
         self.test_address_index_p2pk()
 
     def test_spent_index_asset_transfer(self):
         self.log.info("Spent index rows of an asset transfer are erased on disconnect")
         node = self.nodes[0]
-        node.issue("RIPKEY", 1000)
+        # X Coin: users can't issue roots; use a sub-asset of the node's identity root (-xoauthmock on regtest)
+        root = node.linkxaccount()["asset"]
+        node.generate(1)
+        asset = root + "/RIPKEY"
+        node.issue(asset, 1000)
         node.generate(1)
 
-        txid = node.transfer("RIPKEY", 7, node.getnewaddress())[0]
+        txid = node.transfer(asset, 7, node.getnewaddress())[0]
         block = node.generate(1)[0]
         height = node.getblockcount()
         inputs = self.spent_inputs(txid)
