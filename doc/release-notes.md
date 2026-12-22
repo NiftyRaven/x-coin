@@ -78,9 +78,6 @@ first transaction they saw (older releases, or `-mempoolreplacement=0`) accept t
 - Mempools accept replacements of transactions that signal (`-mempoolreplacement`, default now `1`; `0` keeps the
   first transaction seen, as before). A replacement
   pays a higher absolute fee than everything it evicts, a higher fee rate, and its own relay on top.
-- A transaction that doesn't signal itself is replaceable when an unconfirmed ancestor of it signals (BIP 125's
-  inheritance). Earlier releases with `-mempoolreplacement=1` checked only the transaction itself, as Bitcoin Core
-  did (CVE-2021-31876).
 - Assets: the mempool holds one transaction per asset name being issued, per asset being reissued, per (qualifier,
   address) tag change and per global freeze of a restricted asset. A replacement may take such a place only with the
   same operation on the same asset, name or address (otherwise `replacement-changes-asset-operation`); it may also

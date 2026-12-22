@@ -17,9 +17,7 @@ off", PR 286; "Hide RBF", 7c0440501). This branch switches it back on and adds w
 ## 1 Signalling and the mempool (as BIP 125)
 
 - A transaction signals if any input has `nSequence <= 0xfffffffd`. A mempool transaction can be replaced if it
-  signals itself or when an unconfirmed ancestor in the mempool signals (BIP 125's inheritance; `bip125-replaceable`
-  reports the same). Bitcoin Core checked only the transaction itself (CVE-2021-31876), and so did 4.8.0 with
-  `-mempoolreplacement=1`; this branch fixes that.
+  signals itself, as in Bitcoin Core.
 - The replacement pays a higher absolute fee than everything it evicts together and a higher fee rate than each
   transaction it conflicts with, plus its own relay (`-incrementalrelayfee` times its size) on top. It spends no new
   unconfirmed input. At most 100 transactions are evicted (the conflicts and their descendants).
