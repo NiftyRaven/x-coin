@@ -77,14 +77,15 @@ class MessagingInitTest(RavenTestFramework):
     def run_test(self):
         node = self.nodes[0]
         node.generate(432)
-        node.issue("INITRACE")
+        # X Coin: a user's only root is the identity root of its signed-in X account (-xoauthmock on regtest).
+        root = node.linkxaccount()["asset"]
         node.generate(1)
-        node.issue("INITRACE~CHANNEL")
+        node.issue(root + "~CHANNEL")
         node.generate(1)
         before = sorted(node.viewallmessagechannels())
         self.log.info("Subscribed while connecting blocks: %s" % before)
-        assert "INITRACE!" in before
-        assert "INITRACE~CHANNEL" in before
+        assert root + "!" in before
+        assert root + "~CHANNEL" in before
 
         self.log.info("While the scan runs, calls get the warm-up error; the first answer has every channel")
         self.restart_without_messages(4000)
