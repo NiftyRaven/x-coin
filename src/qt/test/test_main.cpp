@@ -14,6 +14,7 @@
 #include "compattests.h"
 #include "shortcuttests.h"
 #include "themetests.h"
+#include "assetviewtests.h"
 #include "lotterychartstests.h"
 
 #ifdef ENABLE_WALLET
@@ -103,6 +104,11 @@ int main(int argc, char *argv[])
 
     SSL_library_init();
 
+    // Asset and transaction views without a wallet (they read the chain's unit)
+    AssetViewTests assetViewTests;
+    if (QTest::qExec(&assetViewTests) != 0) {
+        fInvalid = true;
+    }
     URITests test1;
     if (QTest::qExec(&test1) != 0)
     {
