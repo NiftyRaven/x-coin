@@ -1220,6 +1220,10 @@ public:
 
     /* Generates a new HD seed (will not be activated) */
     CPubKey GenerateNewSeed();
+    /** Write the BIP39 words, seed and passphrase of hdChain to the database (unencrypted wallets). */
+    bool WriteBip39Data();
+    /** For an unencrypted BIP44 wallet without its BIP39 seed: compute it from the saved words, or make new words. */
+    bool CompleteBip39Data(bool& fNewWords);
     
     /* Derives a new HD seed (will not be activated) */
     CPubKey DeriveNewSeed(const CKey& key);
