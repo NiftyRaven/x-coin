@@ -14,6 +14,12 @@ class RemoveWatchOnlyTest(RavenTestFramework):
         self.setup_clean_chain = True
         self.num_nodes = 2
 
+    def watched_balance(self):
+        # X Coin: the watcher holds a lottery seat too, so its own balance grows with draw winnings; count only the
+        # watch-only part.
+        node = self.nodes[0]
+        return node.getbalance("*", 1, True) - node.getbalance("*", 1, False)
+
     def watched(self, address):
         return self.nodes[0].validateaddress(address)["iswatchonly"]
 
@@ -29,24 +35,24 @@ class RemoveWatchOnlyTest(RavenTestFramework):
         owner.generate(1)
         self.sync_all()
         assert self.watched(address)
-        assert_equal(watcher.getbalance("*", 1, True), 5)
+        assert_equal(self.watched_balance(), 5)
         assert_equal(watcher.getaccount(address), "watched")
         watcher.removewatchonly(address)
         assert not self.watched(address)
-        assert_equal(watcher.getbalance("*", 1, True), 0)
-        assert_equal(watcher.listunspent(), [])
+        assert_equal(self.watched_balance(), 0)
+        assert_equal(watcher.listunspent(0, 9999999, [address]), [])
         assert address not in watcher.getaddressesbyaccount("watched")
         assert_raises_rpc_error(-4, "Address is not watch-only", watcher.removewatchonly, address)
 
         self.log.info("It stays removed after a restart")
         self.restart_node(0)
         assert not self.watched(address)
-        assert_equal(watcher.getbalance("*", 1, True), 0)
+        assert_equal(self.watched_balance(), 0)
 
         self.log.info("It can be imported again")
         watcher.importaddress(address)
         assert self.watched(address)
-        assert_equal(watcher.getbalance("*", 1, True), 5)
+        assert_equal(self.watched_balance(), 5)
         watcher.removewatchonly(address)
 
         self.log.info("A public key adds two scripts and both go")
@@ -58,7 +64,7 @@ class RemoveWatchOnlyTest(RavenTestFramework):
         watcher.removewatchonly(address)
         assert not self.watched(address)
         assert_raises_rpc_error(-4, "Address is not watch-only", watcher.removewatchonly, p2pk)
-        assert_equal(watcher.getwalletinfo()["balance"], 0)
+        assert_equal(self.watched_balance(), 0)
 
         self.log.info("A P2SH address goes together with its redeem script")
         multisig = owner.createmultisig(1, [pubkey])

@@ -86,7 +86,10 @@ class ConsolidateTest(RavenTestFramework):
         self.fund(target, 4, 3)
         locked = [c for c in self.coins(target) if c["amount"] == 4][0]
         node.lockunspent(False, [{"txid": locked["txid"], "vout": locked["vout"]}])
-        funder.issue("CONSOLIDATE", 10, target)
+        # X Coin: users can't issue roots; a signed-in X account (regtest: a mock sign-in) is assigned its identity
+        # root to the target, which gives it coins that carry an asset.
+        funder.mockxsignin("consolidate")
+        funder.linkxaccount("consolidate", target)
         self.sync_all()
         funder.generate(1)
         self.sync_all()
