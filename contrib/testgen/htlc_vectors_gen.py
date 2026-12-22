@@ -129,7 +129,7 @@ secret = bytes(range(1, 33))
 keys = {'recipient': sha(b'sisyphus htlc vectors: recipient key'), 'refund': sha(b'sisyphus htlc vectors: refund key')}
 R, F = pub(keys['recipient']), pub(keys['refund'])
 H = sha(secret)
-PREFIX = {'rvn-main': 122, 'evr-main': 92, 'regtest': 196}
+PREFIX = {'rvn-main': 122, 'evr-main': 92, 'regtest': 196, 'xfer-main': 139, 'xfer-regtest': 200}
 vectors = []
 PREV, VOUT, VALUE, FEE = 'aa' * 32, 1, 100000000, 1000000
 # optional: htlc_vectors_gen.py out.json wallet.json, to carry over a wallet's own signed spends
@@ -153,7 +153,7 @@ for tmpl, lock in (('sisyphus', 1800000000), ('sisyphus', 1100), ('evrlight', 11
     vectors.append(v)
 out = {'comment': 'HTLC vectors of Ravencoin and Evrmore core (src/test/data/htlc_vectors.json, read by offers_tests). '
                   'Templates "evrlight" (EvrLight) and "sisyphus"; one secret, one recipient and one refund key. Per vector: the '
-                  'redeem script, its P2SH script, addresses (rvn-main, evr-main, regtest = both testnets), asset locks (5 GOLD on '
+                  'redeem script, its P2SH script, addresses (rvn-main, evr-main, regtest = both of their testnets; xfer-main, xfer-regtest = X Coin main net and its test networks), asset locks (5 GOLD on '
                   'the P2SH script with the rvn and evr markers) and a signed claim and refund (version 2, one input, one P2PKH '
                   'output, SIGHASH_ALL, RFC 6979 low-S signatures; sighash shown in uint256 hex). Claim: nLockTime 0, sequence '
                   'final. Refund: nLockTime = locktime, sequence 0xfffffffe. wallet_spends: a claim and refund of the same '

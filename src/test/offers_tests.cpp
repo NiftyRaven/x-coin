@@ -30,7 +30,7 @@
 BOOST_FIXTURE_TEST_SUITE(offers_tests, TestingSetup)
 
 //! This chain's keys in htlc_vectors.json
-static const char* const HTLC_VECTORS_MAIN = "rvn-main";
+static const char* const HTLC_VECTORS_MAIN = "xfer-main";
 static const char* const HTLC_VECTORS_MARKER = "rvn";
 
 static CKey KeyFromByte(unsigned char b)
@@ -519,9 +519,9 @@ BOOST_AUTO_TEST_CASE(htlc_vectors)
         BOOST_CHECK_EQUAL(HexStr(p2sh), v["p2sh_script"].get_str());
         BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"][HTLC_VECTORS_MAIN].get_str());
         SelectParams(CBaseChainParams::TESTNET);
-        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["regtest"].get_str());
+        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["xfer-regtest"].get_str());
         SelectParams(CBaseChainParams::REGTEST);
-        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["regtest"].get_str());
+        BOOST_CHECK_EQUAL(EncodeDestination(CScriptID(script)), v["addresses"]["xfer-regtest"].get_str());
         SelectParams(CBaseChainParams::MAIN);
         CScript lock = p2sh;
         CAssetTransfer("GOLD", 500000000).ConstructTransaction(lock);
