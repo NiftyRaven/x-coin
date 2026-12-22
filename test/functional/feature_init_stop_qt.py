@@ -3,12 +3,12 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-"""raven-qt exits with 0 when it is asked to stop during start-up.
+"""xcoin-qt exits with 0 when it is asked to stop during start-up.
 
 The node is held in its start-up by the scan for message channels (-messagescandelay, regtest only, on a new message
-database). raven-qt is stopped there by a stop call and by SIGTERM; both times it must exit with 0, like ravend.
+database). xcoin-qt is stopped there by a stop call and by SIGTERM; both times it must exit with 0, like xcoind.
 
-Runs the GUI with the offscreen platform (or the one QT_QPA_PLATFORM names). Skipped when raven-qt wasn't built.
+Runs the GUI with the offscreen platform (or the one QT_QPA_PLATFORM names). Skipped when xcoin-qt wasn't built.
 """
 
 import errno
@@ -22,7 +22,7 @@ from test_framework.authproxy import JSONRPCException
 from test_framework.test_framework import RavenTestFramework, SkipTest
 from test_framework.util import assert_equal, get_rpc_proxy, rpc_url, wait_until
 
-GUI = "raven-qt"
+GUI = "xcoin-qt"
 
 
 class InitStopQtTest(RavenTestFramework):
@@ -79,10 +79,11 @@ class InitStopQtTest(RavenTestFramework):
             raise SkipTest("%s wasn't built" % GUI)
         node = self.nodes[0]
         node.generate(432)
-        node.issue("QTSTOP")
+        # X Coin: a user's only root is the identity root of its signed-in X account (-xoauthmock on regtest).
+        root = node.linkxaccount()["asset"]
         node.generate(1)
         channels = sorted(node.viewallmessagechannels())
-        assert "QTSTOP!" in channels
+        assert root + "!" in channels
         self.stop_node(0)
 
         self.log.info("A stop call during the scan: %s exits with 0" % GUI)
