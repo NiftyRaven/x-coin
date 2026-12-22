@@ -174,6 +174,7 @@ BASE_SCRIPTS= [
     'p2p_orphan_processing.py',
     'rpc_named_arguments.py',
     'rpc_uptime.py',
+    'feature_nulldummy.py',
     'rpc_assettransfer.py',
     'feature_loadblock.py',
     'p2p_leak_tx.py'
@@ -187,7 +188,6 @@ SKIPPED_TESTS = [
     'feature_assumevalid.py',
     'feature_cltv.py',              #TODO - fix mininode rehash methods to use X16R
     'feature_dersig.py',            #TODO - fix mininode rehash methods to use X16R
-    'feature_nulldummy.py',         #TODO - fix mininode rehash methods to use X16R
     'feature_pruning.py',
     'feature_rbf.py',
     'feature_segwit.py',            #TODO - fix mininode rehash methods to use X16R

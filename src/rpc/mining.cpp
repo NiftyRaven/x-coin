@@ -19,6 +19,8 @@
 #include "policy/fees.h"
 #include "pow.h"
 #include "rpc/blockchain.h"
+#include "lottery.h"
+#include "coins.h"
 #include "rpc/mining.h"
 #include "rpc/server.h"
 #include "txmempool.h"
@@ -1237,6 +1239,68 @@ UniValue setgenerate(const JSONRPCRequest& request)
 }
 
 
+// Regtest only: the coinbase a block built outside the node (tests) needs to pass the lottery rules.
+UniValue getlotterycoinbase(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 1)
+        throw std::runtime_error(
+            "getlotterycoinbase \"hexdata\"\n"
+            "\nRegtest only. For a block built outside the node on top of the current tip, returns the coinbase\n"
+            "that pays the lottery draw for it (winner outputs and the seat or active-set commitment), with the fees\n"
+            "of the block's other transactions. The block's coinbase input (scriptSig) is kept; its first output's\n"
+            "script is the producer script. Witness commitments are not added: add them after.\n"
+            "\nArguments:\n"
+            "1. \"hexdata\"   (string, required) the block, serialized and hex-encoded\n"
+            "\nResult:\n"
+            "\"hex\"         (string) the coinbase transaction, serialized and hex-encoded\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getlotterycoinbase", "\"mydata\"")
+            + HelpExampleRpc("getlotterycoinbase", "\"mydata\"")
+        );
+
+    if (!GetParams().MineBlocksOnDemand())
+        throw JSONRPCError(RPC_METHOD_NOT_FOUND, "getlotterycoinbase is regtest-only");
+
+    CBlock block;
+    if (!DecodeHexBlk(block, request.params[0].get_str()))
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block decode failed");
+    if (block.vtx.empty() || !block.vtx[0]->IsCoinBase() || block.vtx[0]->vout.empty())
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block does not start with a coinbase that has an output");
+
+    LOCK(cs_main);
+    const CBlockIndex* pindexPrev = chainActive.Tip();
+    if (!pindexPrev || block.hashPrevBlock != pindexPrev->GetBlockHash())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The block must build on the current tip");
+    const int nHeight = pindexPrev->nHeight + 1;
+
+    CCoinsViewCache view(pcoinsTip);
+    CAmount nFees = 0;
+    for (size_t i = 1; i < block.vtx.size(); i++) {
+        const CTransaction& tx = *block.vtx[i];
+        CAmount nIn = 0;
+        for (const CTxIn& in : tx.vin) {
+            const Coin& coin = view.AccessCoin(in.prevout);
+            if (coin.IsSpent())
+                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Input %s of transaction %u is not available", in.prevout.ToString(), (unsigned)i));
+            nIn += coin.out.nValue;
+        }
+        nFees += nIn - tx.GetValueOut();
+        UpdateCoins(tx, view, nHeight);
+    }
+
+    const CScript producerScript = block.vtx[0]->vout[0].scriptPubKey;
+    CMutableTransaction coinbase(*block.vtx[0]);
+    coinbase.vout.resize(1);
+    coinbase.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, GetParams().GetConsensus());
+    block.vtx[0] = MakeTransactionRef(std::move(coinbase));
+    lottery::ApplyCoinbasePayouts(block, nHeight, pindexPrev->GetBlockHash(),
+                                  GetParams().GenesisBlock().nTime,
+                                  GetParams().GetConsensus().nSubsidyHalvingInterval,
+                                  GetBlockSubsidy(nHeight, GetParams().GetConsensus()),
+                                  nFees, producerScript);
+    return EncodeHexTx(*block.vtx[0]);
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
@@ -1251,6 +1315,7 @@ static const CRPCCommand commands[] =
     { "generating",         "setgenerate",            &setgenerate,            {"generate", "genproclimit"}  },
 
     { "generating",         "generatetoaddress",      &generatetoaddress,      {"nblocks","address","maxtries"} },
+    { "hidden",             "getlotterycoinbase",     &getlotterycoinbase,     {"hexdata"} },
 
     { "util",               "estimatefee",            &estimatefee,            {"nblocks"} },
     { "util",               "estimatesmartfee",       &estimatesmartfee,       {"conf_target", "estimate_mode"} },
