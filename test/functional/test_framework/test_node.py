@@ -6,6 +6,7 @@
 
 """Class for xcoind node under test"""
 
+import contextlib
 import decimal
 import errno
 import http.client
@@ -166,9 +167,10 @@ class TestNode:
             timeout = max(RAVEND_PROC_WAIT_TIMEOUT, self.rpc_timeout)
         wait_until(self.is_node_stopped, err_msg="Wait until Stopped", timeout=timeout)
 
+    @contextlib.contextmanager
     def assert_debug_log(self, expected_msgs, timeout=2):
         time_end = time.time() + timeout
-        debug_log = os.path.join(self.datadir, self.chain, 'debug.log')
+        debug_log = os.path.join(self.datadir, 'regtest', 'debug.log')
         with open(debug_log, encoding='utf-8') as dl:
             dl.seek(0, 2)
             prev_size = dl.tell()
@@ -189,7 +191,7 @@ class TestNode:
             if time.time() >= time_end:
                 break
             time.sleep(0.05)
-        self._raise_assertion_error('Expected messages "{}" does not partially match log:\n\n{}\n\n'.format(str(expected_msgs), print_log))
+        raise AssertionError('Expected messages "{}" does not partially match log:\n\n{}\n\n'.format(str(expected_msgs), print_log))
 
     def node_encrypt_wallet(self, passphrase):
         """"Encrypts the wallet.

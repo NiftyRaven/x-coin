@@ -176,6 +176,8 @@ BASE_SCRIPTS= [
     'rpc_uptime.py',
     'feature_nulldummy.py',
     'feature_lottery_blocks.py',
+    'feature_cltv.py',
+    'feature_dersig.py',
     'rpc_assettransfer.py',
     'feature_loadblock.py',
     'p2p_leak_tx.py'
@@ -187,8 +189,6 @@ SKIPPED_TESTS = [
     # List of tests that are not going to be run (usually means test is broken)
     'example_test.py',
     'feature_assumevalid.py',
-    'feature_cltv.py',              #TODO - fix mininode rehash methods to use X16R
-    'feature_dersig.py',            #TODO - fix mininode rehash methods to use X16R
     'feature_pruning.py',
     'feature_rbf.py',
     'feature_segwit.py',            #TODO - fix mininode rehash methods to use X16R
