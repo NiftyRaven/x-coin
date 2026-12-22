@@ -29,17 +29,21 @@ def create_block(hash_prev, coinbase, n_time=None):
     block.calc_x16r()
     return block
 
-def add_lottery_coinbase(node, block):
+def add_lottery_coinbase(node, block, parents=()):
     """X Coin: give a block built here the coinbase the lottery rules ask for.
 
-    The node (regtest, getlotterycoinbase) pays the draw for a block on its current tip: winner outputs and the
-    seat (open lottery) or XHB1 active-set commitment, with the fees of the block's other transactions. Call it
-    after the block's transactions are in and before add_witness_commitment; it only works for the block that
-    goes on the node's tip."""
+    The node (regtest, getlotterycoinbase) pays the draw for the block: winner outputs and the seat (open lottery)
+    or XHB1 active-set commitment, with the fees of the block's other transactions. The block goes on the node's
+    tip, or on the last of `parents`: blocks built here (with this helper) that the node hasn't connected yet,
+    oldest first, the first one on the tip. Call it after the block's transactions are in; it adds the witness
+    commitment when the coinbase carries a witness (the open-lottery seat list), and re-solves the block."""
     from io import BytesIO
     block.hashMerkleRoot = block.calc_merkle_root()
+    args = [block.serialize(False).hex()]
+    if parents:
+        args.append([p.serialize(True).hex() for p in parents])
     coinbase = CTransaction()
-    coinbase.deserialize(BytesIO(bytes.fromhex(node.getlotterycoinbase(block.serialize(False).hex()))))
+    coinbase.deserialize(BytesIO(bytes.fromhex(node.getlotterycoinbase(*args))))
     coinbase.rehash()
     block.vtx[0] = coinbase
     if coinbase.wit.vtxinwit and coinbase.wit.vtxinwit[0].scriptWitness.stack:
@@ -47,6 +51,29 @@ def add_lottery_coinbase(node, block):
         add_witness_commitment(block)
     block.hashMerkleRoot = block.calc_merkle_root()
     block.rehash()
+    block.solve()
+
+
+def build_lottery_chain(node, count, tip=None, height=None, n_time=None, parents=()):
+    """X Coin: `count` empty blocks built here that pay the lottery draw, each on the one before.
+
+    They start on `tip` (an int hash; default the node's tip) at `height`; `parents` are unconnected blocks
+    already built on the node's tip that `tip` ends. Returns the blocks; none is sent."""
+    if tip is None:
+        tip = int(node.getbestblockhash(), 16)
+        height = node.getblockcount() + 1
+        n_time = node.getblockheader(node.getbestblockhash())['time'] + 1
+    blocks = []
+    chain = list(parents)
+    for _ in range(count):
+        block = create_block(tip, create_coinbase(height), n_time)
+        add_lottery_coinbase(node, block, chain)
+        blocks.append(block)
+        chain.append(block)
+        tip = block.x16r
+        height += 1
+        n_time += 1
+    return blocks
 
 
 # Genesis block time (regtest)

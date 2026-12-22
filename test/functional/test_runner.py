@@ -175,6 +175,7 @@ BASE_SCRIPTS= [
     'rpc_named_arguments.py',
     'rpc_uptime.py',
     'feature_nulldummy.py',
+    'feature_lottery_blocks.py',
     'rpc_assettransfer.py',
     'feature_loadblock.py',
     'p2p_leak_tx.py'

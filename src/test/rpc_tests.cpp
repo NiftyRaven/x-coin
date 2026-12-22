@@ -6,6 +6,7 @@
 #include "rpc/server.h"
 #include "rpc/client.h"
 
+#include "chainparams.h"
 #include "base58.h"
 #include "core_io.h"
 #include "netbase.h"
@@ -411,6 +412,22 @@ BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
         UniValue lone = RPCConvertValues("consolidatexfer", {"true"});
         BOOST_CHECK(lone[0].isStr());
         BOOST_CHECK_EQUAL(lone[0].get_str(), "true");
+    }
+
+    BOOST_AUTO_TEST_CASE(rpc_getlotterycoinbase_regtest_only)
+    {
+        // The test hook that pays the lottery draw for blocks built outside the node answers on regtest only.
+        // Any block will do: the network is checked before the block is read.
+        const std::string block = "00";
+        BOOST_CHECK_EXCEPTION(CallRPC("getlotterycoinbase " + block), std::runtime_error,
+                              [](const std::runtime_error& e) { return std::string(e.what()).find("regtest-only") != std::string::npos; });
+        SelectParams(CBaseChainParams::TESTNET);
+        BOOST_CHECK_EXCEPTION(CallRPC("getlotterycoinbase " + block), std::runtime_error,
+                              [](const std::runtime_error& e) { return std::string(e.what()).find("regtest-only") != std::string::npos; });
+        SelectParams(CBaseChainParams::REGTEST);
+        BOOST_CHECK_EXCEPTION(CallRPC("getlotterycoinbase " + block), std::runtime_error,
+                              [](const std::runtime_error& e) { return std::string(e.what()).find("Block decode failed") != std::string::npos; });
+        SelectParams(CBaseChainParams::MAIN);
     }
 
 BOOST_AUTO_TEST_SUITE_END()

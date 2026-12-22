@@ -2339,14 +2339,36 @@ bool BuildOpenState(const OpenState& parent, int nHeight, const std::vector<Open
     return (int64_t)unverified * 4 <= (int64_t)next.seats.size();
 }
 
+// Regtest RPC getlotterycoinbase: blocks built outside the node on top of each other, not connected yet. Their open
+// state and times stand in for the block index while the RPC computes a coinbase; empty otherwise.
+static std::map<uint256, std::pair<int, CBlock>> g_pendingParents;
+
+void SetPendingParentsForRPC(const std::vector<CBlock>& blocks, int firstHeight)
+{
+    g_pendingParents.clear();
+    for (size_t i = 0; i < blocks.size(); i++)
+        g_pendingParents[blocks[i].GetHash()] = std::make_pair(firstHeight + (int)i, blocks[i]);
+}
+
+void ClearPendingParentsForRPC()
+{
+    g_pendingParents.clear();
+}
+
 static int64_t TimeOfHeardBlock(int lastHeard, int nHeight, int64_t blockTime, const uint256& prevHash)
 {
     const int64_t genesis = GetParams().GenesisBlock().nTime;
     if (lastHeard >= nHeight)
         return blockTime > 0 ? blockTime : SlotStartTime(nHeight, genesis);
     if (blockTime > 0 && !prevHash.IsNull()) {
+        uint256 hash = prevHash;
+        for (auto pit = g_pendingParents.find(hash); pit != g_pendingParents.end(); pit = g_pendingParents.find(hash)) {
+            if (pit->second.first == lastHeard)
+                return (int64_t)pit->second.second.GetBlockTime();
+            hash = pit->second.second.hashPrevBlock;
+        }
         LOCK(cs_main);
-        BlockMap::iterator it = mapBlockIndex.find(prevHash);
+        BlockMap::iterator it = mapBlockIndex.find(hash);
         if (it != mapBlockIndex.end() && it->second) {
             CBlockIndex* at = it->second->GetAncestor(lastHeard);
             if (at)
@@ -2738,13 +2760,21 @@ static ParentLoad LoadParentOpenState(const uint256& prevHash, int nHeight, Open
     parent = OpenState();
     if (nHeight <= 1)
         return PARENT_OK;
+    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
+    auto pending = g_pendingParents.find(prevHash);
+    if (pending != g_pendingParents.end()) {
+        if (pending->second.first + 1 != nHeight)
+            return PARENT_BAD;
+        if (pending->second.first < activation)
+            return PARENT_OK;
+        return ParseOpenState(pending->second.second, parent) ? PARENT_OK : PARENT_BAD;
+    }
     LOCK(cs_main);
     BlockMap::iterator it = mapBlockIndex.find(prevHash);
     if (it == mapBlockIndex.end() || !it->second)
         return PARENT_MISSING;
     if (it->second->nHeight + 1 != nHeight)
         return PARENT_BAD;
-    const int activation = GetParams().GetConsensus().nOpenLotteryActivationHeight;
     if (it->second->nHeight < activation)
         return PARENT_OK;
     if (!(it->second->nStatus & BLOCK_HAVE_DATA))

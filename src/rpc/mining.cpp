@@ -1242,15 +1242,17 @@ UniValue setgenerate(const JSONRPCRequest& request)
 // Regtest only: the coinbase a block built outside the node (tests) needs to pass the lottery rules.
 UniValue getlotterycoinbase(const JSONRPCRequest& request)
 {
-    if (request.fHelp || request.params.size() != 1)
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 2)
         throw std::runtime_error(
-            "getlotterycoinbase \"hexdata\"\n"
-            "\nRegtest only. For a block built outside the node on top of the current tip, returns the coinbase\n"
-            "that pays the lottery draw for it (winner outputs and the seat or active-set commitment), with the fees\n"
-            "of the block's other transactions. The block's coinbase input (scriptSig) is kept; its first output's\n"
-            "script is the producer script. Witness commitments are not added: add them after.\n"
+            "getlotterycoinbase \"hexdata\" ( [\"parent\",...] )\n"
+            "\nRegtest only. For a block built outside the node, returns the coinbase that pays the lottery draw for it\n"
+            "(winner outputs and the seat or active-set commitment), with the fees of the block's other transactions.\n"
+            "The block builds on the current tip, or on the last of the given parents: blocks built the same way that\n"
+            "are not connected yet, the first on the tip. The block's coinbase input (scriptSig) is kept; its first\n"
+            "output's script is the producer script. The witness commitment is not added: add it after.\n"
             "\nArguments:\n"
             "1. \"hexdata\"   (string, required) the block, serialized and hex-encoded\n"
+            "2. parents       (array, optional) the unconnected blocks it builds on, oldest first, hex-encoded\n"
             "\nResult:\n"
             "\"hex\"         (string) the coinbase transaction, serialized and hex-encoded\n"
             "\nExamples:\n"
@@ -1266,14 +1268,37 @@ UniValue getlotterycoinbase(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block decode failed");
     if (block.vtx.empty() || !block.vtx[0]->IsCoinBase() || block.vtx[0]->vout.empty())
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block does not start with a coinbase that has an output");
+    std::vector<CBlock> parents;
+    if (request.params.size() > 1 && !request.params[1].isNull()) {
+        const UniValue& arr = request.params[1].get_array();
+        for (size_t i = 0; i < arr.size(); i++) {
+            CBlock parent;
+            if (!DecodeHexBlk(parent, arr[i].get_str()))
+                throw JSONRPCError(RPC_DESERIALIZATION_ERROR, strprintf("Parent %u decode failed", (unsigned)i));
+            parents.push_back(parent);
+        }
+    }
 
     LOCK(cs_main);
     const CBlockIndex* pindexPrev = chainActive.Tip();
-    if (!pindexPrev || block.hashPrevBlock != pindexPrev->GetBlockHash())
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "The block must build on the current tip");
-    const int nHeight = pindexPrev->nHeight + 1;
+    if (!pindexPrev)
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "No chain tip");
+    uint256 prevHash = pindexPrev->GetBlockHash();
+    for (size_t i = 0; i < parents.size(); i++) {
+        if (parents[i].hashPrevBlock != prevHash)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Parent %u does not build on the tip or the parent before it", (unsigned)i));
+        prevHash = parents[i].GetHash();
+    }
+    if (block.hashPrevBlock != prevHash)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The block must build on the current tip or the last parent");
+    const int firstHeight = pindexPrev->nHeight + 1;
+    const int nHeight = firstHeight + (int)parents.size();
 
     CCoinsViewCache view(pcoinsTip);
+    for (size_t i = 0; i < parents.size(); i++) {
+        for (const auto& tx : parents[i].vtx)
+            UpdateCoins(*tx, view, firstHeight + (int)i);
+    }
     CAmount nFees = 0;
     for (size_t i = 1; i < block.vtx.size(); i++) {
         const CTransaction& tx = *block.vtx[i];
@@ -1293,11 +1318,18 @@ UniValue getlotterycoinbase(const JSONRPCRequest& request)
     coinbase.vout.resize(1);
     coinbase.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, GetParams().GetConsensus());
     block.vtx[0] = MakeTransactionRef(std::move(coinbase));
-    lottery::ApplyCoinbasePayouts(block, nHeight, pindexPrev->GetBlockHash(),
-                                  GetParams().GenesisBlock().nTime,
-                                  GetParams().GetConsensus().nSubsidyHalvingInterval,
-                                  GetBlockSubsidy(nHeight, GetParams().GetConsensus()),
-                                  nFees, producerScript);
+    lottery::SetPendingParentsForRPC(parents, firstHeight);
+    try {
+        lottery::ApplyCoinbasePayouts(block, nHeight, prevHash,
+                                      GetParams().GenesisBlock().nTime,
+                                      GetParams().GetConsensus().nSubsidyHalvingInterval,
+                                      GetBlockSubsidy(nHeight, GetParams().GetConsensus()),
+                                      nFees, producerScript);
+    } catch (...) {
+        lottery::ClearPendingParentsForRPC();
+        throw;
+    }
+    lottery::ClearPendingParentsForRPC();
     return EncodeHexTx(*block.vtx[0]);
 }
 
@@ -1315,7 +1347,7 @@ static const CRPCCommand commands[] =
     { "generating",         "setgenerate",            &setgenerate,            {"generate", "genproclimit"}  },
 
     { "generating",         "generatetoaddress",      &generatetoaddress,      {"nblocks","address","maxtries"} },
-    { "hidden",             "getlotterycoinbase",     &getlotterycoinbase,     {"hexdata"} },
+    { "hidden",             "getlotterycoinbase",     &getlotterycoinbase,     {"hexdata","parents"} },
 
     { "util",               "estimatefee",            &estimatefee,            {"nblocks"} },
     { "util",               "estimatesmartfee",       &estimatesmartfee,       {"conf_target", "estimate_mode"} },
