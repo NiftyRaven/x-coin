@@ -1,9 +1,9 @@
 # Opt-in replace-by-fee (BIP 125)
 
-Status: approved by the owner (2026-12-04): BIP 125 opt-in signalling on both chains, wallet default off
-(`-walletrbf=0`), `bumpfee`, a Qt check box on Send and "Increase fee" in the transaction list. Rule A-1 below
-(assets: a one-per-mempool asset operation is replaced only by the same operation) was approved as final the same day.
-The default of `-mempoolreplacement` is 1 (decision R-2, in a commit of its own, for the owner to confirm): without
+Status: proposed for X Coin (ported from the Ravencoin 4.8.0 branch): BIP 125 opt-in signalling, wallet default off
+(`-walletrbf=0`), `bumpfee`. Rule A-1 below (assets: a one-per-mempool asset operation is replaced only by the same
+operation) is part of the proposal. The Qt parts of the Ravencoin branch are not included here.
+The default of `-mempoolreplacement` is 1 (in a commit of its own, so it can be taken or left separately): without
 it replacements would not travel across the network.
 
 Policy only: no consensus change, no deployment, nothing a block must follow. A node with replacement and a node
@@ -103,4 +103,4 @@ change. What each feature needs, and where it lands:
 | Vault assets | one operation per vault in the mempool | slot `vault ^NAME` = the operation kind; the replacement is checked at the tip | when vault assets merge |
 | Post-quantum outputs | change stays on a post-quantum address | `bumpfee` only lowers the existing change output; the size estimate must know post-quantum signatures | when post-quantum outputs merge |
 | Lightning swap services (RvnLight / EvrLight) | the service pays a Lightning invoice after it sees the on-chain funding transaction | funding transactions must not signal (pass `replaceable=false`, whatever `-walletrbf` says); the watcher refuses, or waits for the confirmation of, a funding transaction that signals | in the service, not in the node |
-| Wallet handoff (Sisyphus wallet) | it assumed that unconfirmed transactions on these chains can't be replaced | true for 4.8.0 / 1.1.0 and for `-mempoolreplacement=0`; with this branch it must read `bip125-replaceable`, or the inputs' sequence numbers, per transaction | in the wallet, not in the node |
+| Light wallets and other software that reads the mempool | it assumed that unconfirmed transactions on these chains can't be replaced | true for 4.8.0 / 1.1.0 and for `-mempoolreplacement=0`; with this branch it must read `bip125-replaceable`, or the inputs' sequence numbers, per transaction | in the wallet, not in the node |
