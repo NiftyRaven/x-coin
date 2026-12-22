@@ -121,19 +121,8 @@ class GetBlockStatsTest(RavenTestFramework):
             node.generate(1)
             heights.append(node.getblockcount())
 
-        self.log.info("Blocks with asset transactions")
-        node.settxfee(0)
-        node.issue("STATS", 100)
-        node.generate(1)
-        heights.append(node.getblockcount())
-        node.transfer("STATS", 5, node.getnewaddress())
-        node.issuequalifierasset("#STATS")
-        node.generate(1)
-        heights.append(node.getblockcount())
-        tagged = node.getnewaddress()
-        node.addtagtoaddress("#STATS", tagged)
-        node.generate(1)
-        heights.append(node.getblockcount())
+        # X Coin: users can't issue main assets on their own (an X-linked identity root is assigned to them), so the
+        # asset blocks of the Ravencoin test are left out; the asset outputs are counted like any other output.
 
         for height in heights:
             expected = self.expected(height)
@@ -143,7 +132,7 @@ class GetBlockStatsTest(RavenTestFramework):
             assert_equal(node.getblockstats(height), expected)
             assert_equal(node.getblockstats(expected["blockhash"]), expected)
             assert_equal(node.getblockstats(str(height)), expected)
-        assert_equal(node.getblockstats(heights[-4])["txs"], 4)
+        assert_equal(node.getblockstats(heights[-1])["txs"], 4)
 
         self.log.info("The change of the UTXO set adds up")
         before = node.gettxoutsetinfo()
