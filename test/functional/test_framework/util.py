@@ -260,7 +260,12 @@ def hash256(byte_str):
     return sha256d.digest()[::-1]
 
 
-x16r_hash_cmd = os.path.dirname(os.path.realpath(__file__)) + "/../../../src/test/test_xcoin_hash"
+# The block hash program of the build in the source tree: test_xcoin_hash (test_raven_hash before the X Coin rename
+# of the build targets). TestFramework points this at --srcdir when the binaries are elsewhere.
+_src_test_dir = os.path.dirname(os.path.realpath(__file__)) + "/../../../src/test/"
+x16r_hash_cmd = _src_test_dir + "test_xcoin_hash"
+if not os.path.isfile(x16r_hash_cmd) and os.path.isfile(_src_test_dir + "test_raven_hash"):
+    x16r_hash_cmd = _src_test_dir + "test_raven_hash"
 
 
 def x16_hash_block(hex_str, algorithm="2"):
@@ -270,7 +275,7 @@ def x16_hash_block(hex_str, algorithm="2"):
     :return:            Converted hash
     """
     if not os.path.isfile(x16r_hash_cmd):
-        raise AssertionError("%s is missing: build test_raven_hash, or pass --srcdir with the directory of the binaries" % x16r_hash_cmd)
+        raise AssertionError("%s is missing: build test_xcoin_hash (test_raven_hash before the build rename), or pass --srcdir with the directory of the binaries" % x16r_hash_cmd)
     cmd = [x16r_hash_cmd, hex_str, algorithm]
     blk_hash = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout.decode('ascii')
     return blk_hash
