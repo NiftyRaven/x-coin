@@ -7,6 +7,7 @@
 #include "qt/assetfilterproxy.h"
 #include "qt/assettablemodel.h"
 #include "qt/platformstyle.h"
+#include "qt/ravengui.h"
 #include "qt/ravenunits.h"
 #include "qt/transactiontablemodel.h"
 #include "qt/transactionview.h"
@@ -106,4 +107,35 @@ void AssetViewTests::filteredTotalTest()
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
     TransactionView view(platformStyle.get());
     QVERIFY(view.findChild<QLabel*>("totalLabel"));
+}
+
+void AssetViewTests::incomingNotificationTest()
+{
+    // Received assets have a notification of their own, and hidden ones none
+    const int unit = RavenUnits::RVN;
+    QString title, text;
+    QVERIFY(RavenGUI::incomingNotification("today", unit, 5 * COIN, "Received with", "addr", "", "XFER", QStringList(), title, text));
+    QCOMPARE(title, QString("Received"));
+    QVERIFY(!text.contains("Asset:"));
+    QVERIFY(text.contains("XFER"));
+    QVERIFY(text.contains("Address: addr"));
+
+    QVERIFY(RavenGUI::incomingNotification("today", unit, 3 * COIN, "Received with", "addr", "Savings", "GOLD/BAR", QStringList() << "SPAM", title, text));
+    QCOMPARE(title, QString("Incoming asset: GOLD/BAR"));
+    QVERIFY(text.contains("Asset: GOLD/BAR\n"));
+    QVERIFY(text.contains("GOLD/BAR\n"));
+    QVERIFY(text.contains("Label: Savings\n"));
+    QVERIFY(!text.contains("Address:"));
+
+    QVERIFY(RavenGUI::incomingNotification("today", unit, -2 * COIN, "Sent to", "addr", "", "GOLD/BAR", QStringList(), title, text));
+    QCOMPARE(title, QString("Sent asset: GOLD/BAR"));
+
+    // A lottery payout keeps its own title
+    QVERIFY(RavenGUI::incomingNotification("today", unit, 1250 * COIN, "Lottery win", "", "", "XFER", QStringList(), title, text));
+    QCOMPARE(title, QString("Lottery win"));
+
+    // Hidden: nothing when it comes in, but what this wallet sends is still told
+    QVERIFY(!RavenGUI::incomingNotification("today", unit, COIN, "Received with", "addr", "", "SPAM", QStringList() << "SPAM", title, text));
+    QVERIFY(RavenGUI::incomingNotification("today", unit, -COIN, "Sent to", "addr", "", "SPAM", QStringList() << "SPAM", title, text));
+    QCOMPARE(title, QString("Sent asset: SPAM"));
 }

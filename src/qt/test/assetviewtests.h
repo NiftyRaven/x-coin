@@ -16,6 +16,7 @@ class AssetViewTests : public QObject
 private Q_SLOTS:
     void hiddenAssetsTest();
     void filteredTotalTest();
+    void incomingNotificationTest();
 };
 
 #endif // RAVEN_QT_TEST_ASSETVIEWTESTS_H
