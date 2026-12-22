@@ -15,7 +15,7 @@ from io import BytesIO
 
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
-from test_framework.mininode import CTransaction, CTxOut, COIN
+from test_framework.mininode import COutPoint, CTransaction, CTxIn, CTxOut, COIN
 from test_framework.blocktools import create_block, create_coinbase, add_lottery_coinbase, build_lottery_chain
 from test_framework.script import CScript, OP_TRUE
 
@@ -67,10 +67,40 @@ class LotteryBlocksTest(RavenTestFramework):
 
         self.log.info("Wrong parents and a coinbase that does not pay the draw are refused")
         ahead = build_lottery_chain(node, 2)
-        assert_raises_rpc_error(-8, "Parent 0 does not build on the tip",
+        tip_height = node.getblockcount()
+        # ahead[1] builds on ahead[0], which the node doesn't have: it needs its parents or its height
+        assert_raises_rpc_error(-8, "must build on a block the node has stored, or give its height",
                                 node.getlotterycoinbase, ahead[1].serialize().hex(), [ahead[1].serialize().hex()])
-        assert_raises_rpc_error(-8, "must build on the current tip or the last parent",
+        assert_raises_rpc_error(-8, "must build on a block the node has stored, or give its height",
                                 node.getlotterycoinbase, ahead[1].serialize().hex())
+        assert_raises_rpc_error(-8, "Parent 1 does not build on the parent before it", node.getlotterycoinbase,
+                                ahead[1].serialize().hex(), [ahead[0].serialize().hex(), ahead[0].serialize().hex()])
+        assert_raises_rpc_error(-8, "The block must build on the last parent", node.getlotterycoinbase,
+                                ahead[0].serialize().hex(), [ahead[0].serialize().hex()])
+        assert_raises_rpc_error(-8, "height does not match", node.getlotterycoinbase,
+                                ahead[0].serialize().hex(), [], tip_height + 2)
+        assert_raises_rpc_error(-8, "height must be at least 1", node.getlotterycoinbase,
+                                ahead[1].serialize().hex(), [], 0)
+        # with its height, ahead[1] is priced like the chain the helper built it on
+        with_height = node.getlotterycoinbase(ahead[1].serialize().hex(), [], tip_height + 2)
+        with_parent = node.getlotterycoinbase(ahead[1].serialize().hex(), [ahead[0].serialize().hex()])
+        assert_equal(with_height, with_parent)
+        # a fork: a block on the tip's parent (stored, not the tip) is priced too
+        tip_header = node.getblockheader(node.getbestblockhash())
+        build_lottery_chain(node, 1, int(tip_header['previousblockhash'], 16), tip_height, tip_header['time'] + 2)
+        # a parent may hold a transaction spending a coin the node doesn't have (a fork, an invalid test transaction):
+        # the block on it is still priced, and the node stays up
+        stray = build_lottery_chain(node, 1)[0]
+        bad = CTransaction()
+        bad.vin = [CTxIn(COutPoint(0x1234, 0))]
+        bad.vout = [CTxOut(1 * COIN, CScript([OP_TRUE]))]
+        bad.rehash()
+        stray.vtx.append(bad)
+        stray.hashMerkleRoot = stray.calc_merkle_root()
+        stray.solve()
+        on_stray = create_block(stray.x16r, create_coinbase(tip_height + 2), stray.nTime + 1)
+        add_lottery_coinbase(node, on_stray, [stray])
+        assert_equal(node.getblockcount(), tip_height)
         plain = create_block(int(node.getbestblockhash(), 16), create_coinbase(node.getblockcount() + 1),
                              node.getblockheader(node.getbestblockhash())['time'] + 1)
         plain.vtx[0].vout = [CTxOut(50 * COIN, CScript([OP_TRUE]))]

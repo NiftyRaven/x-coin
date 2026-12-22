@@ -29,36 +29,44 @@ def create_block(hash_prev, coinbase, n_time=None):
     block.calc_x16r()
     return block
 
-def add_lottery_coinbase(node, block, parents=()):
+def add_lottery_coinbase(node, block, parents=(), height=None, nonce=0):
     """X Coin: give a block built here the coinbase the lottery rules ask for.
 
     The node (regtest, getlotterycoinbase) pays the draw for the block: winner outputs and the seat (open lottery)
     or XHB1 active-set commitment, with the fees of the block's other transactions. The block goes on the node's
     tip, or on the last of `parents`: blocks built here (with this helper) that the node hasn't connected yet,
-    oldest first, the first one on the tip. Call it after the block's transactions are in; it adds the witness
+    oldest first, the first one on the tip or on another block the node has stored (a fork). Fees are priced from
+    the tip's coins and the parents' outputs. With `height` (the height of the first of `parents`, or of the block), the first may
+    build on a block built here that the node doesn't have: pass the last few blocks of a long chain, enough for
+    the draw (the parent's seat list, the blocks the seats were last heard in). Call it after the block's transactions are in; it adds the witness
     commitment when the coinbase carries a witness (the open-lottery seat list), and re-solves the block."""
     from io import BytesIO
     block.hashMerkleRoot = block.calc_merkle_root()
     args = [block.serialize(False).hex()]
-    if parents:
+    if parents or height is not None:
         args.append([p.serialize(True).hex() for p in parents])
+    if height is not None:
+        args.append(height)
     coinbase = CTransaction()
     coinbase.deserialize(BytesIO(bytes.fromhex(node.getlotterycoinbase(*args))))
     coinbase.rehash()
     block.vtx[0] = coinbase
-    if coinbase.wit.vtxinwit and coinbase.wit.vtxinwit[0].scriptWitness.stack:
-        # The seat list rides in the coinbase witness, so the block needs a witness commitment.
-        add_witness_commitment(block)
+    if (coinbase.wit.vtxinwit and coinbase.wit.vtxinwit[0].scriptWitness.stack) or \
+            any(not tx.wit.is_null() for tx in block.vtx[1:]):
+        # The seat list rides in the coinbase witness (and witness transactions need it too): add the commitment.
+        add_witness_commitment(block, nonce)
     block.hashMerkleRoot = block.calc_merkle_root()
     block.rehash()
     block.solve()
 
 
-def build_lottery_chain(node, count, tip=None, height=None, n_time=None, parents=()):
+def build_lottery_chain(node, count, tip=None, height=None, n_time=None, parents=(), parent_height=None):
     """X Coin: `count` empty blocks built here that pay the lottery draw, each on the one before.
 
-    They start on `tip` (an int hash; default the node's tip) at `height`; `parents` are unconnected blocks
-    already built on the node's tip that `tip` ends. Returns the blocks; none is sent."""
+    They start on `tip` (an int hash; default the node's tip) at `height`. `tip` is a block the node has stored
+    (the tip or a fork), or ends `parents`: unconnected blocks built here, oldest first, the first at
+    `parent_height` (default: on a stored block). Returns the blocks; none is sent. Only the last
+    LOTTERY_PARENT_WINDOW blocks go to the node as parents, so long chains stay cheap."""
     if tip is None:
         tip = int(node.getbestblockhash(), 16)
         height = node.getblockcount() + 1
@@ -67,13 +75,21 @@ def build_lottery_chain(node, count, tip=None, height=None, n_time=None, parents
     chain = list(parents)
     for _ in range(count):
         block = create_block(tip, create_coinbase(height), n_time)
-        add_lottery_coinbase(node, block, chain)
+        window = chain[-LOTTERY_PARENT_WINDOW:]
+        if len(window) < len(chain) or parent_height is not None:
+            add_lottery_coinbase(node, block, window, height - len(window))
+        else:
+            add_lottery_coinbase(node, block, window)
         blocks.append(block)
         chain.append(block)
         tip = block.x16r
         height += 1
         n_time += 1
     return blocks
+
+
+# Parents passed per block by build_lottery_chain: the parent's seat list and the recent heard times are enough.
+LOTTERY_PARENT_WINDOW = 8
 
 
 # Genesis block time (regtest)
@@ -106,7 +122,7 @@ def add_witness_commitment(block, nonce=0):
         cb.wit.vtxinwit[0].scriptWitness.stack = [ser_uint256(witness_nonce)]
 
     # witness commitment is the last OP_RETURN output in coinbase (one only: drop an earlier one)
-    cb.vout = [o for o in cb.vout if not o.scriptPubKey.startswith(b'\x6a\x24' + WITNESS_COMMITMENT_HEADER)]
+    cb.vout = [o for o in cb.vout if not (len(o.scriptPubKey) == 38 and o.scriptPubKey.startswith(b'\x6a\x24' + WITNESS_COMMITMENT_HEADER))]
     cb.vout.append(CTxOut(0, get_witness_script(witness_root, witness_nonce)))
     block.vtx[0].rehash()
     block.hashMerkleRoot = block.calc_merkle_root()
