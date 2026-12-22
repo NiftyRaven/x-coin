@@ -547,15 +547,32 @@ if TARGET_WINDOWS
 xcoin_tx_SOURCES += raven-tx-res.rc
 endif
 
+# coins.cpp and core_write.cpp in libraven_common call asset, X-account and
+# wallet code that lives in the server and wallet libraries, which call back
+# into common. A static link reads each archive once, in order, so xcoin-tx
+# names the three twice; the second time with $(builddir)/ in front, as libtool
+# drops a library it has seen already (a bare `make` failed to link xcoin-tx).
 xcoin_tx_LDADD = \
-  $(LIBUNIVALUE) \
   $(LIBRAVEN_COMMON) \
+  $(LIBRAVEN_WALLET) \
+  $(LIBRAVEN_SERVER) \
+  $(builddir)/$(LIBRAVEN_COMMON)
+if ENABLE_WALLET
+xcoin_tx_LDADD += $(builddir)/$(LIBRAVEN_WALLET)
+endif
+xcoin_tx_LDADD += \
+  $(builddir)/$(LIBRAVEN_SERVER) \
+  $(LIBUNIVALUE) \
   $(LIBRAVEN_UTIL) \
+  $(LIBRAVEN_ZMQ) \
   $(LIBRAVEN_CONSENSUS) \
   $(LIBRAVEN_CRYPTO) \
+  $(LIBLEVELDB) \
+  $(LIBLEVELDB_SSE42) \
+  $(LIBMEMENV) \
   $(LIBSECP256K1)
 
-xcoin_tx_LDADD += $(BOOST_LIBS) $(CRYPTO_LIBS)
+xcoin_tx_LDADD += $(BOOST_LIBS) $(BDB_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(MINIUPNPC_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS)
 #
 
 # ravenconsensus library #
