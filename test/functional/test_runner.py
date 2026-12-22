@@ -131,6 +131,7 @@ BASE_SCRIPTS= [
     'wallet_encryption.py',
     'feature_listmyassets.py',
     'mempool_reorg.py',
+    'mempool_identity_claim.py',
     'rpc_txoutproof.py',
     'feature_reindex.py',
     'rpc_decodescript.py',
