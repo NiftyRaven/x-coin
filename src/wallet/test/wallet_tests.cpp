@@ -854,6 +854,8 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
             for (const CTxIn& in : item.second.tx->vin)
                 BOOST_CHECK(in.prevout != out);
         }
+    }
+
     // A BIP44 wallet without its BIP39 seed, as older versions left it when its first start was interrupted:
     // no key is derived from the missing seed, and encryptwallet refuses before it changes anything.
     BOOST_AUTO_TEST_CASE(bip44_wallet_without_seed)
