@@ -199,7 +199,7 @@ bool HTLCContractFromParam(const std::string& param, CWallet* pwallet, HTLCContr
                     continue;
                 for (const CTxOut& out : tx->vout) {
                     const CScript& s = out.scriptPubKey;
-                    if ((s.IsPayToScriptHash() || s.IsP2SHAssetScript()) && std::equal(s.begin() + 2, s.begin() + 22, entry.first.begin())) {
+                    if (s.IsPayToScriptHash() && std::equal(s.begin() + 2, s.begin() + 22, entry.first.begin())) {
                         c = stored;
                         txidSeen = txid;
                         return true;

@@ -45,7 +45,7 @@ static bool DeserializeRecord(const std::string& data, T& record)
 
 static bool IsScriptHashBase(const CScript& script)
 {
-    return script.IsPayToScriptHash() || script.IsP2SHAssetScript();
+    return script.IsPayToScriptHash();
 }
 
 static bool NewDestination(CWallet* pwallet, CTxDestination& dest, std::string& strError)

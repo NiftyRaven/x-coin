@@ -31,15 +31,16 @@ bool OfferAssetsOnScriptHash()
     return false;
 }
 
-//! Any asset script, P2SH base included where the chain has it
+//! Any asset script (on this chain an asset script always has a P2PKH base)
 static bool AnyAssetScript(const CScript& script, int& nType, int& nScriptType, bool& fIsOwner)
 {
-    return script.IsAnyAssetScript(nType, nScriptType, fIsOwner);
+    nScriptType = TX_PUBKEYHASH;
+    return script.IsAssetScript(nType, fIsOwner);
 }
 
 static bool AssetInfoFromScript(const CScript& script, std::string& name, CAmount& amount)
 {
-    return GetAssetInfoFromScript(script, name, amount, true);
+    return GetAssetInfoFromScript(script, name, amount);
 }
 
 static void WriteLE32(std::vector<unsigned char>& v, uint32_t x)
@@ -167,7 +168,7 @@ bool TradeLegFromTxOut(const CTxOut& out, TradeLeg& leg)
         leg.coins = out.nValue;
         return true;
     }
-    if (out.scriptPubKey.IsNullAsset() || out.scriptPubKey.IsTypedNullAssetForm() || out.scriptPubKey.IsUnspendable())
+    if (out.scriptPubKey.IsNullAsset() || out.scriptPubKey.IsUnspendable())
         return false;
     leg.amount = out.nValue;
     return true;
@@ -482,7 +483,7 @@ void CheckOffer(OfferInfo& info)
         info.errors.push_back("the same asset on both sides");
     CheckLeg(info, info.give, info.prevout, "offered");
     CheckLeg(info, info.want, out0, "asked");
-    if (info.want.fAsset && (out0.scriptPubKey.IsPayToScriptHash() || out0.scriptPubKey.IsP2SHAssetScript()) && !OfferAssetsOnScriptHash())
+    if (info.want.fAsset && out0.scriptPubKey.IsPayToScriptHash() && !OfferAssetsOnScriptHash())
         info.errors.push_back("output 0 sends an asset to a script hash address, which this chain doesn't allow yet");
 
     // 8. Asset rules
