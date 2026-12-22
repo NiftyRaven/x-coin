@@ -19,9 +19,10 @@ from decimal import Decimal
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error, connect_nodes_bi, JSONRPCException
 
-BURN_ISSUE = "n1issueAssetXXXXXXXXXXXXXXXXWdnemQ"
-BURN_REISSUE = "n1ReissueAssetXXXXXXXXXXXXXXWG9NLd"
-BURN_TAG = "n1addTagBurnXXXXXXXXXXXXXXXXX5oLMH"
+BURN_ISSUE = "yissueAssetXXXXXXXXXXXXXXXXXa53BzP"  # X Coin regtest burn addresses
+BURN_ISSUE_SUB = "yissueSubAssetXXXXXXXXXXXXXXXLKrKM"
+BURN_REISSUE = "yReissueAssetXXXXXXXXXXXXXXXcgSAHx"
+BURN_TAG = "yaddTagBurnXXXXXXXXXXXXXXXXXVtnNZw"
 SWAP = "SINGLE|ANYONECANPAY"
 
 
@@ -31,6 +32,18 @@ def compact_size(n):
     if n < 0x10000:
         return b"\xfd" + struct.pack("<H", n)
     return b"\xfe" + struct.pack("<I", n)
+
+
+def regtest_wif(wif):
+    """X Coin: the BIP174 vectors' keys are Bitcoin testnet WIF (version 239); re-encode them with this regtest's
+    secret-key version (247, "d"). The key itself is unchanged."""
+    from test_framework.address import byte_to_base58, chars
+    n = 0
+    for c in wif:
+        n = n * 58 + chars.index(c)
+    raw = n.to_bytes(38 if len(wif) > 51 else 37, 'big')
+    assert raw[0] == 239, wif
+    return byte_to_base58(raw[1:-4], 247)
 
 
 class Reader:
@@ -150,7 +163,7 @@ class PSBTTest(RavenTestFramework):
 
         for signer in d["signer"]:
             for key in signer["privkeys"]:
-                self.nodes[3].importprivkey(key, "", False)
+                self.nodes[3].importprivkey(regtest_wif(key), "", False)
         for signer in d["signer"][:1]:
             signed = self.nodes[3].walletprocesspsbt(signer["psbt"], True, "ALL", False, False)["psbt"]
             before = self.nodes[3].decodepsbt(signer["psbt"])
@@ -239,6 +252,12 @@ class PSBTTest(RavenTestFramework):
         assert "non_witness_utxo" in n1.decodepsbt(updated)["inputs"][0]
         assert_equal(n0.walletprocesspsbt(updated)["complete"], True)
 
+    @staticmethod
+    def lock_own_coins(node):
+        # X Coin: every node holds a lottery seat, so the "watch-only" coordinator also has coins of its own from
+        # the draw; lock them so it funds from the multisig only, as the test means.
+        node.lockunspent(False, [{"txid": u["txid"], "vout": u["vout"]} for u in node.listunspent() if u["spendable"]])
+
     def test_multisig(self):
         self.log.info("2 of 3 multisig with a coordinator that only watches")
         signers = self.nodes[:3]
@@ -254,6 +273,7 @@ class PSBTTest(RavenTestFramework):
 
         dest = signers[1].getnewaddress()
         # The coordinator can select and fund, but not sign
+        self.lock_own_coins(n3)
         funded = n3.walletcreatefundedpsbt([], {dest: 30}, 0, {"includeWatching": True, "changeAddress": multi["address"]})
         decoded = n3.decodepsbt(funded["psbt"])
         assert_equal(decoded["inputs"][0]["redeem_script"]["hex"], multi["redeemScript"])
@@ -272,6 +292,7 @@ class PSBTTest(RavenTestFramework):
         self.complete_and_send(second["psbt"], n3)
 
         # At the same time, all three, combined in any order
+        self.lock_own_coins(n3)
         funded = n3.walletcreatefundedpsbt([], {dest: 50}, 0, {"includeWatching": True, "changeAddress": multi["address"]})
         parts = [n.walletprocesspsbt(funded["psbt"])["psbt"] for n in signers]
         for i in (0, 1, 2):
@@ -326,6 +347,7 @@ class PSBTTest(RavenTestFramework):
         assert_raises_rpc_error(-8, "claims an output", signers[0].walletprocesspsbt, claim.text())
         assert_raises_rpc_error(-8, "claims an output", n3.utxoupdatepsbt, claim.text())
         self.complete_and_send(combined, n3)
+        n3.lockunspent(True)
         self.multi = multi
 
     def test_other_chain(self):
@@ -348,42 +370,49 @@ class PSBTTest(RavenTestFramework):
     def test_assets(self):
         self.log.info("Assets: two and three signers")
         n0, n1, n2 = self.nodes[:3]
-        n0.issue("GOLD", 1000, "", "", 2, True)
-        n1.issue("SILVER", 500, "", "", 0, True)
+        # X Coin: users can't issue roots; a signed-in X account (regtest: a mock sign-in) is assigned its identity
+        # root, and the assets here are sub-assets of it.
+        n0.mockxsignin("gold")
+        n0.linkxaccount("gold")
+        n1.mockxsignin("silver")
+        n1.linkxaccount("silver")
+        self.mine()
+        n0.issue("GOLD/COIN", 1000, "", "", 2, True)
+        n1.issue("SILVER/COIN", 500, "", "", 0, True)
         self.mine()
 
         # One signer: the wallet adds the asset, its change and the fee
         dest = n2.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([], [{dest: {"transfer": {"GOLD": 25.5}}}])
+        funded = n0.walletcreatefundedpsbt([], [{dest: {"transfer": {"GOLD/COIN": 25.5}}}])
         decoded = n0.decodepsbt(funded["psbt"])
         assets = decoded["summary"]["assets"]
-        assert_equal([(a["name"], a["type"], a["in"], a["out"]) for a in assets], [("GOLD", "root", 1000, 1000)])
+        assert_equal([(a["name"], a["type"], a["in"], a["out"]) for a in assets], [("GOLD/COIN", "sub", 1000, 1000)])
         assert_equal({t["vout"]: t["amount"] for t in assets[0]["to"]}, {0: Decimal("25.5"), funded["assetchangepos"][0]: Decimal("974.5")})
-        assert_equal(decoded["summary"]["wallet"]["assets"], {"GOLD": Decimal("-25.5")})
+        assert_equal(decoded["summary"]["wallet"]["assets"], {"GOLD/COIN": Decimal("-25.5")})
         assert_equal(set(decoded["summary"]["change"]), set(funded["assetchangepos"] + [funded["changepos"]]))
         assert_equal(decoded["summary"]["warnings"], [])
         # Coin outputs come after asset outputs only because the outputs of the caller stay where they are
         signed = n0.walletprocesspsbt(funded["psbt"])
         assert_equal(signed["complete"], True)
         self.complete_and_send(signed["psbt"])
-        assert_equal(n2.listmyassets("GOLD")["GOLD"], Decimal("25.5"))
-        assert_raises_rpc_error(-4, "Insufficient asset funds: GOLD", n1.walletcreatefundedpsbt, [], [{dest: {"transfer": {"GOLD": 1}}}])
+        assert_equal(n2.listmyassets("GOLD/COIN")["GOLD/COIN"], Decimal("25.5"))
+        assert_raises_rpc_error(-4, "Insufficient asset funds: GOLD/COIN", n1.walletcreatefundedpsbt, [], [{dest: {"transfer": {"GOLD/COIN": 1}}}])
 
-        # Three signers: n0 gives GOLD, n1 gives SILVER, n2 pays the fee
-        gold, silver = self.asset_utxo(n0, "GOLD"), self.asset_utxo(n1, "SILVER")
+        # Three signers: n0 gives GOLD/COIN, n1 gives SILVER/COIN, n2 pays the fee
+        gold, silver = self.asset_utxo(n0, "GOLD/COIN"), self.asset_utxo(n1, "SILVER/COIN")
         a0, a1 = n0.getnewaddress(), n1.getnewaddress()
         funded = n2.walletcreatefundedpsbt([gold, silver], [
-            {a1: {"transfer": {"GOLD": 74.5}}}, {a0: {"transfer": {"GOLD": 900}}},
-            {a0: {"transfer": {"SILVER": 100}}}, {a1: {"transfer": {"SILVER": 400}}}, {a0: 1}])
+            {a1: {"transfer": {"GOLD/COIN": 74.5}}}, {a0: {"transfer": {"GOLD/COIN": 900}}},
+            {a0: {"transfer": {"SILVER/COIN": 100}}}, {a1: {"transfer": {"SILVER/COIN": 400}}}, {a0: 1}])
         assert_equal(funded["assetchangepos"], [])
         psbt = funded["psbt"]
         view = n1.decodepsbt(psbt)["summary"]
-        assert_equal(view["wallet"]["assets"], {"GOLD": Decimal("74.5"), "SILVER": -100})
+        assert_equal(view["wallet"]["assets"], {"GOLD/COIN": Decimal("74.5"), "SILVER/COIN": -100})
         assert_equal(view["wallet"]["coins"], 0)
         assert_equal(n0.decodepsbt(psbt)["summary"]["wallet"]["coins"], 1)
         # Inputs of others are change of nobody: what isn't in the outputs goes to whoever funds. That shows
-        greedy = n2.walletcreatefundedpsbt([gold], [{a1: {"transfer": {"GOLD": 1}}}])
-        assert_equal(n0.decodepsbt(greedy["psbt"])["summary"]["wallet"]["assets"], {"GOLD": Decimal("-974.5")})
+        greedy = n2.walletcreatefundedpsbt([gold], [{a1: {"transfer": {"GOLD/COIN": 1}}}])
+        assert_equal(n0.decodepsbt(greedy["psbt"])["summary"]["wallet"]["assets"], {"GOLD/COIN": Decimal("-974.5")})
         # Every order
         s2 = n2.walletprocesspsbt(psbt)
         assert_equal(len(s2["signed"]), len(n2.decodepsbt(psbt)["tx"]["vin"]) - 2)
@@ -394,16 +423,16 @@ class PSBTTest(RavenTestFramework):
         combined = self.nodes[3].combinepsbt([n1.walletprocesspsbt(psbt)["psbt"], s2["psbt"], n0.walletprocesspsbt(psbt)["psbt"]])
         assert_equal(self.nodes[3].finalizepsbt(combined)["hex"], self.nodes[3].finalizepsbt(s201["psbt"])["hex"])
         self.complete_and_send(combined, self.nodes[3])
-        assert_equal(n1.listmyassets("GOLD")["GOLD"], Decimal("74.5"))
-        assert_equal(n0.listmyassets("SILVER")["SILVER"], 100)
+        assert_equal(n1.listmyassets("GOLD/COIN")["GOLD/COIN"], Decimal("74.5"))
+        assert_equal(n0.listmyassets("SILVER/COIN")["SILVER/COIN"], 100)
 
         # What the summary and the rules say about a transaction that loses or makes assets
-        gold = self.asset_utxo(n1, "GOLD")
+        gold = self.asset_utxo(n1, "GOLD/COIN")
         coin = self.utxo(n1)
-        burnt = n1.utxoupdatepsbt(n1.createpsbt([gold, coin], [{a1: {"transfer": {"GOLD": 70}}}]))
-        assert any("GOLD: 74.50 in the inputs, 70.00 in the outputs" in w for w in n1.decodepsbt(burnt)["summary"]["warnings"])
+        burnt = n1.utxoupdatepsbt(n1.createpsbt([gold, coin], [{a1: {"transfer": {"GOLD/COIN": 70}}}]))
+        assert any("GOLD/COIN: 74.50 in the inputs, 70.00 in the outputs" in w for w in n1.decodepsbt(burnt)["summary"]["warnings"])
         assert "bad-tx-inputs-outputs-mismatch" in n1.analyzepsbt(burnt)["rules"]["reject-reason"]
-        made = n1.utxoupdatepsbt(n1.createpsbt([coin], [{a1: {"transfer": {"GOLD": 70}}}]))
+        made = n1.utxoupdatepsbt(n1.createpsbt([coin], [{a1: {"transfer": {"GOLD/COIN": 70}}}]))
         assert "bad-tx-inputs-outputs-mismatch" in n1.analyzepsbt(made)["rules"]["reject-reason"]
 
 
@@ -413,114 +442,59 @@ class PSBTTest(RavenTestFramework):
 
         # Issue: the owner token and the asset come last, change before them
         dest = n0.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([], [{BURN_ISSUE: 500}, {dest: {"issue": {"asset_name": "ACME", "asset_quantity": 100, "units": 0, "reissuable": 1, "has_ipfs": 0}}}])
+        # X Coin: GOLD/ACME is a sub-asset, so the parent's owner token GOLD! goes in and comes back out
+        parent = self.asset_utxo(n0, "GOLD!")
+        funded = n0.walletcreatefundedpsbt([parent], [{BURN_ISSUE_SUB: 100}, {dest: {"transfer": {"GOLD!": 1}}}, {dest: {"issue": {"asset_name": "GOLD/ACME", "asset_quantity": 100, "units": 0, "reissuable": 1, "has_ipfs": 0}}}])
         summary = n0.decodepsbt(funded["psbt"])["summary"]
-        assert_equal([o["type"] for o in summary["outputs"]], ["coin", "coin", "issue owner token", "issue"])
-        assert_equal(summary["coins"]["burned"], 500)
-        assert_equal(summary["owner_tokens"][0]["issued"], 1)
+        types = [o["type"] for o in summary["outputs"]]
+        assert_equal(types[-2:], ["issue owner token", "issue"])
+        assert "transfer" in types
+        assert_equal(summary["coins"]["burned"], 100)
+        assert_equal([t["issued"] for t in summary["owner_tokens"] if t["name"] == "GOLD/ACME!"], [1])
         assert_equal(n0.analyzepsbt(funded["psbt"])["rules"]["valid"], True)
         self.complete_and_send(n0.walletprocesspsbt(funded["psbt"])["psbt"])
 
         # Reissue by the holder of the owner token, the fee and the burn paid by somebody else
-        owner = self.asset_utxo(n0, "ACME!")
-        funded = n1.walletcreatefundedpsbt([owner], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "ACME", "asset_quantity": 50}}}])
+        owner = self.asset_utxo(n0, "GOLD/ACME!")
+        funded = n1.walletcreatefundedpsbt([owner], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "GOLD/ACME", "asset_quantity": 50}}}])
         summary = n0.decodepsbt(funded["psbt"])["summary"]
-        assert_equal([(o["name"], o["in"], o["out"]) for o in summary["owner_tokens"]], [("ACME!", 1, 1)])
+        assert_equal([(o["name"], o["in"], o["out"]) for o in summary["owner_tokens"]], [("GOLD/ACME!", 1, 1)])
         assert_equal(summary["owner_tokens"][0]["to"][0]["address"], dest)
         assert_equal(n0.analyzepsbt(funded["psbt"])["rules"]["valid"], True)
         one = n1.walletprocesspsbt(funded["psbt"])
         assert_equal(one["complete"], False)
         # Who signs is told that an owner token is spent
-        assert "Input 0: a signature spends the owner token ACME!" in one["warnings"]
+        assert "Input 0: a signature spends the owner token GOLD/ACME!" in one["warnings"]
         two = n0.walletprocesspsbt(one["psbt"])
-        assert "Input 0: a signature spends the owner token ACME! of this wallet" in two["warnings"]
-        assert "Input 0: a signature spends the owner token ACME! of this wallet" in n0.decodepsbt(one["psbt"])["summary"]["warnings"]
+        assert "Input 0: a signature spends the owner token GOLD/ACME! of this wallet" in two["warnings"]
+        assert "Input 0: a signature spends the owner token GOLD/ACME! of this wallet" in n0.decodepsbt(one["psbt"])["summary"]["warnings"]
         assert_equal((two["complete"], two["signed"]), (True, [0]))
         self.complete_and_send(two["psbt"])
-        assert_equal(n0.listmyassets("ACME")["ACME"], 150)
+        assert_equal(n0.listmyassets("GOLD/ACME")["GOLD/ACME"], 150)
 
         # The wallet that has the token adds it by itself
-        funded = n0.walletcreatefundedpsbt([], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "ACME", "asset_quantity": 1}}}])
+        funded = n0.walletcreatefundedpsbt([], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "GOLD/ACME", "asset_quantity": 1}}}])
         assert_equal(n0.decodepsbt(funded["psbt"])["summary"]["owner_tokens"][0]["in"], 1)
 
         # Handing over an owner token is shown
         away = n2.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([], [{away: {"transfer": {"ACME!": 1}}}])
+        funded = n0.walletcreatefundedpsbt([], [{away: {"transfer": {"GOLD/ACME!": 1}}}])
         signed = n0.walletprocesspsbt(funded["psbt"])
-        assert "ACME! moves to another address: %s" % away in signed["warnings"]
+        assert "GOLD/ACME! moves to another address: %s" % away in signed["warnings"]
         self.complete_and_send(signed["psbt"])
-        assert_equal(n2.listmyassets("ACME!")["ACME!"], 1)
+        assert_equal(n2.listmyassets("GOLD/ACME!")["GOLD/ACME!"], 1)
 
         # Nobody but the holder can make the transaction complete
-        owner = self.asset_utxo(n2, "ACME!")
-        funded = n0.walletcreatefundedpsbt([owner], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "ACME", "asset_quantity": 5}}}])
+        owner = self.asset_utxo(n2, "GOLD/ACME!")
+        funded = n0.walletcreatefundedpsbt([owner], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "GOLD/ACME", "asset_quantity": 5}}}])
         signed = n0.walletprocesspsbt(funded["psbt"])
         assert_equal(signed["complete"], False)
         assert_equal(n0.finalizepsbt(signed["psbt"])["complete"], False)
 
-    def test_restricted(self):
-        self.log.info("Restricted assets: issue, tag, transfer, freeze")
-        n0, n1, n2 = self.nodes[:3]
-        n0.issue("CORP", 1, "", "", 0, True)
-        n0.issuequalifierasset("#KYC", 5)
-        self.mine()
-
-        holder = n1.getnewaddress()
-        issuer = n0.getnewaddress()
-        # Tags: the qualifier is in the wallet, change goes to the address that is given
-        tag_change = n0.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([], [{BURN_TAG: Decimal("0.2")}, {tag_change: {"tag_addresses": {"qualifier": "#KYC", "addresses": [holder, issuer], "change_quantity": 5}}}])
-        summary = n0.decodepsbt(funded["psbt"])["summary"]
-        assert_equal([(o["type"], o.get("address")) for o in summary["outputs"] if "tag" in o["type"]], [("tag address", holder), ("tag address", issuer)])
-        self.complete_and_send(n0.walletprocesspsbt(funded["psbt"])["psbt"])
-        assert_equal(n0.checkaddresstag(holder, "#KYC"), True)
-
-        n0.issuerestrictedasset("$CORP", 1000, "#KYC", issuer, "", 0, True)
-        self.mine()
-
-        # The change of a restricted asset goes back to an address that the verifier accepts
-        funded = n0.walletcreatefundedpsbt([], [{holder: {"transfer": {"$CORP": 100}}}])
-        summary = n0.decodepsbt(funded["psbt"])["summary"]
-        assert_equal(summary["restricted_assets"], ["$CORP"])
-        assert_equal({t["address"]: t["amount"] for t in summary["assets"][0]["to"]}, {holder: 100, issuer: 900})
-        self.complete_and_send(n0.walletprocesspsbt(funded["psbt"])["psbt"])
-        assert_equal(n1.listmyassets("$CORP")["$CORP"], 100)
-
-        # To an address without the tag: the rules say so before anybody signs
-        bad = n0.walletcreatefundedpsbt([], [{n2.getnewaddress(): {"transfer": {"$CORP": 1}}}])
-        rules = n0.analyzepsbt(bad["psbt"])["rules"]
-        assert_equal(rules["valid"], False)
-
-        # Two signers: n1 moves its restricted asset, n0 pays
-        corp = self.asset_utxo(n1, "$CORP")
-        funded = n0.walletcreatefundedpsbt([corp], [{issuer: {"transfer": {"$CORP": 40}}}, {holder: {"transfer": {"$CORP": 60}}}])
-        signed = n1.walletprocesspsbt(n0.walletprocesspsbt(funded["psbt"])["psbt"])
-        assert_equal(signed["complete"], True)
-        self.complete_and_send(signed["psbt"])
-
-        corp = self.asset_utxo(n1, "$CORP")
-        # Freeze: needs CORP!, the summary names the address, then the holder can't move it
-        owner_to = n0.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([], [{owner_to: {"freeze_addresses": {"asset_name": "$CORP", "addresses": [holder]}}}])
-        summary = n0.decodepsbt(funded["psbt"])["summary"]
-        assert_equal([(o["asset"], o["address"]) for o in summary["outputs"] if o["type"] == "freeze address"], [("$CORP", holder)])
-        assert_equal([o["name"] for o in summary["owner_tokens"]], ["CORP!"])
-        self.complete_and_send(n0.walletprocesspsbt(funded["psbt"])["psbt"])
-        frozen = n0.walletcreatefundedpsbt([corp], [{issuer: {"transfer": {"$CORP": 60}}}])
-        assert_equal(n0.analyzepsbt(frozen["psbt"])["rules"]["reject-reason"], "bad-txns-restricted-asset-transfer-from-frozen-address")
-        funded = n0.walletcreatefundedpsbt([], [{owner_to: {"freeze_asset": {"asset_name": "$CORP"}}}])
-        assert any("freezes $CORP for all addresses" in w for w in n0.decodepsbt(funded["psbt"])["summary"]["warnings"])
-
-        # Reissue without a new verifier
-        funded = n0.walletcreatefundedpsbt([], [{BURN_REISSUE: 100}, {issuer: {"reissue_restricted": {"asset_name": "$CORP", "asset_quantity": 10}}}])
-        assert_equal([o["type"] for o in n0.decodepsbt(funded["psbt"])["summary"]["outputs"]], ["coin", "coin", "transfer", "reissue"])
-        assert_equal(n0.analyzepsbt(funded["psbt"])["rules"]["valid"], True)
-        self.complete_and_send(n0.walletprocesspsbt(funded["psbt"])["psbt"])
-
     def test_swap(self):
         self.log.info("Swap offers: SINGLE|ANYONECANPAY")
         n0, n1, n2 = self.nodes[:3]
-        gold = self.asset_utxo(n1, "GOLD")
+        gold = self.asset_utxo(n1, "GOLD/COIN")
         pay = n1.getnewaddress()
         offer = n1.createpsbt([dict(gold, sighashtype=SWAP)], [{pay: 25}])
         offer = n1.utxoupdatepsbt(offer)
@@ -535,9 +509,9 @@ class PSBTTest(RavenTestFramework):
 
         # The taker starts from the offer and pays with an own wallet
         to = n2.getnewaddress()
-        taken = n2.walletcreatefundedpsbt([], [{to: {"transfer": {"GOLD": 74.5}}}], 0, {"psbt": offer})
+        taken = n2.walletcreatefundedpsbt([], [{to: {"transfer": {"GOLD/COIN": 74.5}}}], 0, {"psbt": offer})
         view = n2.decodepsbt(taken["psbt"])
-        assert_equal(view["summary"]["wallet"]["assets"], {"GOLD": Decimal("74.5")})
+        assert_equal(view["summary"]["wallet"]["assets"], {"GOLD/COIN": Decimal("74.5")})
         assert_equal(view["summary"]["wallet"]["coins"], -25 - taken["fee"])
         assert_equal(view["signatures_valid"], True)
         assert_equal(n2.analyzepsbt(taken["psbt"])["inputs"][0]["is_final"], True)
@@ -548,7 +522,7 @@ class PSBTTest(RavenTestFramework):
         assert_equal(n1.getreceivedbyaddress(pay), 25)
 
         # joinpsbts keeps it as well, if the offer is first
-        gold = self.asset_utxo(n2, "GOLD")
+        gold = self.asset_utxo(n2, "GOLD/COIN")
         pay = n2.getnewaddress()
         offer = n2.walletprocesspsbt(n2.createpsbt([dict(gold, sighashtype=SWAP)], [{pay: 10}]), True, SWAP, True, False)["psbt"]
         mine = n0.createpsbt([self.utxo(n0, 100)], [{n0.getnewaddress(): 1}])
@@ -610,6 +584,7 @@ class PSBTTest(RavenTestFramework):
         n3.importpubkey(info["pubkey"], "", False)
         n3.rescanblockchain()
         n3.lockunspent(False, [{"txid": u["txid"], "vout": u["vout"]} for u in n3.listunspent() if u["address"] == self.multi["address"]])
+        self.lock_own_coins(n3)
         funded = n3.walletcreatefundedpsbt([], {n0.getnewaddress(): 3}, 0, {"includeWatching": True, "changeAddress": address})
         assert_equal(n3.walletprocesspsbt(funded["psbt"])["complete"], False)
         summary = n3.decodepsbt(funded["psbt"])["summary"]
@@ -619,10 +594,10 @@ class PSBTTest(RavenTestFramework):
         self.complete_and_send(signed["psbt"], n3)
 
         # Assets of a watched address: the coordinator names the input and the owner signs
-        n0.transfer("ACME", 7, address)
+        n0.transfer("GOLD/ACME", 7, address)
         self.mine()
-        acme = self.asset_utxo(n1, "ACME")
-        funded = n3.walletcreatefundedpsbt([acme], [{n0.getnewaddress(): {"transfer": {"ACME": 7}}}], 0, {"includeWatching": True, "changeAddress": address})
+        acme = self.asset_utxo(n1, "GOLD/ACME")
+        funded = n3.walletcreatefundedpsbt([acme], [{n0.getnewaddress(): {"transfer": {"GOLD/ACME": 7}}}], 0, {"includeWatching": True, "changeAddress": address})
         signed = n1.walletprocesspsbt(funded["psbt"])
         assert_equal(signed["complete"], True)
         self.complete_and_send(signed["psbt"], n3)
@@ -655,28 +630,28 @@ class PSBTTest(RavenTestFramework):
 
     def test_p2sh_assets(self):
         n0, n1, n2, n3 = self.nodes
-        script = n0.decodepsbt(n0.createpsbt([], {self.multi["address"]: {"transfer": {"ACME": 1}}}))["tx"]["vout"][0]["scriptPubKey"]
+        script = n0.decodepsbt(n0.createpsbt([], {self.multi["address"]: {"transfer": {"GOLD/ACME": 1}}}))["tx"]["vout"][0]["scriptPubKey"]
         if script["type"] != "transfer_asset":
             self.log.info("Assets on P2SH: not on this chain, skipped")
             return
         self.log.info("Assets on P2SH: 2 of 3 custody of an asset and of an owner token")
-        n0.issue("VAULT", 100, "", "", 0, True)
+        n0.issue("GOLD/VAULT", 100, "", "", 0, True)
         self.mine()
-        n0.transfer("VAULT", 100, self.multi["address"])
-        n0.transfer("VAULT!", 1, self.multi["address"])
+        n0.transfer("GOLD/VAULT", 100, self.multi["address"])
+        n0.transfer("GOLD/VAULT!", 1, self.multi["address"])
         self.mine()
         outs = {}
         tip = n0.getblock(n0.getbestblockhash(), 2)
         for tx in tip["tx"]:
             for out in tx["vout"]:
                 asset = out["scriptPubKey"].get("asset")
-                if asset and asset["name"].startswith("VAULT") and self.multi["address"] in out["scriptPubKey"]["addresses"]:
+                if asset and asset["name"].startswith("GOLD/VAULT") and self.multi["address"] in out["scriptPubKey"]["addresses"]:
                     outs[asset["name"]] = {"txid": tx["txid"], "vout": out["n"]}
-        assert_equal(set(outs), {"VAULT", "VAULT!"})
+        assert_equal(set(outs), {"GOLD/VAULT", "GOLD/VAULT!"})
 
         # Transfer, change back to the custody address, fee from n0
         dest = n2.getnewaddress()
-        funded = n0.walletcreatefundedpsbt([outs["VAULT"]], [{dest: {"transfer": {"VAULT": 30}}}], 0, {"assetChangeAddress": self.multi["address"]})
+        funded = n0.walletcreatefundedpsbt([outs["GOLD/VAULT"]], [{dest: {"transfer": {"GOLD/VAULT": 30}}}], 0, {"assetChangeAddress": self.multi["address"]})
         assert_equal(n3.decodepsbt(funded["psbt"])["summary"]["assets"][0]["in"], 100)
         paid = n0.walletprocesspsbt(funded["psbt"], True, "ALL", True, False)["psbt"]
         # Somebody without the script or keys
@@ -684,15 +659,15 @@ class PSBTTest(RavenTestFramework):
         done = n2.walletprocesspsbt(paid)
         assert_equal(done["complete"], True)
         self.complete_and_send(done["psbt"], n3)
-        assert_equal(n2.listmyassets("VAULT")["VAULT"], 30)
+        assert_equal(n2.listmyassets("GOLD/VAULT")["GOLD/VAULT"], 30)
 
         # Reissue with an owner token in custody, two signers at the same time, n2 pays
-        funded = n2.walletcreatefundedpsbt([outs["VAULT!"]], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "VAULT", "asset_quantity": 5, "owner_change_address": self.multi["address"]}}}])
+        funded = n2.walletcreatefundedpsbt([outs["GOLD/VAULT!"]], [{BURN_REISSUE: 100}, {dest: {"reissue": {"asset_name": "GOLD/VAULT", "asset_quantity": 5, "owner_change_address": self.multi["address"]}}}])
         fee = n2.walletprocesspsbt(funded["psbt"], True, "ALL", True, False)["psbt"]
         combined = n3.combinepsbt([fee, n1.walletprocesspsbt(funded["psbt"], True, "ALL", True, False)["psbt"]])
         assert_equal(n3.finalizepsbt(combined)["complete"], True)
         self.complete_and_send(combined, n3)
-        assert_equal(n2.listmyassets("VAULT")["VAULT"], 35)
+        assert_equal(n2.listmyassets("GOLD/VAULT")["GOLD/VAULT"], 35)
 
 
     def test_malformed(self):
@@ -701,7 +676,7 @@ class PSBTTest(RavenTestFramework):
         dest = n0.getnewaddress()
         for text in ["", "cHNidP8=", "AAAA", "!!!!", "cHNidP8B", "cHNidP8A"]:
             assert_raises_rpc_error(-22, "TX decode failed", n0.decodepsbt, text)
-        funded = n0.walletcreatefundedpsbt([], [{dest: {"transfer": {"SILVER": 1}}}])
+        funded = n0.walletcreatefundedpsbt([], [{dest: {"transfer": {"SILVER/COIN": 1}}}])
         signed = n0.walletprocesspsbt(funded["psbt"], True, "ALL", True, False)["psbt"]
         final = n0.walletprocesspsbt(funded["psbt"])["psbt"]
         assert_raises_rpc_error(-22, "extra data", n0.decodepsbt, base64.b64encode(base64.b64decode(signed) + b"\x00").decode())
@@ -767,7 +742,7 @@ class PSBTTest(RavenTestFramework):
         self.test_other_chain()
         self.test_assets()
         self.test_owner_tokens()
-        self.test_restricted()
+        # X Coin: restricted and qualifier assets were removed (test_restricted is RVN's)
         self.test_swap()
         self.test_keypaths()
         self.test_p2sh_assets()

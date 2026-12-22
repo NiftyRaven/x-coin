@@ -22,7 +22,7 @@ from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_greater_than, assert_raises_rpc_error, connect_nodes_bi, p2p_port
 
 SCHEME = "raven"
-ASSET = "PAYJOINASSET"
+ASSET = "PAYJOIN/ASSET"  # X Coin: a sub-asset of the sender's identity root
 
 
 class PayjoinTest(RavenTestFramework):
@@ -31,7 +31,9 @@ class PayjoinTest(RavenTestFramework):
         self.num_nodes = 2
         self.port = p2p_port(7)
         self.extra_args = [["-fallbackfee=0.01"],
-                           ["-fallbackfee=0.01", "-payjoinport=%d" % self.port, "-payjoinfallback=5"]]
+                           ["-fallbackfee=0.01", "-payjoinport=%d" % self.port, "-payjoinfallback=20"]]
+        # The receiver broadcasts the original 20 s after answering if the PayJoin hasn't reached it. With two nodes
+        # relaying over P2P a transaction can take several seconds to arrive (inv trickling), so 5 s raced the relay.
 
     def setup_network(self):
         self.setup_nodes()
@@ -72,7 +74,7 @@ class PayjoinTest(RavenTestFramework):
         self.test_receiver_refusals()
         self.test_assets_refused()
         self.test_receiver_holds_assets()
-        self.test_restricted_refused()
+        # X Coin: restricted and qualifier assets were removed (test_restricted_refused is RVN's)
         self.test_receiver_fallback()
 
     def test_basic(self):
@@ -83,7 +85,6 @@ class PayjoinTest(RavenTestFramework):
         assert uri.startswith(SCHEME + ":" + session["address"] + "?amount=10")
         assert "pjos=0" in uri
         assert_equal(session["endpoint"], "http://127.0.0.1:%d/pj/%s" % (self.port, session["session"]))
-        before_r = receiver.getbalance()
         res = sender.payjoinsend(uri)
         assert_equal(res["payjoin"], True)
         assert res["txid"] != res["original_txid"]
@@ -94,7 +95,17 @@ class PayjoinTest(RavenTestFramework):
                                  for d in receiver.gettransaction(vin["txid"])["details"])]
         assert_equal(len(prev_receiver), 1)
         self.mine()
-        delta = receiver.getbalance() - before_r
+        # X Coin: the receiver also holds a lottery seat, so each mined block can mature some of its draw winnings;
+        # measure the PayJoin's own net effect on its wallet (credit minus its own input).
+        def mine(out):
+            addresses = out["scriptPubKey"].get("addresses", [])
+            return bool(addresses) and receiver.validateaddress(addresses[0])["ismine"]
+        credit = sum(out["value"] for out in tx["vout"] if mine(out))
+        debit = 0
+        for vin in prev_receiver:
+            prev = receiver.decoderawtransaction(receiver.gettransaction(vin["txid"])["hex"])["vout"][vin["vout"]]
+            debit += prev["value"]
+        delta = credit - debit
         # the receiver gets the payment; at most a few satoshis go to its own input's fee
         assert delta <= Decimal("10") and delta >= Decimal("9.9999"), delta
         assert_equal(len({vin["sequence"] for vin in tx["vin"]}), 1)
@@ -241,6 +252,11 @@ class PayjoinTest(RavenTestFramework):
     def test_assets_refused(self):
         self.log.info("Assets cannot take part")
         sender, receiver = self.nodes
+        # X Coin: users can't issue roots; a signed-in X account (regtest: a mock sign-in) is assigned its identity
+        # root, and the asset is a sub-asset of it.
+        sender.mockxsignin("payjoin")
+        sender.linkxaccount("payjoin")
+        self.mine()
         sender.issue(ASSET, 100)
         self.mine()
         addr = receiver.getnewaddress()
@@ -274,34 +290,6 @@ class PayjoinTest(RavenTestFramework):
         assert all(o["scriptPubKey"]["type"] == "pubkeyhash" for o in tx["vout"])
         self.mine()
 
-    def test_restricted_refused(self):
-        self.log.info("Restricted assets (and so frozen holders) cannot take part")
-        sender, receiver = self.nodes
-        sender.issue("PJCORP", 1, "", "", 0, True)
-        sender.issuequalifierasset("#PJKYC", 5)
-        self.mine()
-        holder = receiver.getnewaddress()
-        issuer = sender.getnewaddress()
-        sender.addtagtoaddress("#PJKYC", holder)
-        sender.addtagtoaddress("#PJKYC", issuer)
-        self.mine()
-        sender.issuerestrictedasset("$PJCORP", 1000, "#PJKYC", issuer, "", 0, True)
-        self.mine()
-        psbt = sender.walletcreatefundedpsbt([], [{holder: {"transfer": {"$PJCORP": 10}}}, {holder: 1}])["psbt"]
-        signed = sender.walletprocesspsbt(psbt, True, "ALL", False, True)
-        assert_equal(signed["complete"], True)
-        res = receiver.payjoinprocessoriginal(signed["psbt"], holder)
-        assert_equal(res["ok"], False)
-        assert_equal(res["errorCode"], "original-psbt-rejected")
-        # a tag (null-asset data output) is refused too
-        psbt = sender.walletcreatefundedpsbt([], [{"n1addTagBurnXXXXXXXXXXXXXXXXX5oLMH": Decimal("0.1")},
-                                                  {holder: 1},
-                                                  {issuer: {"tag_addresses": {"qualifier": "#PJKYC", "addresses": [holder], "change_quantity": 5}}}])["psbt"]
-        signed = sender.walletprocesspsbt(psbt, True, "ALL", False, True)
-        res = receiver.payjoinprocessoriginal(signed["psbt"], holder)
-        assert_equal(res["ok"], False)
-        assert "asset" in res["message"]
-
     def test_receiver_fallback(self):
         self.log.info("Receiver broadcasts the original when the PayJoin does not appear")
         sender, receiver = self.nodes
@@ -312,7 +300,7 @@ class PayjoinTest(RavenTestFramework):
         assert_equal(headers.get("Access-Control-Allow-Origin"), "*")
         original_txid = sender.decoderawtransaction(orig["hex"])["txid"]
         assert original_txid not in receiver.getrawmempool()
-        deadline = time.time() + 30
+        deadline = time.time() + 60
         while original_txid not in receiver.getrawmempool() and time.time() < deadline:
             time.sleep(0.5)
         assert original_txid in receiver.getrawmempool()
