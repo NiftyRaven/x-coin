@@ -21,7 +21,7 @@ from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_greater_than_or_equal, wait_until
 
 # In the fixture: an address it handed out, and how many HD keys it holds.
-FIXTURE_ADDRESS = 'n3UErbJ9jmSSmiE6ZeibuayUvRUuuNRMY4'
+FIXTURE_ADDRESS = 'yiGjQjwWKzsrVHGcGpNqyDsJB3xGVqs4K4'  # the fixture's key with X Coin's regtest prefix (140)
 FIXTURE_KEYS = 170
 
 
