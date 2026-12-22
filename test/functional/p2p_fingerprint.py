@@ -12,8 +12,8 @@ the node should pretend that it does not have it to avoid fingerprinting.
 """
 
 import time
-from test_framework.blocktools import create_block, create_coinbase
-from test_framework.mininode import CInv, NetworkThread, NodeConn, NodeConnCB, MsgHeaders, MsgBlock, MsgGetdata, MsgGetHeaders, wait_until
+from test_framework.blocktools import build_lottery_chain
+from test_framework.mininode import CInv, NODE_NETWORK, NODE_WITNESS, NetworkThread, NodeConn, NodeConnCB, MsgHeaders, MsgWitnessBlock, MsgGetdata, MsgGetHeaders, wait_until
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, p2p_port
 
@@ -24,19 +24,9 @@ class P2PFingerprintTest(RavenTestFramework):
 
     # Build a chain of blocks on top of given one
     @staticmethod
-    def build_chain(nblocks, prev_hash, prev_height, prev_median_time):
-        blocks = []
-        for _ in range(nblocks):
-            coinbase = create_coinbase(prev_height + 1)
-            block_time = prev_median_time + 1
-            block = create_block(int(prev_hash, 16), coinbase, block_time)
-            block.solve()
-
-            blocks.append(block)
-            prev_hash = block.hash
-            prev_height += 1
-            prev_median_time = block_time
-        return blocks
+    def build_chain(node, nblocks, prev_hash, prev_height, prev_median_time):
+        # X Coin: each block pays the lottery draw (the node prices the coinbase; the chain forks off a stored block)
+        return build_lottery_chain(node, nblocks, int(prev_hash, 16), prev_height + 1, prev_median_time + 1)
 
     # Send a getdata request for a given block hash
     @staticmethod
@@ -73,14 +63,14 @@ class P2PFingerprintTest(RavenTestFramework):
     def run_test(self):
         node0 = NodeConnCB()
 
-        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], node0)]
+        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], node0, services=NODE_NETWORK | NODE_WITNESS)]
         node0.add_connection(connections[0])
 
         NetworkThread().start()
         node0.wait_for_verack()
 
         # Set node time to 60 days ago
-        self.nodes[0].setmocktime(int(time.time()) - 60 * 24 * 60 * 6)
+        self.nodes[0].setmocktime(int(time.time()) - 60 * 24 * 60 * 60)
 
         # Generating a chain of 10 blocks
         block_hashes = self.nodes[0].generate(nblocks=10)
@@ -89,13 +79,13 @@ class P2PFingerprintTest(RavenTestFramework):
         height = len(block_hashes) - 2
         block_hash = block_hashes[height - 1]
         block_time = self.nodes[0].getblockheader(block_hash)["mediantime"] + 1
-        new_blocks = self.build_chain(5, block_hash, height, block_time)
+        new_blocks = self.build_chain(self.nodes[0], 5, block_hash, height, block_time)
 
         # Force reorg to a longer chain
         node0.send_message(MsgHeaders(new_blocks))
         node0.wait_for_getdata()
         for block in new_blocks:
-            node0.send_and_ping(MsgBlock(block))
+            node0.send_and_ping(MsgWitnessBlock(block))
 
         # Check that reorg succeeded
         assert_equal(self.nodes[0].getblockcount(), 13)

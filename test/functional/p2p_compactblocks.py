@@ -9,15 +9,18 @@ Test compact blocks (BIP 152).
 
 Version 1 compact blocks are pre-segwit (txids)
 Version 2 compact blocks are post-segwit (wtxids)
+
+Segwit is active from the genesis block here, so there is no node without it
+(Bitcoin's test has one). Peers may still be of version 1.
 """
 
-from test_framework.mininode import (NodeConnCB, mininode_lock, MsgGetHeaders, MsgHeaders, CBlockHeader, MsgBlock, CTransaction, CTxIn, CTxOut, COutPoint, MsgCmpctBlock, MsgSendCmpct, MsgSendHeaders,
+from test_framework.mininode import (NodeConnCB, mininode_lock, MsgGetHeaders, MsgHeaders, CBlockHeader, MsgWitnessBlock, CTransaction, CTxIn, CTxOut, COutPoint, MsgCmpctBlock, MsgSendCmpct, MsgSendHeaders,
                                      P2PHeaderAndShortIDs, PrefilledTransaction, from_hex, CBlock, HeaderAndShortIDs, CInv, MsgGetdata, MsgInv, calculate_shortid, MsgWitnessBlocktxn, MsgBlockTxn,
                                      BlockTransactions, MsgTx, MSG_WITNESS_FLAG, MsgWitnessBlock, MsgGetBlockTxn, BlockTransactionsRequest, to_hex, CTxInWitness, ser_uint256, NodeConn, NODE_NETWORK,
                                      NetworkThread, NODE_WITNESS)
 from test_framework.test_framework import RavenTestFramework
-from test_framework.util import wait_until, assert_equal, satoshi_round, Decimal, random, get_bip9_status, p2p_port, sync_blocks
-from test_framework.blocktools import create_block, create_coinbase, add_witness_commitment
+from test_framework.util import wait_until, assert_equal, satoshi_round, Decimal, random, p2p_port, sync_blocks
+from test_framework.blocktools import add_lottery_coinbase, sign_coinbase_spend, create_block, create_coinbase, add_witness_commitment
 from test_framework.script import CScript, OP_TRUE
 
 # TestNode: A peer we use to send messages to xcoind, and store responses.
@@ -37,13 +40,13 @@ class TestNode(NodeConnCB):
     def on_cmpctblock(self, conn, message):
         self.block_announced = True
         self.last_message["cmpctblock"].header_and_shortids.header.calc_x16r()
-        self.announced_blockhashes.add(self.last_message["cmpctblock"].header_and_shortids.header.sha256)
+        self.announced_blockhashes.add(self.last_message["cmpctblock"].header_and_shortids.header.x16r)
 
     def on_headers(self, conn, message):
         self.block_announced = True
         for x in self.last_message["headers"].headers:
             x.calc_x16r()
-            self.announced_blockhashes.add(x.sha256)
+            self.announced_blockhashes.add(x.x16r)
 
     def on_inv(self, conn, message):
         for x in self.last_message["inv"].inv:
@@ -97,9 +100,8 @@ class TestNode(NodeConnCB):
 class CompactBlocksTest(RavenTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
-        # Node0 = pre-segwit, node1 = segwit-aware
         self.num_nodes = 2
-        self.extra_args = [["-vbparams=segwit:0:0"], ["-txindex"]]
+        self.extra_args = [["-txindex"], ["-txindex"]]
         self.utxos = []
 
     @staticmethod
@@ -108,34 +110,34 @@ class CompactBlocksTest(RavenTestFramework):
         tip = node.getbestblockhash()
         mtp = node.getblockheader(tip)['mediantime']
         block = create_block(int(tip, 16), create_coinbase(height + 1), mtp + 1)
-        block.nVersion = 4
-        if segwit:
-            add_witness_commitment(block)
-        block.solve()
+        # X Coin: the coinbase pays the lottery draw (and gets the witness commitment when it needs one)
+        add_lottery_coinbase(node, block)
         return block
 
     # Create 10 more anyone-can-spend utxo's for testing.
     def make_utxos(self):
         # Doesn't matter which node we use, just use node0.
+        # X Coin: the lottery pays the coinbase to the seats' scripts; a winner's output is split into the
+        # anyone-can-spend outputs instead, signed by the node that holds the seat's key.
         block = self.build_block_on_tip(self.nodes[0])
-        self.test_node.send_and_ping(MsgBlock(block))
-        assert(int(self.nodes[0].getbestblockhash(), 16) == block.sha256)
+        self.test_node.send_and_ping(MsgWitnessBlock(block))
+        assert(int(self.nodes[0].getbestblockhash(), 16) == block.x16r)
+        n = next(i for i, o in enumerate(block.vtx[0].vout) if o.nValue > 0)
         self.nodes[0].generate(100)
 
-        total_value = block.vtx[0].vout[0].nValue
+        total_value = block.vtx[0].vout[n].nValue
         out_value = total_value // 10
         tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(block.vtx[0].sha256, 0), b''))
+        tx.vin.append(CTxIn(COutPoint(block.vtx[0].x16r, n), b''))
         for _ in range(10):
             tx.vout.append(CTxOut(out_value, CScript([OP_TRUE])))
-        tx.rehash()
+        tx = sign_coinbase_spend(self.nodes, tx, block.vtx[0], n)
 
         block2 = self.build_block_on_tip(self.nodes[0])
         block2.vtx.append(tx)
-        block2.hashMerkleRoot = block2.calc_merkle_root()
-        block2.solve()
-        self.test_node.send_and_ping(MsgBlock(block2))
-        assert_equal(int(self.nodes[0].getbestblockhash(), 16), block2.sha256)
+        add_lottery_coinbase(self.nodes[0], block2)
+        self.test_node.send_and_ping(MsgWitnessBlock(block2))
+        assert_equal(int(self.nodes[0].getbestblockhash(), 16), block2.x16r)
         self.utxos.extend([[tx.x16r, i, out_value] for i in range(10)])
         return
 
@@ -266,7 +268,7 @@ class CompactBlocksTest(RavenTestFramework):
             # a witness address.
             address = node.addwitnessaddress(address)
             value_to_send = node.getbalance()
-            node.sendtoaddress(address, satoshi_round(value_to_send-Decimal(0.1)))
+            node.sendtoaddress(address, satoshi_round(value_to_send-Decimal(1)))
             node.generate(1)
 
         segwit_tx_generated = False
@@ -326,7 +328,7 @@ class CompactBlocksTest(RavenTestFramework):
     def check_compactblock_construction_from_block(version, header_and_shortids, block_hash, block):
         # Check that we got the right block!
         header_and_shortids.header.calc_x16r()
-        assert_equal(header_and_shortids.header.sha256, block_hash)
+        assert_equal(header_and_shortids.header.x16r, block_hash)
 
         # Make sure the prefilled_txn appears to have included the coinbase
         assert(len(header_and_shortids.prefilled_txn) >= 1)
@@ -336,7 +338,7 @@ class CompactBlocksTest(RavenTestFramework):
         for entry in header_and_shortids.prefilled_txn:
             entry.tx.calc_x16r()
             # This checks the non-witness parts of the tx agree
-            assert_equal(entry.tx.sha256, block.vtx[entry.index].sha256)
+            assert_equal(entry.tx.x16r, block.vtx[entry.index].x16r)
 
             # And this checks the witness
             wtxid = entry.tx.calc_x16r(True)
@@ -360,7 +362,7 @@ class CompactBlocksTest(RavenTestFramework):
                 # Already checked prefilled transactions above
                 header_and_shortids.prefilled_txn.pop(0)
             else:
-                tx_hash = block.vtx[index].sha256
+                tx_hash = block.vtx[index].x16r
                 if version == 2:
                     tx_hash = block.vtx[index].calc_x16r(True)
                 shortid = calculate_shortid(k0, k1, tx_hash)
@@ -371,9 +373,7 @@ class CompactBlocksTest(RavenTestFramework):
     # Test that xcoind requests compact blocks when we announce new blocks
     # via header or inv, and that responding to getblocktxn causes the block
     # to be successfully reconstructed.
-    # Post-segwit: upgraded nodes would only make this request of cb-version-2,
-    # NODE_WITNESS peers.  Unupgraded nodes would still make this request of
-    # any cb-version-1-supporting peer.
+    # The node only makes this request of cb-version-2, NODE_WITNESS peers.
     def test_compactblock_requests(self, node, test_node, version, segwit):
         # Try announcing a block with an inv or header, expect a compactblock
         # request
@@ -383,7 +383,7 @@ class CompactBlocksTest(RavenTestFramework):
                 test_node.last_message.pop("getdata", None)
 
             if announce == "inv":
-                test_node.send_message(MsgInv([CInv(2, block.sha256)]))
+                test_node.send_message(MsgInv([CInv(2, block.x16r)]))
                 wait_until(lambda: "getheaders" in test_node.last_message, timeout=30, lock=mininode_lock, err_msg="test_compactblock_requests")
                 test_node.send_header_for_blocks([block])
             else:
@@ -391,14 +391,14 @@ class CompactBlocksTest(RavenTestFramework):
             wait_until(lambda: "getdata" in test_node.last_message, timeout=30, lock=mininode_lock, err_msg="test_nod.last_message getdata")
             assert_equal(len(test_node.last_message["getdata"].inv), 1)
             assert_equal(test_node.last_message["getdata"].inv[0].type, 4)
-            assert_equal(test_node.last_message["getdata"].inv[0].hash, block.sha256)
+            assert_equal(test_node.last_message["getdata"].inv[0].hash, block.x16r)
 
             # Send back a compactblock message that omits the coinbase
             comp_block = HeaderAndShortIDs()
             comp_block.header = CBlockHeader(block)
             comp_block.nonce = 0
             [k0, k1] = comp_block.get_siphash_keys()
-            coinbase_hash = block.vtx[0].sha256
+            coinbase_hash = block.vtx[0].x16r
             if version == 2:
                 coinbase_hash = block.vtx[0].calc_x16r(True)
             comp_block.shortids = [
@@ -416,10 +416,10 @@ class CompactBlocksTest(RavenTestFramework):
                 msg = MsgWitnessBlocktxn()
             else:
                 msg = MsgBlockTxn()
-            msg.block_transactions.blockhash = block.sha256
+            msg.block_transactions.blockhash = block.x16r
             msg.block_transactions.transactions = [block.vtx[0]]
             test_node.send_and_ping(msg)
-            assert_equal(int(node.getbestblockhash(), 16), block.sha256)
+            assert_equal(int(node.getbestblockhash(), 16), block.x16r)
 
     # Create a chain of transactions from given utxo, and add to a new block.
     def build_block_with_transactions(self, node, utxo, num_transactions):
@@ -428,13 +428,12 @@ class CompactBlocksTest(RavenTestFramework):
         for _ in range(num_transactions):
             tx = CTransaction()
             tx.vin.append(CTxIn(COutPoint(utxo[0], utxo[1]), b''))
-            tx.vout.append(CTxOut(utxo[2] - 1000, CScript([OP_TRUE])))
+            tx.vout.append(CTxOut(utxo[2] - 100000, CScript([OP_TRUE])))
             tx.rehash()
             utxo = [tx.x16r, 0, tx.vout[0].nValue]
             block.vtx.append(tx)
 
-        block.hashMerkleRoot = block.calc_merkle_root()
-        block.solve()
+        add_lottery_coinbase(node, block)
         return block
 
     # Test that we only receive getblocktxn requests for transactions that the
@@ -460,7 +459,7 @@ class CompactBlocksTest(RavenTestFramework):
         utxo = self.utxos.pop(0)
 
         block = self.build_block_with_transactions(node, utxo, 5)
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
         comp_block = HeaderAndShortIDs()
         comp_block.initialize_from_block(block, use_witness=with_witness)
 
@@ -469,23 +468,23 @@ class CompactBlocksTest(RavenTestFramework):
         msg_bt = MsgBlockTxn()
         if with_witness:
             msg_bt = MsgWitnessBlocktxn() # serialize with witnesses
-        msg_bt.block_transactions = BlockTransactions(block.sha256, block.vtx[1:])
-        test_tip_after_message(node, test_node, msg_bt, block.sha256)
+        msg_bt.block_transactions = BlockTransactions(block.x16r, block.vtx[1:])
+        test_tip_after_message(node, test_node, msg_bt, block.x16r)
 
         utxo = self.utxos.pop(0)
         block = self.build_block_with_transactions(node, utxo, 5)
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
 
         # Now try interspersing the prefilled transactions
         comp_block.initialize_from_block(block, prefill_list=[0, 1, 5], use_witness=with_witness)
         test_getblocktxn_response(comp_block, test_node, [2, 3, 4])
-        msg_bt.block_transactions = BlockTransactions(block.sha256, block.vtx[2:5])
-        test_tip_after_message(node, test_node, msg_bt, block.sha256)
+        msg_bt.block_transactions = BlockTransactions(block.x16r, block.vtx[2:5])
+        test_tip_after_message(node, test_node, msg_bt, block.x16r)
 
         # Now try giving one transaction ahead of time.
         utxo = self.utxos.pop(0)
         block = self.build_block_with_transactions(node, utxo, 5)
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
         test_node.send_and_ping(MsgTx(block.vtx[1]))
         assert(block.vtx[1].hash in node.getrawmempool())
 
@@ -494,14 +493,14 @@ class CompactBlocksTest(RavenTestFramework):
         comp_block.initialize_from_block(block, prefill_list=[0, 2, 3, 4], use_witness=with_witness)
         test_getblocktxn_response(comp_block, test_node, [5])
 
-        msg_bt.block_transactions = BlockTransactions(block.sha256, [block.vtx[5]])
-        test_tip_after_message(node, test_node, msg_bt, block.sha256)
+        msg_bt.block_transactions = BlockTransactions(block.x16r, [block.vtx[5]])
+        test_tip_after_message(node, test_node, msg_bt, block.x16r)
 
         # Now provide all transactions to the node before the block is
         # announced and verify reconstruction happens immediately.
         utxo = self.utxos.pop(0)
         block = self.build_block_with_transactions(node, utxo, 10)
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
         for tx in block.vtx[1:]:
             test_node.send_message(MsgTx(tx))
         test_node.sync_with_ping()
@@ -516,7 +515,7 @@ class CompactBlocksTest(RavenTestFramework):
 
         # Send compact block
         comp_block.initialize_from_block(block, prefill_list=[0], use_witness=with_witness)
-        test_tip_after_message(node, test_node, MsgCmpctBlock(comp_block.to_p2p()), block.sha256)
+        test_tip_after_message(node, test_node, MsgCmpctBlock(comp_block.to_p2p()), block.x16r)
         with mininode_lock:
             # Shouldn't have gotten a request for any transaction
             assert("getblocktxn" not in test_node.last_message)
@@ -529,7 +528,7 @@ class CompactBlocksTest(RavenTestFramework):
         utxo = self.utxos.pop(0)
 
         block = self.build_block_with_transactions(node, utxo, 10)
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
         # Relay the first 5 transactions from the block in advance
         for tx in block.vtx[1:6]:
             test_node.send_message(MsgTx(tx))
@@ -559,7 +558,7 @@ class CompactBlocksTest(RavenTestFramework):
         msg = MsgBlockTxn()
         if version==2:
             msg = MsgWitnessBlocktxn()
-        msg.block_transactions = BlockTransactions(block.sha256, [block.vtx[5]] + block.vtx[7:])
+        msg.block_transactions = BlockTransactions(block.x16r, [block.vtx[5]] + block.vtx[7:])
         test_node.send_and_ping(msg)
 
         # Tip should not have updated
@@ -569,14 +568,14 @@ class CompactBlocksTest(RavenTestFramework):
         wait_until(lambda: "getdata" in test_node.last_message, timeout=10, lock=mininode_lock, err_msg="test_node.last_message getdata")
         assert_equal(len(test_node.last_message["getdata"].inv), 1)
         assert(test_node.last_message["getdata"].inv[0].type == 2 or test_node.last_message["getdata"].inv[0].type == 2|MSG_WITNESS_FLAG)
-        assert_equal(test_node.last_message["getdata"].inv[0].hash, block.sha256)
+        assert_equal(test_node.last_message["getdata"].inv[0].hash, block.x16r)
 
         # Deliver the block
         if version==2:
             test_node.send_and_ping(MsgWitnessBlock(block))
         else:
-            test_node.send_and_ping(MsgBlock(block))
-        assert_equal(int(node.getbestblockhash(), 16), block.sha256)
+            test_node.send_and_ping(MsgWitnessBlock(block))
+        assert_equal(int(node.getbestblockhash(), 16), block.x16r)
 
     @staticmethod
     def test_getblocktxn_handler(node, test_node, version):
@@ -603,7 +602,7 @@ class CompactBlocksTest(RavenTestFramework):
                 for index in all_indices:
                     tx = test_node.last_message["blocktxn"].block_transactions.transactions.pop(0)
                     tx.calc_x16r()
-                    assert_equal(tx.sha256, block.vtx[index].sha256)
+                    assert_equal(tx.x16r, block.vtx[index].x16r)
                     if version == 1:
                         # Witnesses should have been stripped
                         assert(tx.wit.is_null())
@@ -624,7 +623,7 @@ class CompactBlocksTest(RavenTestFramework):
         test_node.send_and_ping(msg)
         with mininode_lock:
             test_node.last_message["block"].block.calc_x16r()
-            assert_equal(test_node.last_message["block"].block.sha256, int(block_hash, 16))
+            assert_equal(test_node.last_message["block"].block.x16r, int(block_hash, 16))
             assert "blocktxn" not in test_node.last_message
 
     def test_compactblocks_not_at_tip(self, node, test_node):
@@ -650,14 +649,13 @@ class CompactBlocksTest(RavenTestFramework):
         wait_until(lambda: "block" in test_node.last_message, timeout=30, lock=mininode_lock, err_msg="test_node.received_block_announcement test_node.last_message")
         with mininode_lock:
             test_node.last_message["block"].block.calc_x16r()
-            assert_equal(test_node.last_message["block"].block.sha256, int(new_blocks[0], 16))
+            assert_equal(test_node.last_message["block"].block.x16r, int(new_blocks[0], 16))
 
         # Generate an old compactblock, and verify that it's not accepted.
         cur_height = node.getblockcount()
         hashPrevBlock = int(node.getblockhash(cur_height-5), 16)
-        block = self.build_block_on_tip(node)
-        block.hashPrevBlock = hashPrevBlock
-        block.solve()
+        block = create_block(hashPrevBlock, create_coinbase(cur_height - 4), node.getblockheader(node.getblockhash(cur_height - 5))['time'] + 1)
+        add_lottery_coinbase(node, block)
 
         comp_block = HeaderAndShortIDs()
         comp_block.initialize_from_block(block)
@@ -675,17 +673,12 @@ class CompactBlocksTest(RavenTestFramework):
         # Requesting this block via getblocktxn should silently fail
         # (to avoid fingerprinting attacks).
         msg = MsgGetBlockTxn()
-        msg.block_txn_request = BlockTransactionsRequest(block.sha256, [0])
+        msg.block_txn_request = BlockTransactionsRequest(block.x16r, [0])
         with mininode_lock:
             test_node.last_message.pop("blocktxn", None)
         test_node.send_and_ping(msg)
         with mininode_lock:
             assert "blocktxn" not in test_node.last_message
-
-    @staticmethod
-    def activate_segwit(node):
-        node.generate(144*3)
-        assert_equal(get_bip9_status(node, "segwit")["status"], 'active')
 
     def test_end_to_end_block_relay(self, node, listeners):
         utxo = self.utxos.pop(0)
@@ -694,9 +687,8 @@ class CompactBlocksTest(RavenTestFramework):
 
         [l.clear_block_announcement() for l in listeners]
 
-        # to_hex() won't serialize with witness, but this block has no witnesses
-        # anyway. TODO: repeat this test with witness tx's to a segwit node.
-        node.submitblock(to_hex(block))
+        # X Coin: submit with the witness, where the open lottery's seat list rides (in the coinbase).
+        node.submitblock(block.serialize(True).hex())
 
         for l in listeners:
             wait_until(lambda: l.received_block_announcement(), timeout=30, lock=mininode_lock, err_msg="test_end_to_end_block_relay received_block_announcement")
@@ -704,7 +696,7 @@ class CompactBlocksTest(RavenTestFramework):
             for l in listeners:
                 assert "cmpctblock" in l.last_message
                 l.last_message["cmpctblock"].header_and_shortids.header.calc_x16r()
-                assert_equal(l.last_message["cmpctblock"].header_and_shortids.header.sha256, block.sha256)
+                assert_equal(l.last_message["cmpctblock"].header_and_shortids.header.x16r, block.x16r)
 
     # Test that we don't get disconnected if we relay a compact block with valid header,
     # but invalid transactions.
@@ -730,7 +722,7 @@ class CompactBlocksTest(RavenTestFramework):
         test_node.send_and_ping(msg)
 
         # Check that the tip didn't advance
-        assert(int(node.getbestblockhash(), 16) is not block.sha256)
+        assert(int(node.getbestblockhash(), 16) is not block.x16r)
         test_node.sync_with_ping()
 
     # Helper for enabling cb announcements
@@ -753,7 +745,7 @@ class CompactBlocksTest(RavenTestFramework):
             block_data = self.build_block_with_transactions(node_data, utxo, 5)
 
             cmpct_block_data = HeaderAndShortIDs()
-            cmpct_block_data.initialize_from_block(block_data)
+            cmpct_block_data.initialize_from_block(block_data, use_witness=True)  # X Coin: the coinbase witness holds the seat list
             msg_data = MsgCmpctBlock(cmpct_block_data.to_p2p())
             peer.send_and_ping(msg_data)
             with mininode_lock:
@@ -770,9 +762,9 @@ class CompactBlocksTest(RavenTestFramework):
             assert(tx.hash in mempool)
 
         delivery_peer.send_and_ping(MsgCmpctBlock(cmpct_block.to_p2p()))
-        assert_equal(int(node.getbestblockhash(), 16), block.sha256)
+        assert_equal(int(node.getbestblockhash(), 16), block.x16r)
 
-        self.utxos.append([block.vtx[-1].sha256, 0, block.vtx[-1].vout[0].nValue])
+        self.utxos.append([block.vtx[-1].x16r, 0, block.vtx[-1].vout[0].nValue])
 
         # Now test that delivering an invalid compact block won't break relay
 
@@ -786,65 +778,70 @@ class CompactBlocksTest(RavenTestFramework):
 
         cmpct_block.use_witness = True
         delivery_peer.send_and_ping(MsgCmpctBlock(cmpct_block.to_p2p()))
-        assert(int(node.getbestblockhash(), 16) != block.sha256)
+        assert(int(node.getbestblockhash(), 16) != block.x16r)
 
         msg = MsgBlockTxn()
-        msg.block_transactions.blockhash = block.sha256
+        msg.block_transactions.blockhash = block.x16r
         msg.block_transactions.transactions = block.vtx[1:]
         stalling_peer.send_and_ping(msg)
-        assert_equal(int(node.getbestblockhash(), 16), block.sha256)
+        assert_equal(int(node.getbestblockhash(), 16), block.x16r)
 
     def run_test(self):
         # Setup the p2p connections and start up the network thread.
-        self.test_node = TestNode()
-        self.segwit_node = TestNode()
-        self.old_node = TestNode()  # version 1 peer <--> segwit node
+        self.test_node = TestNode()    # version 2 peer of node0
+        self.segwit_node = TestNode()  # version 2 peer of node1
+        self.other_node = TestNode()   # another version 2 peer of node1
+        self.old_node = TestNode()     # version 1 peer of node1
 
-        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], self.test_node),
+        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0],
+                                self.test_node, services=NODE_NETWORK | NODE_WITNESS),
                        NodeConn('127.0.0.1', p2p_port(1), self.nodes[1],
                                 self.segwit_node, services=NODE_NETWORK | NODE_WITNESS),
                        NodeConn('127.0.0.1', p2p_port(1), self.nodes[1],
+                                self.other_node, services=NODE_NETWORK | NODE_WITNESS),
+                       NodeConn('127.0.0.1', p2p_port(1), self.nodes[1],
                                 self.old_node, services=NODE_NETWORK)]
-        self.test_node.add_connection(connections[0])
-        self.segwit_node.add_connection(connections[1])
-        self.old_node.add_connection(connections[2])
+        for peer, connection in zip([self.test_node, self.segwit_node, self.other_node, self.old_node], connections):
+            peer.add_connection(connection)
 
         NetworkThread().start()  # Start up network handling in another thread
 
         # Test logic begins here
-        self.test_node.wait_for_verack()
+        for peer in [self.test_node, self.segwit_node, self.other_node, self.old_node]:
+            peer.wait_for_verack()
 
         # We will need UTXOs to construct transactions in later tests.
         self.make_utxos()
 
-        self.log.info("Running tests, pre-segwit activation:")
-
         self.log.info("Testing SENDCMPCT p2p message... ")
-        self.test_sendcmpct(self.nodes[0], self.test_node, 1)
+        self.test_sendcmpct(self.nodes[0], self.test_node, 2)
         sync_blocks(self.nodes)
         self.test_sendcmpct(self.nodes[1], self.segwit_node, 2, old_node=self.old_node)
         sync_blocks(self.nodes)
 
         self.log.info("Testing compactblock construction...")
-        self.test_compactblock_construction(self.nodes[0], self.test_node, 1, False)
+        self.test_compactblock_construction(self.nodes[0], self.test_node, 2, False)
         sync_blocks(self.nodes)
         self.test_compactblock_construction(self.nodes[1], self.segwit_node, 2, False)
         sync_blocks(self.nodes)
+        self.test_compactblock_construction(self.nodes[1], self.old_node, 1, True)
+        self.test_compactblock_construction(self.nodes[1], self.segwit_node, 2, True)
+        sync_blocks(self.nodes)
 
         self.log.info("Testing compactblock requests... ")
-        self.test_compactblock_requests(self.nodes[0], self.test_node, 1, False)
+        self.test_compactblock_requests(self.nodes[0], self.test_node, 2, False)
         sync_blocks(self.nodes)
-        self.test_compactblock_requests(self.nodes[1], self.segwit_node, 2, False)
+        self.test_compactblock_requests(self.nodes[1], self.segwit_node, 2, True)
         sync_blocks(self.nodes)
 
         self.log.info("Testing getblocktxn requests...")
-        self.test_getblocktxn_requests(self.nodes[0], self.test_node, 1)
+        self.test_getblocktxn_requests(self.nodes[0], self.test_node, 2)
         sync_blocks(self.nodes)
         self.test_getblocktxn_requests(self.nodes[1], self.segwit_node, 2)
         sync_blocks(self.nodes)
 
-        self.log.info("Testing getblocktxn handler...")
-        self.test_getblocktxn_handler(self.nodes[0], self.test_node, 1)
+        self.log.info("Testing getblocktxn handler (witnesses for version 2 peers only)...")
+        self.test_getblocktxn_handler(self.nodes[0], self.test_node, 2)
         sync_blocks(self.nodes)
         self.test_getblocktxn_handler(self.nodes[1], self.segwit_node, 2)
         self.test_getblocktxn_handler(self.nodes[1], self.old_node, 1)
@@ -858,78 +855,29 @@ class CompactBlocksTest(RavenTestFramework):
         sync_blocks(self.nodes)
 
         self.log.info("Testing handling of incorrect blocktxn responses...")
-        self.test_incorrect_blocktxn_response(self.nodes[0], self.test_node, 1)
+        self.test_incorrect_blocktxn_response(self.nodes[0], self.test_node, 2)
         sync_blocks(self.nodes)
         self.test_incorrect_blocktxn_response(self.nodes[1], self.segwit_node, 2)
         sync_blocks(self.nodes)
 
-        # End-to-end block relay tests
+        # End-to-end block relay tests: if we submitblock to a node, we'll get a
+        # compact block announcement to all peers.
         self.log.info("Testing end-to-end block relay...")
-        self.request_cb_announcements(self.test_node, self.nodes[0], 1)
+        self.request_cb_announcements(self.test_node, self.nodes[0], 2)
         self.request_cb_announcements(self.old_node, self.nodes[1], 1)
         self.request_cb_announcements(self.segwit_node, self.nodes[1], 2)
+        self.request_cb_announcements(self.other_node, self.nodes[1], 2)
         self.test_end_to_end_block_relay(self.nodes[0], [self.segwit_node, self.test_node, self.old_node])
-        self.test_end_to_end_block_relay(self.nodes[1], [self.segwit_node, self.test_node, self.old_node])
-
-        self.log.info("Testing handling of invalid compact blocks...")
-        self.test_invalid_tx_in_compactblock(self.nodes[0], self.test_node, False)
-        self.test_invalid_tx_in_compactblock(self.nodes[1], self.segwit_node, False)
-        self.test_invalid_tx_in_compactblock(self.nodes[1], self.old_node, False)
-
-        self.log.info("Testing reconstructing compact blocks from all peers...")
-        self.test_compactblock_reconstruction_multiple_peers(self.nodes[1], self.segwit_node, self.old_node)
-        sync_blocks(self.nodes)
-
-        # Advance to segwit activation
-        self.log.info("Advancing to segwit activation")
-        self.activate_segwit(self.nodes[1])
-        self.log.info("Running tests, post-segwit activation...")
-
-        self.log.info("Testing compactblock construction...")
-        self.test_compactblock_construction(self.nodes[1], self.old_node, 1, True)
-        self.test_compactblock_construction(self.nodes[1], self.segwit_node, 2, True)
-        sync_blocks(self.nodes)
-
-        self.log.info("Testing compactblock requests (unupgraded node)... ")
-        self.test_compactblock_requests(self.nodes[0], self.test_node, 1, True)
-
-        self.log.info("Testing getblocktxn requests (unupgraded node)...")
-        self.test_getblocktxn_requests(self.nodes[0], self.test_node, 1)
-
-        # Need to manually sync node0 and node1, because post-segwit activation,
-        # node1 will not download blocks from node0.
-        self.log.info("Syncing nodes...")
-        assert(self.nodes[0].getbestblockhash() != self.nodes[1].getbestblockhash())
-        while self.nodes[0].getblockcount() > self.nodes[1].getblockcount():
-            block_hash = self.nodes[0].getblockhash(self.nodes[1].getblockcount()+1)
-            self.nodes[1].submitblock(self.nodes[0].getblock(block_hash, False))
-        assert_equal(self.nodes[0].getbestblockhash(), self.nodes[1].getbestblockhash())
-
-        self.log.info("Testing compactblock requests (segwit node)... ")
-        self.test_compactblock_requests(self.nodes[1], self.segwit_node, 2, True)
-
-        self.log.info("Testing getblocktxn requests (segwit node)...")
-        self.test_getblocktxn_requests(self.nodes[1], self.segwit_node, 2)
-        sync_blocks(self.nodes)
-
-        self.log.info("Testing getblocktxn handler (segwit node should return witnesses)...")
-        self.test_getblocktxn_handler(self.nodes[1], self.segwit_node, 2)
-        self.test_getblocktxn_handler(self.nodes[1], self.old_node, 1)
-
-        # Test that if we submitblock to node1, we'll get a compact block
-        # announcement to all peers.
-        # (Post-segwit activation, blocks won't propagate from node0 to node1
-        # automatically, so don't bother testing a block announced to node0.)
-        self.log.info("Testing end-to-end block relay...")
-        self.request_cb_announcements(self.test_node, self.nodes[0], 1)
-        self.request_cb_announcements(self.old_node, self.nodes[1], 1)
-        self.request_cb_announcements(self.segwit_node, self.nodes[1], 2)
         self.test_end_to_end_block_relay(self.nodes[1], [self.segwit_node, self.test_node, self.old_node])
 
         self.log.info("Testing handling of invalid compact blocks...")
         self.test_invalid_tx_in_compactblock(self.nodes[0], self.test_node, False)
         self.test_invalid_tx_in_compactblock(self.nodes[1], self.segwit_node, True)
         self.test_invalid_tx_in_compactblock(self.nodes[1], self.old_node, True)
+
+        self.log.info("Testing reconstructing compact blocks from all peers...")
+        self.test_compactblock_reconstruction_multiple_peers(self.nodes[1], self.segwit_node, self.other_node)
+        sync_blocks(self.nodes)
 
         self.log.info("Testing invalid index in cmpctblock message...")
         self.test_invalid_cmpctblock_message()

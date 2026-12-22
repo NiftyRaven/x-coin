@@ -60,6 +60,29 @@ def add_lottery_coinbase(node, block, parents=(), height=None, nonce=0):
     block.solve()
 
 
+def sign_coinbase_spend(nodes, tx, coinbase, n):
+    """X Coin: the lottery pays a block's coinbase to the seats' scripts, not to a script the test picks. Sign the
+    input of `tx` that spends output `n` of `coinbase` with whichever of `nodes` holds the seat's key (an OP_TRUE
+    output, the producer's own seat, needs no signature). Returns the signed transaction."""
+    from decimal import Decimal
+    from io import BytesIO
+    out = coinbase.vout[n]
+    tx.rehash()
+    if out.scriptPubKey == CScript([OP_TRUE]):
+        return tx
+    coinbase.calc_x16r()
+    prevtx = [{"txid": "%064x" % coinbase.x16r, "vout": n, "scriptPubKey": out.scriptPubKey.hex(),
+               "amount": Decimal(out.nValue) / COIN}]
+    for node in nodes:
+        result = node.signrawtransaction(tx.serialize().hex(), prevtx)
+        if result["complete"]:
+            signed = CTransaction()
+            signed.deserialize(BytesIO(bytes.fromhex(result["hex"])))
+            signed.rehash()
+            return signed
+    raise AssertionError("no node holds the key of coinbase output %d" % n)
+
+
 def build_lottery_chain(node, count, tip=None, height=None, n_time=None, parents=(), parent_height=None):
     """X Coin: `count` empty blocks built here that pay the lottery draw, each on the one before.
 

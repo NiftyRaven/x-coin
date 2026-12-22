@@ -22,5 +22,8 @@ class DeprecatedRpcTest(RavenTestFramework):
         self.log.info("Using -deprecatedrpc=estimatefee bypasses the error")
         self.nodes[1].estimatefee(1)
 
+        self.log.info("bumpfee: fees can't be increased")
+        assert_raises_rpc_error(-1, 'bumpfee has been deprecated', self.nodes[0].bumpfee, '00' * 32)
+
 if __name__ == '__main__':
     DeprecatedRpcTest().main()

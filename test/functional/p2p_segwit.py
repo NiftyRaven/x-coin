@@ -6,6 +6,9 @@
 
 """
 Test segwit transactions and blocks on P2P network.
+
+Segwit is active from the genesis block here (nSegwitEnabled in chainparams.cpp), so Bitcoin's tests of the time before
+the activation and of the versionbits states are not possible.
 """
 
 import time
@@ -14,18 +17,49 @@ from binascii import hexlify
 from test_framework.mininode import (NodeConnCB, mininode_lock, MsgInv, CInv, MsgBlock, CBlockHeader, MsgHeaders, MsgGetdata, MsgTx, MsgWitnessTx, MsgWitnessBlock, NODE_WITNESS, CTxIn, COutPoint,
                                      CTxInWitness, CTxWitness, MAX_BLOCK_BASE_SIZE, ser_vector, MSG_WITNESS_FLAG, CBlock, NodeConn, NODE_NETWORK, NetworkThread)
 from test_framework.test_framework import RavenTestFramework
-from test_framework.util import assert_equal, connect_nodes, get_bip9_status, sync_blocks, bytes_to_hex_str, hex_str_to_bytes, sync_mempools, p2p_port
+from test_framework.util import assert_equal, connect_nodes, sync_blocks, bytes_to_hex_str, hex_str_to_bytes, sync_mempools, p2p_port
 from test_framework.script import (CScript, CScriptOp, OP_DUP, OP_HASH160, OP_EQUALVERIFY, OP_CHECKMULTISIG, segwit_version1_signature_hash, OP_CHECKSIG, CTransaction, CTxOut, OP_TRUE, CScriptNum,
                                    hash160, OP_EQUAL, sha256, OP_0, OP_RETURN, ser_uint256, OP_2DROP, uint256_from_str, OP_DROP, struct, OP_1, OP_16, SIGHASH_ANYONECANPAY, SIGHASH_ALL, SIGHASH_NONE,
-                                   SIGHASH_SINGLE, OP_IF, OP_ELSE, OP_ENDIF, signature_hash)
-from test_framework.blocktools import create_block, create_coinbase, add_witness_commitment, get_witness_script, WITNESS_COMMITMENT_HEADER
+                                   SIGHASH_SINGLE, OP_IF, OP_ELSE, OP_ENDIF, signature_hash,
+                                   OP_CHECKSIGVERIFY, OP_CHECKMULTISIGVERIFY)
+from test_framework.blocktools import add_lottery_coinbase, sign_coinbase_spend, create_block, create_coinbase, BLOCK_VERSION, add_witness_commitment, get_witness_script, WITNESS_COMMITMENT_HEADER
 from test_framework.key import ECKey
 
-# The versionbit bit used to signal activation of SegWit
-VB_WITNESS_BIT = 1
-VB_PERIOD = 144
-VB_TOP_BITS = 0x20000000
 MAX_SIGOP_COST = 80000
+
+# Fee of the small transactions here: the minimum relay fee is 0.01 per kB
+FEE = 1000000
+
+
+# Coinbase sigop cost every block of test_witness_sigops is padded to (see pad_coinbase_sigops): a multiple of 4
+# that leaves (MAX_SIGOP_COST - it) % 293 = 12, under MAX_OPS_PER_SCRIPT as the test needs
+COINBASE_SIGOP_COST = 292
+
+
+def pad_coinbase_sigops(block, target=COINBASE_SIGOP_COST):
+    """X Coin: add an OP_RETURN output of CHECKSIGs to the lottery coinbase (the lottery ignores OP_RETURN
+    outputs) so that its legacy sigop cost is exactly target, then re-solve. The coinbase's wtxid is zero in the
+    witness commitment, so the commitment stays valid."""
+    cost = coinbase_sigop_cost(block)
+    assert cost <= target and (target - cost) % 4 == 0, cost
+    block.vtx[0].vout.append(CTxOut(0, CScript([OP_RETURN] + [OP_CHECKSIG] * ((target - cost) // 4))))
+    block.vtx[0].rehash()
+    assert_equal(coinbase_sigop_cost(block), target)
+    block.hashMerkleRoot = block.calc_merkle_root()
+    block.solve()
+
+
+def coinbase_sigop_cost(block):
+    """Legacy sigop cost (x4) of a block's coinbase: its scriptSig and output scripts, counted inaccurately as consensus does."""
+    count = 0
+    coinbase = block.vtx[0]
+    for script in [coinbase.vin[0].scriptSig] + [out.scriptPubKey for out in coinbase.vout]:
+        for op in CScript(script):
+            if op in (OP_CHECKSIG, OP_CHECKSIGVERIFY):
+                count += 1
+            elif op in (OP_CHECKMULTISIG, OP_CHECKMULTISIGVERIFY):
+                count += 20
+    return 4 * count
 
 
 class UTXO:
@@ -76,49 +110,6 @@ def get_virtual_size(witness_block):
     return vsize
 
 
-def test_transaction_acceptance(self, tx, with_witness, accepted, reason=None):
-    """
-
-    :param self:
-    :param tx:
-    :param with_witness:
-    :param accepted:
-    :param reason:
-    :return:
-    """
-    tx_message = MsgTx(tx)
-    if with_witness:
-        tx_message = MsgWitnessTx(tx)
-    self.send_message(tx_message)
-    self.sync_with_ping()
-    assert_equal(tx.hash in self.connection.rpc.getrawmempool(), accepted)
-    if reason is not None and not accepted:
-        # Check the rejection reason as well.
-        with mininode_lock:
-            assert_equal(self.last_message["reject"].reason, reason)
-
-
-def test_witness_block(node, p2p, block, accepted, with_witness=True, reason=None):
-    """
-    Send a block to the node and check that it's accepted
-    - Submit the block over the p2p interface
-    - use the getbestblockhash rpc to check for acceptance.
-    :param node:
-    :param p2p:
-    :param block:
-    :param accepted:
-    :param with_witness:
-    :param reason:
-    :return:
-    """
-    reason = [reason] if reason else []
-    with node.assert_debug_log(expected_msgs=reason):
-        p2p.send_message(msg_block(block) if with_witness else msg_no_witness_block(block))
-        p2p.sync_with_ping()
-        assert_equal(node.getbestblockhash() == block.hash, accepted)
-
-
-
 class TestNode(NodeConnCB):
     def __init__(self):
         super().__init__()
@@ -155,20 +146,31 @@ class TestNode(NodeConnCB):
         self.wait_for_block(blockhash, timeout)
         return self.last_message["block"].block
 
+    def test_transaction_acceptance(self, tx, with_witness, accepted, reason=None):
+        """Send a transaction to the node and check if it's in its mempool."""
+        with mininode_lock:
+            self.last_message.pop("reject", None)
+        self.send_message(MsgWitnessTx(tx) if with_witness else MsgTx(tx))
+        self.sync_with_ping()
+        assert_equal(tx.hash in self.connection.rpc.getrawmempool(), accepted)
+        if reason is not None and not accepted:
+            # Check the rejection reason as well.
+            with mininode_lock:
+                assert_equal(self.last_message["reject"].reason, reason)
 
-
-
-
-
-
-
-
-
-
+    def test_witness_block(self, block, accepted, with_witness=True):
+        """Send a block to the node and check if it's the new tip."""
+        self.send_message(MsgWitnessBlock(block) if with_witness else MsgBlock(block))
+        self.sync_with_ping()
+        assert_equal(self.connection.rpc.getbestblockhash() == block.hash, accepted)
 
 
 # noinspection PyPep8Naming
 class SegWitTest(RavenTestFramework):
+    def add_options(self, parser):
+        parser.add_option("--block-size", dest="block_size", default=False, action="store_true",
+                          help="Run the test of the witness block size only (not part of the test suite)")
+
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 3
@@ -183,19 +185,20 @@ class SegWitTest(RavenTestFramework):
     ''' Helpers '''
 
     # Build a block on top of node0's tip.
-    def build_next_block(self, n_version=4):
+    def build_next_block(self, n_version=BLOCK_VERSION):
         tip = self.nodes[0].getbestblockhash()
         height = self.nodes[0].getblockcount() + 1
         block_time = self.nodes[0].getblockheader(tip)["mediantime"] + 1
         block = create_block(int(tip, 16), create_coinbase(height), block_time)
         block.nVersion = n_version
-        block.rehash()
+        # X Coin: the coinbase pays the lottery draw (the open lottery's seat list rides in its witness)
+        add_lottery_coinbase(self.nodes[0], block)
         return block
 
-    # Adds list of transactions to block, adds witness commitment, then solves.
-    @staticmethod
-    def update_witness_block_with_transactions(block, tx_list, nonce=0):
+    # Adds list of transactions to block, re-prices the lottery coinbase (fees), adds witness commitment, then solves.
+    def update_witness_block_with_transactions(self, block, tx_list, nonce=0):
         block.vtx.extend(tx_list)
+        add_lottery_coinbase(self.nodes[0], block, nonce=nonce)
         add_witness_commitment(block, nonce)
         block.solve()
         return
@@ -224,59 +227,34 @@ class SegWitTest(RavenTestFramework):
         # Test logic begins here
         self.test_node.wait_for_verack()
 
-        self.log.info("Starting tests before segwit lock in:")
+        if self.options.block_size:
+            self.test_non_witness_transaction()
+            self.test_witness_block_size()
+            return
 
         self.test_witness_services()  # Verifies NODE_WITNESS
         self.test_non_witness_transaction()  # non-witness tx's are accepted
-        # self.test_unnecessary_witness_before_segwit_activation()
-        # self.test_block_relay(segwit_activated=False)
-
-        # Advance to segwit being 'started'
-        # self.advance_to_segwit_started()
-        sync_blocks(self.nodes)
-        self.test_getblocktemplate_before_lockin()
-
         sync_blocks(self.nodes)
 
-        # At lockin, nothing should change.
-        self.log.info("Testing behavior post lockin, pre-activation")
-        self.advance_to_segwit_lockin()
-
-        # Retest unnecessary witnesses
-        self.test_unnecessary_witness_before_segwit_activation()
-        self.test_witness_tx_relay_before_segwit_activation()
-        self.test_block_relay(segwit_activated=False)
-        self.test_p2sh_witness(segwit_activated=False)
-        self.test_standardness_v0(segwit_activated=False)
-
-        sync_blocks(self.nodes)
-
-        # Now activate segwit
-        self.log.info("Testing behavior after segwit activation")
-        self.advance_to_segwit_active()
-
-        sync_blocks(self.nodes)
-
-        # Test P2SH witness handling again
-        self.test_p2sh_witness(segwit_activated=True)
+        self.test_getblocktemplate()
+        self.test_p2sh_witness()
         self.test_witness_commitments()
         self.test_block_malleability()
-        self.test_witness_block_size()
         self.test_submit_block()
         self.test_extra_witness_data()
         self.test_max_witness_push_length()
         self.test_max_witness_program_length()
         self.test_witness_input_length()
-        self.test_block_relay(segwit_activated=True)
-        self.test_tx_relay_after_segwit_activation()
-        self.test_standardness_v0(segwit_activated=True)
+        self.test_block_relay()
+        self.test_tx_relay()
+        self.test_standardness_v0()
         self.test_segwit_versions()
         self.test_premature_coinbase_witness_spend()
         self.test_uncompressed_pubkey()
         self.test_signature_version_1()
         self.test_non_standard_witness()
         sync_blocks(self.nodes)
-        self.test_upgrade_after_activation(node_id=2)
+        self.test_restart(node_id=2)
         self.test_witness_sigops()
 
     ''' Individual tests '''
@@ -291,19 +269,24 @@ class SegWitTest(RavenTestFramework):
         # Mine a block with an anyone-can-spend coinbase,
         # let it mature, then try to spend it.
         self.log.info("Testing non-witness transaction")
-        block = self.build_next_block(n_version=1)
-        block.solve()
-        self.test_node.send_message(MsgBlock(block))
+        # X Coin: the lottery pays the coinbase to the seats' scripts; a winner's output is spent, signed by the
+        # node that holds the seat's key (see sign_coinbase_spend). The block is sent with its witness (the open
+        # lottery's seat list).
+        block = self.build_next_block()
+        self.test_node.send_message(MsgWitnessBlock(block))
         self.test_node.sync_with_ping()  # make sure the block was processed
+        assert_equal(self.nodes[0].getbestblockhash(), block.hash)
+        n = next(i for i, o in enumerate(block.vtx[0].vout) if o.nValue > 0)
         txid = block.vtx[0].x16r
+        value = block.vtx[0].vout[n].nValue - 1000000
 
         self.nodes[0].generate(99)  # let the block mature
 
         # Create a transaction that spends the coinbase
         tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(txid, 0), b""))
-        tx.vout.append(CTxOut(49 * 100000000, CScript([OP_TRUE])))
-        tx.calc_x16r()
+        tx.vin.append(CTxIn(COutPoint(txid, n), b""))
+        tx.vout.append(CTxOut(value, CScript([OP_TRUE])))
+        tx = sign_coinbase_spend(self.nodes, tx, block.vtx[0], n)
 
         # Check that serializing it with or without witness is the same
         # This is a sanity check of our testing framework.
@@ -313,133 +296,9 @@ class SegWitTest(RavenTestFramework):
         self.test_node.sync_with_ping()  # make sure the tx was processed
         assert (tx.hash in self.nodes[0].getrawmempool())
         # Save this transaction for later
-        self.utxo.append(UTXO(tx.x16r, 0, 49 * 100000000))
+        self.utxo.append(UTXO(tx.x16r, 0, value))
         self.nodes[0].generate(1)
 
-    # Verify that blocks with witnesses are rejected before activation.
-    def test_unnecessary_witness_before_segwit_activation(self):
-        self.log.info("Testing behavior of unnecessary witnesses")
-        # For now, rely on earlier tests to have created at least one utxo for
-        # us to use
-        assert (len(self.utxo) > 0)
-        assert (get_bip9_status(self.nodes[0], 'segwit')['status'] != 'active')
-
-        tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, CScript([OP_TRUE])))
-        tx.wit.vtxinwit.append(CTxInWitness())
-        tx.wit.vtxinwit[0].scriptWitness.stack = [CScript([CScriptNum(1)])]
-
-        # Verify the hash with witness differs from the txid
-        # (otherwise our testing framework must be broken!)
-        tx.rehash()
-        assert (tx.x16r != tx.calc_x16r(with_witness=True))
-
-        # Construct a segwit-signaling block that includes the transaction.
-        block = self.build_next_block(n_version=(VB_TOP_BITS | (1 << VB_WITNESS_BIT)))
-        self.update_witness_block_with_transactions(block, [tx])
-        # Sending witness data before activation is not allowed (anti-spam
-        # rule).
-        self.test_node.test_witness_block(block, accepted=False)
-        # TODO: fix synchronization so we can test reject reason
-        # Right now, xcoind delays sending reject messages for blocks
-        # until the future, making synchronization here difficult.
-        # assert_equal(self.test_node.last_message["reject"].reason, "unexpected-witness")
-
-        # But it should not be permanently marked bad...
-        # Resend without witness information.
-        self.test_node.send_message(MsgBlock(block))
-        self.test_node.sync_with_ping()
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash)
-
-        sync_blocks(self.nodes)
-
-        # Create a p2sh output -- this is so we can pass the standard-ness
-        # rules (an anyone-can-spend OP_TRUE would be rejected, if not wrapped
-        # in P2SH).
-        p2sh_program = CScript([OP_TRUE])
-        p2sh_pubkey = hash160(p2sh_program)
-        scriptPubKey = CScript([OP_HASH160, p2sh_pubkey, OP_EQUAL])
-
-        # Now check that unnecessary witnesses can't be used to blind a node
-        # to a transaction, eg by violating standard-ness checks.
-        tx2 = CTransaction()
-        tx2.vin.append(CTxIn(COutPoint(tx.x16r, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, scriptPubKey))
-        tx2.rehash()
-        self.test_node.test_transaction_acceptance(tx2, False, True)
-        self.nodes[0].generate(1)
-        sync_blocks(self.nodes)
-
-        # We'll add an unnecessary witness to this transaction that would cause
-        # it to be non-standard, to test that violating policy with a witness before
-        # segwit activation doesn't blind a node to a transaction.  Transactions
-        # rejected for having a witness before segwit activation shouldn't be added
-        # to the rejection cache.
-        tx3 = CTransaction()
-        tx3.vin.append(CTxIn(COutPoint(tx2.x16r, 0), CScript([p2sh_program])))
-        tx3.vout.append(CTxOut(tx2.vout[0].nValue - 1000, scriptPubKey))
-        tx3.wit.vtxinwit.append(CTxInWitness())
-        tx3.wit.vtxinwit[0].scriptWitness.stack = [b'a' * 400000]
-        tx3.rehash()
-        # Note that this should be rejected for the premature witness reason,
-        # rather than a policy check, since segwit hasn't activated yet.
-        self.std_node.test_transaction_acceptance(tx3, True, False, b'no-witness-yet')
-
-        # If we send without witness, it should be accepted.
-        self.std_node.test_transaction_acceptance(tx3, False, True)
-
-        # Now create a new anyone-can-spend utxo for the next test.
-        tx4 = CTransaction()
-        tx4.vin.append(CTxIn(COutPoint(tx3.x16r, 0), CScript([p2sh_program])))
-        tx4.vout.append(CTxOut(tx3.vout[0].nValue - 1000, CScript([OP_TRUE])))
-        tx4.rehash()
-        self.test_node.test_transaction_acceptance(tx3, False, True)
-        self.test_node.test_transaction_acceptance(tx4, False, True)
-
-        self.nodes[0].generate(1)
-        sync_blocks(self.nodes)
-
-        # Update our utxo list; we spent the first entry.
-        self.utxo.pop(0)
-        self.utxo.append(UTXO(tx4.x16r, 0, tx4.vout[0].nValue))
-
-    # Mine enough blocks for segwit's vb state to be 'started'.
-    def advance_to_segwit_started(self):
-        height = self.nodes[0].getblockcount()
-        # Will need to rewrite the tests here if we are past the first period
-        assert (height < VB_PERIOD - 1)
-        # Genesis block is 'defined'.
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'defined')
-        # Advance to end of period, status should now be 'started'
-        self.nodes[0].generate(VB_PERIOD - height - 1)
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'started')
-
-    # Mine enough blocks to lock in segwit, but don't activate.
-    # TODO: we could verify that lockin only happens at the right threshold of
-    # signalling blocks, rather than just at the right period boundary.
-    def advance_to_segwit_lockin(self):
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'started')
-        # Advance to end of period, and verify lock-in happens at the end
-        self.nodes[0].generate(VB_PERIOD - 1)
-        height = self.nodes[0].getblockcount()
-        assert ((height % VB_PERIOD) == VB_PERIOD - 2)
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'started')
-        self.nodes[0].generate(1)
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'locked_in')
-
-    # Mine enough blocks to activate segwit.
-    # TODO: we could verify that activation only happens at the right threshold
-    # of signalling blocks, rather than just at the right period boundary.
-    def advance_to_segwit_active(self):
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'locked_in')
-        height = self.nodes[0].getblockcount()
-        self.nodes[0].generate(VB_PERIOD - (height % VB_PERIOD) - 2)
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'locked_in')
-        self.nodes[0].generate(1)
-        assert_equal(get_bip9_status(self.nodes[0], 'segwit')['status'], 'active')
-
-    # This test can only be run after segwit has activated
     def test_witness_commitments(self):
         self.log.info("Testing witness commitments")
 
@@ -474,13 +333,13 @@ class SegWitTest(RavenTestFramework):
         witness_program = CScript([OP_TRUE])
         witness_hash = sha256(witness_program)
         scriptPubKey = CScript([OP_0, witness_hash])
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, scriptPubKey))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, scriptPubKey))
         tx.rehash()
 
         # tx2 will spend tx1, and send back to a regular anyone-can-spend address
         tx2 = CTransaction()
         tx2.vin.append(CTxIn(COutPoint(tx.x16r, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, witness_program))
+        tx2.vout.append(CTxOut(tx.vout[0].nValue - FEE, witness_program))
         tx2.wit.vtxinwit.append(CTxInWitness())
         tx2.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
         tx2.rehash()
@@ -502,13 +361,14 @@ class SegWitTest(RavenTestFramework):
         # right location, and with some funds burned(!).
         # This should succeed (nValue shouldn't affect finding the
         # witness commitment).
+        # X Coin: the lottery coinbase must pay each winner exactly, so no funds are burned into the commitment here.
         add_witness_commitment(block_3, nonce=0)
-        block_3.vtx[0].vout[0].nValue -= 1
-        block_3.vtx[0].vout[-1].nValue += 1
         block_3.vtx[0].rehash()
         block_3.hashMerkleRoot = block_3.calc_merkle_root()
         block_3.rehash()
-        assert (len(block_3.vtx[0].vout) == 4)  # 3 OP_returns
+        # the too-long commitment-like output stays, the commitment comes after it
+        assert block_3.vtx[0].vout[-2].scriptPubKey == CScript([OP_RETURN, WITNESS_COMMITMENT_HEADER + ser_uint256(2), 10])
+        assert block_3.vtx[0].vout[-1].scriptPubKey == get_witness_script(block_3.calc_witness_merkle_root(), 0)
         block_3.solve()
         self.test_node.test_witness_block(block_3, accepted=True)
 
@@ -517,7 +377,7 @@ class SegWitTest(RavenTestFramework):
         block_4 = self.build_next_block()
         tx3 = CTransaction()
         tx3.vin.append(CTxIn(COutPoint(tx2.x16r, 0), b""))
-        tx3.vout.append(CTxOut(tx.vout[0].nValue - 1000, witness_program))
+        tx3.vout.append(CTxOut(tx.vout[0].nValue - FEE, witness_program))
         tx3.rehash()
         block_4.vtx.append(tx3)
         block_4.hashMerkleRoot = block_4.calc_merkle_root()
@@ -538,7 +398,7 @@ class SegWitTest(RavenTestFramework):
         add_witness_commitment(block)
         block.solve()
 
-        block.vtx[0].wit.vtxinwit[0].scriptWitness.stack.append(b'a' * 5000000)
+        block.vtx[0].wit.vtxinwit[0].scriptWitness.stack.append(b'a' * (5 * MAX_BLOCK_BASE_SIZE))
         assert (get_virtual_size(block) > MAX_BLOCK_BASE_SIZE)
 
         # We can't send over the p2p network, because this is too big to relay
@@ -697,8 +557,8 @@ class SegWitTest(RavenTestFramework):
         # First try extra witness data on a tx that doesn't require a witness
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 2000, scriptPubKey))
-        tx.vout.append(CTxOut(1000, CScript([OP_TRUE])))  # non-witness output
+        tx.vout.append(CTxOut(self.utxo[0].nValue - 2 * FEE, scriptPubKey))
+        tx.vout.append(CTxOut(FEE, CScript([OP_TRUE])))  # non-witness output
         tx.wit.vtxinwit.append(CTxInWitness())
         tx.wit.vtxinwit[0].scriptWitness.stack = [CScript([])]
         tx.rehash()
@@ -771,12 +631,12 @@ class SegWitTest(RavenTestFramework):
 
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, scriptPubKey))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, scriptPubKey))
         tx.rehash()
 
         tx2 = CTransaction()
         tx2.vin.append(CTxIn(COutPoint(tx.x16r, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, CScript([OP_TRUE])))
+        tx2.vout.append(CTxOut(tx.vout[0].nValue - FEE, CScript([OP_TRUE])))
         tx2.wit.vtxinwit.append(CTxInWitness())
         # First try a 521-byte stack element
         tx2.wit.vtxinwit[0].scriptWitness.stack = [b'a' * (MAX_SCRIPT_ELEMENT_SIZE + 1), witness_program]
@@ -813,12 +673,12 @@ class SegWitTest(RavenTestFramework):
 
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, long_scriptPubKey))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, long_scriptPubKey))
         tx.rehash()
 
         tx2 = CTransaction()
         tx2.vin.append(CTxIn(COutPoint(tx.x16r, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, CScript([OP_TRUE])))
+        tx2.vout.append(CTxOut(tx.vout[0].nValue - FEE, CScript([OP_TRUE])))
         tx2.wit.vtxinwit.append(CTxInWitness())
         tx2.wit.vtxinwit[0].scriptWitness.stack = [b'a'] * 44 + [long_witness_program]
         tx2.rehash()
@@ -860,7 +720,7 @@ class SegWitTest(RavenTestFramework):
         nValue = self.utxo[0].nValue
         for i in range(10):
             tx.vout.append(CTxOut(int(nValue / 10), scriptPubKey))
-        tx.vout[0].nValue -= 1000
+        tx.vout[0].nValue -= FEE
         assert (tx.vout[0].nValue >= 0)
 
         block = self.build_next_block()
@@ -891,7 +751,7 @@ class SegWitTest(RavenTestFramework):
         tx2 = BrokenCTransaction()
         for i in range(10):
             tx2.vin.append(CTxIn(COutPoint(tx.x16r, i), b""))
-        tx2.vout.append(CTxOut(nValue - 3000, CScript([OP_TRUE])))
+        tx2.vout.append(CTxOut(nValue - 3 * FEE, CScript([OP_TRUE])))
 
         # First try using a too long vtxinwit
         for i in range(11):
@@ -928,58 +788,11 @@ class SegWitTest(RavenTestFramework):
         self.utxo.pop()
         self.utxo.append(UTXO(tx2.x16r, 0, tx2.vout[0].nValue))
 
-    def test_witness_tx_relay_before_segwit_activation(self):
-        self.log.info("Testing relay of witness transactions")
-        # Generate a transaction that doesn't require a witness, but send it
-        # with a witness.  Should be rejected for premature-witness, but should
-        # not be added to recently rejected list.
-        assert (len(self.utxo))
-        tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, CScript([OP_TRUE])))
-        tx.wit.vtxinwit.append(CTxInWitness())
-        tx.wit.vtxinwit[0].scriptWitness.stack = [b'a']
-        tx.rehash()
-
-        tx_hash = tx.x16r
-        tx_value = tx.vout[0].nValue
-
-        # Verify that if a peer doesn't set nServices to include NODE_WITNESS,
-        # the getdata is just for the non-witness portion.
-        self.old_node.announce_tx_and_wait_for_getdata(tx)
-        assert (self.old_node.last_message["getdata"].inv[0].type == 1)
-
-        # Since we haven't delivered the tx yet, inv'ing the same tx from
-        # a witness transaction ought not result in a getdata.
-        try:
-            self.test_node.announce_tx_and_wait_for_getdata(tx, timeout=2)
-            self.log.error("Error: duplicate tx getdata!")
-            assert False
-        except AssertionError:
-            pass
-
-        # Delivering this transaction with witness should fail (no matter who
-        # its from)
-        assert_equal(len(self.nodes[0].getrawmempool()), 0)
-        assert_equal(len(self.nodes[1].getrawmempool()), 0)
-        self.old_node.test_transaction_acceptance(tx, with_witness=True, accepted=False)
-        self.test_node.test_transaction_acceptance(tx, with_witness=True, accepted=False)
-
-        # But eliminating the witness should fix it
-        self.test_node.test_transaction_acceptance(tx, with_witness=False, accepted=True)
-
-        # Cleanup: mine the first transaction and update utxo
-        self.nodes[0].generate(1)
-        assert_equal(len(self.nodes[0].getrawmempool()), 0)
-
-        self.utxo.pop(0)
-        self.utxo.append(UTXO(tx_hash, 0, tx_value))
-
-    # After segwit activates, verify that mempool:
+    # Verify that mempool:
     # - rejects transactions with unnecessary/extra witnesses
     # - accepts transactions with valid witnesses
     # and that witness transactions are relayed to non-upgraded peers.
-    def test_tx_relay_after_segwit_activation(self):
+    def test_tx_relay(self):
         self.log.info("Testing relay of witness transactions")
         # Generate a transaction that doesn't require a witness, but send it
         # with a witness.  Should be rejected because we can't use a witness
@@ -987,7 +800,7 @@ class SegWitTest(RavenTestFramework):
         assert (len(self.utxo))
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, CScript([OP_TRUE])))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, CScript([OP_TRUE])))
         tx.wit.vtxinwit.append(CTxInWitness())
         tx.wit.vtxinwit[0].scriptWitness.stack = [b'a']
         tx.rehash()
@@ -1009,7 +822,7 @@ class SegWitTest(RavenTestFramework):
         scriptPubKey = CScript([OP_0, witness_hash])
         tx2 = CTransaction()
         tx2.vin.append(CTxIn(COutPoint(tx_hash, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, scriptPubKey))
+        tx2.vout.append(CTxOut(tx.vout[0].nValue - FEE, scriptPubKey))
         tx2.rehash()
 
         tx3 = CTransaction()
@@ -1020,7 +833,7 @@ class SegWitTest(RavenTestFramework):
         p2sh_program = CScript([OP_TRUE])
         p2sh_pubkey = hash160(p2sh_program)
         witness_program2 = CScript([b'a' * 400000])
-        tx3.vout.append(CTxOut(tx2.vout[0].nValue - 1000, CScript([OP_HASH160, p2sh_pubkey, OP_EQUAL])))
+        tx3.vout.append(CTxOut(tx2.vout[0].nValue - FEE, CScript([OP_HASH160, p2sh_pubkey, OP_EQUAL])))
         tx3.wit.vtxinwit[0].scriptWitness.stack = [witness_program2]
         tx3.rehash()
 
@@ -1031,7 +844,7 @@ class SegWitTest(RavenTestFramework):
         self.std_node.test_transaction_acceptance(tx3, True, False, b'tx-size')
 
         # Remove witness stuffing, instead add extra witness push on stack
-        tx3.vout[0] = CTxOut(tx2.vout[0].nValue - 1000, CScript([OP_TRUE]))
+        tx3.vout[0] = CTxOut(tx2.vout[0].nValue - FEE, CScript([OP_TRUE]))
         tx3.wit.vtxinwit[0].scriptWitness.stack = [CScript([CScriptNum(1)]), witness_program]
         tx3.rehash()
 
@@ -1065,9 +878,8 @@ class SegWitTest(RavenTestFramework):
         self.utxo.append(UTXO(tx3.x16r, 0, tx3.vout[0].nValue))
 
     # Test that block requests to NODE_WITNESS peer are with MSG_WITNESS_FLAG
-    # This is true regardless of segwit activation.
     # Also test that we don't ask for blocks from unupgraded peers
-    def test_block_relay(self, segwit_activated):
+    def test_block_relay(self):
         self.log.info("Testing block relay")
 
         blocktype = 2 | MSG_WITNESS_FLAG
@@ -1083,14 +895,14 @@ class SegWitTest(RavenTestFramework):
         assert (self.test_node.last_message["getdata"].inv[0].type == blocktype)
         self.test_node.test_witness_block(block1, True)
 
-        block2 = self.build_next_block(n_version=4)
+        block2 = self.build_next_block()
         block2.solve()
 
         self.test_node.announce_block_and_wait_for_getdata(block2, use_header=True)
         assert (self.test_node.last_message["getdata"].inv[0].type == blocktype)
         self.test_node.test_witness_block(block2, True)
 
-        block3 = self.build_next_block(n_version=(VB_TOP_BITS | (1 << 15)))
+        block3 = self.build_next_block(n_version=(BLOCK_VERSION | (1 << 15)))
         block3.solve()
         self.test_node.announce_block_and_wait_for_getdata(block3, use_header=True)
         assert (self.test_node.last_message["getdata"].inv[0].type == blocktype)
@@ -1098,70 +910,53 @@ class SegWitTest(RavenTestFramework):
 
         # Check that we can getdata for witness blocks or regular blocks,
         # and the right thing happens.
-        if not segwit_activated:
-            # Before activation, we should be able to request old blocks with
-            # or without witness, and they should be the same.
-            chain_height = self.nodes[0].getblockcount()
-            # Pick 10 random blocks on main chain, and verify that getdata's
-            # for MSG_BLOCK, MSG_WITNESS_BLOCK, and rpc getblock() are equal.
-            all_heights = list(range(chain_height + 1))
-            random.shuffle(all_heights)
-            all_heights = all_heights[0:10]
-            for height in all_heights:
-                block_hash = self.nodes[0].getblockhash(height)
-                rpc_block = self.nodes[0].getblock(block_hash, False)
-                block_hash = int(block_hash, 16)
-                block = self.test_node.request_block(block_hash, 2)
-                wit_block = self.test_node.request_block(block_hash, 2 | MSG_WITNESS_FLAG)
-                assert_equal(block.serialize(True), wit_block.serialize(True))
-                assert_equal(block.serialize(), hex_str_to_bytes(rpc_block))
-        else:
-            # After activation, witness blocks and non-witness blocks should
-            # be different.  Verify rpc getblock() returns witness blocks, while
-            # getdata respects the requested type.
-            block = self.build_next_block()
-            self.update_witness_block_with_transactions(block, [])
-            # This gives us a witness commitment.
-            assert (len(block.vtx[0].wit.vtxinwit) == 1)
-            assert (len(block.vtx[0].wit.vtxinwit[0].scriptWitness.stack) == 1)
-            self.test_node.test_witness_block(block, accepted=True)
-            # Now try to retrieve it...
-            rpc_block = self.nodes[0].getblock(block.hash, False)
-            non_wit_block = self.test_node.request_block(block.x16r, 2)
-            wit_block = self.test_node.request_block(block.x16r, 2 | MSG_WITNESS_FLAG)
-            assert_equal(wit_block.serialize(True), hex_str_to_bytes(rpc_block))
-            assert_equal(wit_block.serialize(False), non_wit_block.serialize())
-            assert_equal(wit_block.serialize(True), block.serialize(True))
+        # Witness blocks and non-witness blocks should
+        # be different.  Verify rpc getblock() returns witness blocks, while
+        # getdata respects the requested type.
+        block = self.build_next_block()
+        self.update_witness_block_with_transactions(block, [])
+        # This gives us a witness commitment.
+        assert (len(block.vtx[0].wit.vtxinwit) == 1)
+        # X Coin: the witness nonce comes first; the open lottery's seat list follows it in the same stack
+        assert (len(block.vtx[0].wit.vtxinwit[0].scriptWitness.stack[0]) == 32)
+        self.test_node.test_witness_block(block, accepted=True)
+        # Now try to retrieve it...
+        rpc_block = self.nodes[0].getblock(block.hash, False)
+        non_wit_block = self.test_node.request_block(block.x16r, 2)
+        wit_block = self.test_node.request_block(block.x16r, 2 | MSG_WITNESS_FLAG)
+        assert_equal(wit_block.serialize(True), hex_str_to_bytes(rpc_block))
+        assert_equal(wit_block.serialize(False), non_wit_block.serialize())
+        assert_equal(wit_block.serialize(True), block.serialize(True))
 
-            # Test size, vsize, weight
-            rpc_details = self.nodes[0].getblock(block.hash, True)
-            assert_equal(rpc_details["size"], len(block.serialize(True)))
-            assert_equal(rpc_details["strippedsize"], len(block.serialize(False)))
-            weight = 3 * len(block.serialize(False)) + len(block.serialize(True))
-            assert_equal(rpc_details["weight"], weight)
+        # Test size, vsize, weight
+        rpc_details = self.nodes[0].getblock(block.hash, True)
+        assert_equal(rpc_details["size"], len(block.serialize(True)))
+        assert_equal(rpc_details["strippedsize"], len(block.serialize(False)))
+        weight = 3 * len(block.serialize(False)) + len(block.serialize(True))
+        assert_equal(rpc_details["weight"], weight)
 
-            # Upgraded node should not ask for blocks from unupgraded
-            block4 = self.build_next_block(n_version=4)
-            block4.solve()
-            self.old_node.getdataset = set()
+        # Upgraded node should not ask for blocks from unupgraded
+        block4 = self.build_next_block()
+        block4.solve()
+        self.old_node.getdataset = set()
 
-            # Blocks can be requested via direct-fetch (immediately upon processing the announcement)
-            # or via parallel download (with an indeterminate delay from processing the announcement)
-            # so to test that a block is NOT requested, we could guess a time period to sleep for,
-            # and then check. We can avoid the sleep() by taking advantage of transaction getdata's
-            # being processed after block getdata's, and announce a transaction as well,
-            # and then check to see if that particular getdata has been received.
-            # Since 0.14, inv's will only be responded to with a getheaders, so send a header
-            # to announce this block.
-            msg = MsgHeaders()
-            msg.headers = [CBlockHeader(block4)]
-            self.old_node.send_message(msg)
-            self.old_node.announce_tx_and_wait_for_getdata(block4.vtx[0])
-            assert (block4.x16r not in self.old_node.getdataset)
+        # Blocks can be requested via direct-fetch (immediately upon processing the announcement)
+        # or via parallel download (with an indeterminate delay from processing the announcement)
+        # so to test that a block is NOT requested, we could guess a time period to sleep for,
+        # and then check. We can avoid the sleep() by taking advantage of transaction getdata's
+        # being processed after block getdata's, and announce a transaction as well,
+        # and then check to see if that particular getdata has been received.
+        # Since 0.14, inv's will only be responded to with a getheaders, so send a header
+        # to announce this block.
+        msg = MsgHeaders()
+        msg.headers = [CBlockHeader(block4)]
+        self.old_node.send_message(msg)
+        self.old_node.announce_tx_and_wait_for_getdata(block4.vtx[0])
+        assert (block4.x16r not in self.old_node.getdataset)
 
-    # V0 segwit outputs should be standard after activation, but not before.
-    def test_standardness_v0(self, segwit_activated):
-        self.log.info("Testing standardness of v0 outputs (%s activation)" % ("after" if segwit_activated else "before"))
+    # V0 segwit outputs should be standard.
+    def test_standardness_v0(self):
+        self.log.info("Testing standardness of v0 outputs")
         assert (len(self.utxo))
 
         witness_program = CScript([OP_TRUE])
@@ -1174,7 +969,7 @@ class SegWitTest(RavenTestFramework):
         # First prepare a p2sh output (so that spending it will pass standardness)
         p2sh_tx = CTransaction()
         p2sh_tx.vin = [CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b"")]
-        p2sh_tx.vout = [CTxOut(self.utxo[0].nValue - 1000, p2sh_scriptPubKey)]
+        p2sh_tx.vout = [CTxOut(self.utxo[0].nValue - FEE, p2sh_scriptPubKey)]
         p2sh_tx.rehash()
 
         # Mine it on test_node to create the confirmed output.
@@ -1186,47 +981,36 @@ class SegWitTest(RavenTestFramework):
         # Start by creating a transaction with two outputs.
         tx = CTransaction()
         tx.vin = [CTxIn(COutPoint(p2sh_tx.x16r, 0), CScript([witness_program]))]
-        tx.vout = [CTxOut(p2sh_tx.vout[0].nValue - 10000, scriptPubKey)]
-        tx.vout.append(CTxOut(8000, scriptPubKey))  # Might burn this later
+        OUT2 = 8 * FEE
+        tx.vout = [CTxOut(p2sh_tx.vout[0].nValue - OUT2 - 2 * FEE, scriptPubKey)]
+        tx.vout.append(CTxOut(OUT2, scriptPubKey))  # Might burn this later
         tx.rehash()
 
-        self.std_node.test_transaction_acceptance(tx, with_witness=True, accepted=segwit_activated)
+        self.std_node.test_transaction_acceptance(tx, with_witness=True, accepted=True)
 
         # Now create something that looks like a P2PKH output. This won't be spendable.
         scriptPubKey = CScript([OP_0, hash160(witness_hash)])
         tx2 = CTransaction()
-        if segwit_activated:
-            # if tx was accepted, then we spend the second output.
-            tx2.vin = [CTxIn(COutPoint(tx.x16r, 1), b"")]
-            tx2.vout = [CTxOut(7000, scriptPubKey)]
-            tx2.wit.vtxinwit.append(CTxInWitness())
-            tx2.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
-        else:
-            # if tx wasn't accepted, we just re-spend the p2sh output we started with.
-            tx2.vin = [CTxIn(COutPoint(p2sh_tx.x16r, 0), CScript([witness_program]))]
-            tx2.vout = [CTxOut(p2sh_tx.vout[0].nValue - 1000, scriptPubKey)]
+        # tx was accepted, so we spend the second output.
+        tx2.vin = [CTxIn(COutPoint(tx.x16r, 1), b"")]
+        tx2.vout = [CTxOut(OUT2 - FEE, scriptPubKey)]
+        tx2.wit.vtxinwit.append(CTxInWitness())
+        tx2.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
         tx2.rehash()
 
-        self.std_node.test_transaction_acceptance(tx2, with_witness=True, accepted=segwit_activated)
+        self.std_node.test_transaction_acceptance(tx2, with_witness=True, accepted=True)
 
         # Now update self.utxo for later tests.
         tx3 = CTransaction()
-        if segwit_activated:
-            # tx and tx2 were both accepted.  Don't bother trying to reclaim the
-            # P2PKH output; just send tx's first output back to an anyone-can-spend.
-            sync_mempools([self.nodes[0], self.nodes[1]])
-            tx3.vin = [CTxIn(COutPoint(tx.x16r, 0), b"")]
-            tx3.vout = [CTxOut(tx.vout[0].nValue - 1000, CScript([OP_TRUE]))]
-            tx3.wit.vtxinwit.append(CTxInWitness())
-            tx3.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
-            tx3.rehash()
-            self.test_node.test_transaction_acceptance(tx3, with_witness=True, accepted=True)
-        else:
-            # tx and tx2 didn't go anywhere; just clean up the p2sh_tx output.
-            tx3.vin = [CTxIn(COutPoint(p2sh_tx.x16r, 0), CScript([witness_program]))]
-            tx3.vout = [CTxOut(p2sh_tx.vout[0].nValue - 1000, witness_program)]
-            tx3.rehash()
-            self.test_node.test_transaction_acceptance(tx3, with_witness=True, accepted=True)
+        # tx and tx2 were both accepted.  Don't bother trying to reclaim the
+        # P2PKH output; just send tx's first output back to an anyone-can-spend.
+        sync_mempools([self.nodes[0], self.nodes[1]])
+        tx3.vin = [CTxIn(COutPoint(tx.x16r, 0), b"")]
+        tx3.vout = [CTxOut(tx.vout[0].nValue - FEE, CScript([OP_TRUE]))]
+        tx3.wit.vtxinwit.append(CTxInWitness())
+        tx3.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
+        tx3.rehash()
+        self.test_node.test_transaction_acceptance(tx3, with_witness=True, accepted=True)
 
         self.nodes[0].generate(1)
         sync_blocks(self.nodes)
@@ -1243,7 +1027,7 @@ class SegWitTest(RavenTestFramework):
         if len(self.utxo) < NUM_TESTS:
             tx = CTransaction()
             tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-            split_value = (self.utxo[0].nValue - 4000) // NUM_TESTS
+            split_value = (self.utxo[0].nValue - 4 * FEE) // NUM_TESTS
             for i in range(NUM_TESTS):
                 tx.vout.append(CTxOut(split_value, CScript([OP_TRUE])))
             tx.rehash()
@@ -1266,7 +1050,7 @@ class SegWitTest(RavenTestFramework):
             # First try to spend to a future version segwit scriptPubKey.
             scriptPubKey = CScript([CScriptOp(version), witness_hash])
             tx.vin = [CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b"")]
-            tx.vout = [CTxOut(self.utxo[0].nValue - 1000, scriptPubKey)]
+            tx.vout = [CTxOut(self.utxo[0].nValue - FEE, scriptPubKey)]
             tx.rehash()
             self.std_node.test_transaction_acceptance(tx, with_witness=True, accepted=False)
             self.test_node.test_transaction_acceptance(tx, with_witness=True, accepted=True)
@@ -1282,7 +1066,7 @@ class SegWitTest(RavenTestFramework):
         scriptPubKey = CScript([CScriptOp(OP_1), witness_hash])
         tx2 = CTransaction()
         tx2.vin = [CTxIn(COutPoint(tx.x16r, 0), b"")]
-        tx2.vout = [CTxOut(tx.vout[0].nValue - 1000, scriptPubKey)]
+        tx2.vout = [CTxOut(tx.vout[0].nValue - FEE, scriptPubKey)]
         tx2.wit.vtxinwit.append(CTxInWitness())
         tx2.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
         tx2.rehash()
@@ -1301,7 +1085,7 @@ class SegWitTest(RavenTestFramework):
             tx3.wit.vtxinwit.append(CTxInWitness())
             total_value += i.nValue
         tx3.wit.vtxinwit[-1].scriptWitness.stack = [witness_program]
-        tx3.vout.append(CTxOut(total_value - 1000, CScript([OP_TRUE])))
+        tx3.vout.append(CTxOut(total_value - FEE, CScript([OP_TRUE])))
         tx3.rehash()
         # Spending a higher version witness output is not allowed by policy,
         # even with fRequireStandard=false.
@@ -1321,23 +1105,23 @@ class SegWitTest(RavenTestFramework):
 
     def test_premature_coinbase_witness_spend(self):
         self.log.info("Testing premature coinbase witness spend")
-        block = self.build_next_block()
-        # Change the output of the block to be a witness output.
+        # X Coin: the lottery pays the coinbase to the seats' scripts, so a witness-program coinbase output can't be
+        # had here. A draw winner's output (a node's seat, or the producer's OP_TRUE seat) is spent into a witness
+        # program instead, signed by the node that holds the seat's key, and the coinbase maturity rule is checked
+        # on that spend the same way. (Waiting for the producer's seat to win does not work: once the open lottery
+        # is active its new seat waits in line.)
         witness_program = CScript([OP_TRUE])
         witness_hash = sha256(witness_program)
         scriptPubKey = CScript([OP_0, witness_hash])
-        block.vtx[0].vout[0].scriptPubKey = scriptPubKey
-        # This next line will rehash the coinbase and update the merkle
-        # root, and solve.
+        block = self.build_next_block()
         self.update_witness_block_with_transactions(block, [])
         self.test_node.test_witness_block(block, accepted=True)
+        n, paid = next((i, o) for i, o in enumerate(block.vtx[0].vout) if o.nValue > 0)
 
         spend_tx = CTransaction()
-        spend_tx.vin = [CTxIn(COutPoint(block.vtx[0].x16r, 0), b"")]
-        spend_tx.vout = [CTxOut(block.vtx[0].vout[0].nValue, witness_program)]
-        spend_tx.wit.vtxinwit.append(CTxInWitness())
-        spend_tx.wit.vtxinwit[0].scriptWitness.stack = [witness_program]
-        spend_tx.rehash()
+        spend_tx.vin = [CTxIn(COutPoint(block.vtx[0].x16r, n), b"")]
+        spend_tx.vout = [CTxOut(paid.nValue, scriptPubKey)]
+        spend_tx = sign_coinbase_spend(self.nodes, spend_tx, block.vtx[0], n)
 
         # Now test a premature spend.
         self.nodes[0].generate(98)
@@ -1367,7 +1151,7 @@ class SegWitTest(RavenTestFramework):
         assert (len(self.utxo))
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, scriptPubKey))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, scriptPubKey))
         tx.rehash()
 
         self.test_node.test_transaction_acceptance(tx, with_witness=True, accepted=True)
@@ -1386,7 +1170,7 @@ class SegWitTest(RavenTestFramework):
                 block = self.build_next_block()
                 tx = CTransaction()
                 tx.vin.append(CTxIn(COutPoint(prev_utxo.x16r, prev_utxo.n), b""))
-                tx.vout.append(CTxOut(prev_utxo.nValue - 1000, scriptPubKey))
+                tx.vout.append(CTxOut(prev_utxo.nValue - FEE, scriptPubKey))
                 tx.wit.vtxinwit.append(CTxInWitness())
                 # Too-large input value
                 sign_p2pk_witness_input(witness_program, tx, 0, hashtype, prev_utxo.nValue + 1, key)
@@ -1534,7 +1318,7 @@ class SegWitTest(RavenTestFramework):
             self.utxo.append(UTXO(tx.x16r, i, tx.vout[i].nValue))
 
     # Test P2SH wrapped witness programs.
-    def test_p2sh_witness(self, segwit_activated):
+    def test_p2sh_witness(self):
         self.log.info("Testing P2SH witness transactions")
 
         assert (len(self.utxo))
@@ -1550,26 +1334,25 @@ class SegWitTest(RavenTestFramework):
         # Fund the P2SH output
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
-        tx.vout.append(CTxOut(self.utxo[0].nValue - 1000, scriptPubKey))
+        tx.vout.append(CTxOut(self.utxo[0].nValue - FEE, scriptPubKey))
         tx.rehash()
 
         # Verify mempool acceptance and block validity
         self.test_node.test_transaction_acceptance(tx, with_witness=False, accepted=True)
         block = self.build_next_block()
         self.update_witness_block_with_transactions(block, [tx])
-        self.test_node.test_witness_block(block, accepted=True, with_witness=segwit_activated)
+        self.test_node.test_witness_block(block, accepted=True)
         sync_blocks(self.nodes)
 
         # Now test attempts to spend the output.
         spend_tx = CTransaction()
         spend_tx.vin.append(CTxIn(COutPoint(tx.x16r, 0), scriptSig))
-        spend_tx.vout.append(CTxOut(tx.vout[0].nValue - 1000, CScript([OP_TRUE])))
+        spend_tx.vout.append(CTxOut(tx.vout[0].nValue - FEE, CScript([OP_TRUE])))
         spend_tx.rehash()
 
-        # This transaction should not be accepted into the mempool pre- or
-        # post-segwit.  Mempool acceptance will use SCRIPT_VERIFY_WITNESS which
-        # will require a witness to spend a witness program regardless of
-        # segwit activation.  Note that older xcoind's that are not
+        # This transaction should not be accepted into the mempool.  Mempool
+        # acceptance will use SCRIPT_VERIFY_WITNESS which will require a witness
+        # to spend a witness program.  Note that older xcoind's that are not
         # segwit-aware would also reject this for failing CLEANSTACK.
         self.test_node.test_transaction_acceptance(spend_tx, with_witness=False, accepted=False)
 
@@ -1578,52 +1361,37 @@ class SegWitTest(RavenTestFramework):
         spend_tx.rehash()
         self.test_node.test_transaction_acceptance(spend_tx, with_witness=False, accepted=False)
 
-        # Now put the witness script in the witness, should succeed after
-        # segwit activates.
+        # Now put the witness script in the witness, should succeed.
         spend_tx.vin[0].scriptSig = scriptSig
         spend_tx.rehash()
         spend_tx.wit.vtxinwit.append(CTxInWitness())
         spend_tx.wit.vtxinwit[0].scriptWitness.stack = [b'a', witness_program]
 
         # Verify mempool acceptance
-        self.test_node.test_transaction_acceptance(spend_tx, with_witness=True, accepted=segwit_activated)
+        self.test_node.test_transaction_acceptance(spend_tx, with_witness=True, accepted=True)
         block = self.build_next_block()
         self.update_witness_block_with_transactions(block, [spend_tx])
 
-        # If we're before activation, then sending this without witnesses
-        # should be valid.  If we're after activation, then sending this with
-        # witnesses should be valid.
-        if segwit_activated:
-            self.test_node.test_witness_block(block, accepted=True)
-        else:
-            self.test_node.test_witness_block(block, accepted=True, with_witness=False)
+        self.test_node.test_witness_block(block, accepted=True)
 
         # Update self.utxo
         self.utxo.pop(0)
         self.utxo.append(UTXO(spend_tx.x16r, 0, spend_tx.vout[0].nValue))
 
-    # Test the behavior of starting up a segwit-aware node after the softfork
-    # has activated.  As segwit requires different block data than pre-segwit
-    # nodes would have stored, this requires special handling.
-    # To enable this test, pass --oldbinary=<path-to-pre-segwit-xcoind> to
-    # the test.
-    def test_upgrade_after_activation(self, node_id):
-        self.log.info("Testing software upgrade after softfork activation")
+    # A node that is restarted has the same blocks, with their witnesses.
+    def test_restart(self, node_id):
+        self.log.info("Testing a restart")
 
-        assert (node_id != 0)  # node0 is assumed to be a segwit-active xcoind
+        assert (node_id != 0)
 
         # Make sure the nodes are all up
         sync_blocks(self.nodes)
 
-        # Restart with the new binary
         self.stop_node(node_id)
         self.start_node(node_id, extra_args=[])
         connect_nodes(self.nodes[0], node_id)
 
         sync_blocks(self.nodes)
-
-        # Make sure that this peer thinks segwit has activated.
-        assert (get_bip9_status(self.nodes[node_id], 'segwit')['status'] == "active")
 
         # Make sure this peers blocks match those of node0.
         height = self.nodes[node_id].getblockcount()
@@ -1645,11 +1413,15 @@ class SegWitTest(RavenTestFramework):
         scriptPubKey = CScript([OP_0, witness_hash])
 
         sigops_per_script = 20 * 5 + 193 * 1
+        # X Coin: the lottery coinbase pays the draw winners, and each P2PKH payout counts as a legacy sigop
+        # (cost 4). The winners change from block to block, so every block below pads its coinbase with an
+        # OP_RETURN output of CHECKSIGs up to the same COINBASE_SIGOP_COST, which comes out of the budget first.
+        sigop_budget = MAX_SIGOP_COST - COINBASE_SIGOP_COST
         # We'll produce 2 extra outputs, one with a program that would take us
         # over max sig ops, and one with a program that would exactly reach max
         # sig ops
-        outputs = (MAX_SIGOP_COST // sigops_per_script) + 2
-        extra_sigops_available = MAX_SIGOP_COST % sigops_per_script
+        outputs = (sigop_budget // sigops_per_script) + 2
+        extra_sigops_available = sigop_budget % sigops_per_script
 
         # We chose the number of checkmultisigs/checksigs to make this work:
         assert (extra_sigops_available < 100)  # steer clear of MAX_OPS_PER_SCRIPT
@@ -1696,6 +1468,7 @@ class SegWitTest(RavenTestFramework):
 
         block_2 = self.build_next_block()
         self.update_witness_block_with_transactions(block_2, [tx2])
+        pad_coinbase_sigops(block_2)
         self.test_node.test_witness_block(block_2, accepted=False)
 
         # Try dropping the last input in tx2, and add an output that has
@@ -1709,6 +1482,7 @@ class SegWitTest(RavenTestFramework):
         tx2.rehash()
         block_3 = self.build_next_block()
         self.update_witness_block_with_transactions(block_3, [tx2])
+        pad_coinbase_sigops(block_3)
         self.test_node.test_witness_block(block_3, accepted=False)
 
         # If we drop the last checksig in this output, the tx should succeed.
@@ -1716,6 +1490,7 @@ class SegWitTest(RavenTestFramework):
         tx2.vout[-1].scriptPubKey = CScript([OP_CHECKSIG] * (checksig_count - 1))
         tx2.rehash()
         self.update_witness_block_with_transactions(block_4, [tx2])
+        pad_coinbase_sigops(block_4)
         self.test_node.test_witness_block(block_4, accepted=True)
 
         # Reset the tip back down for the next test
@@ -1732,59 +1507,25 @@ class SegWitTest(RavenTestFramework):
         tx2.wit.vtxinwit[-1].scriptWitness.stack = [witness_program_justright]
         tx2.rehash()
         self.update_witness_block_with_transactions(block_5, [tx2])
+        pad_coinbase_sigops(block_5)
         self.test_node.test_witness_block(block_5, accepted=True)
 
         # TODO: test p2sh sigop counting
 
-    def test_getblocktemplate_before_lockin(self):
-        self.log.info("Testing getblocktemplate setting of segwit versionbit (before lockin)")
-        # Node0 is segwit aware, node2 is not.
-        for node in [self.nodes[0], self.nodes[2]]:
-            gbt_results = node.getblocktemplate()
-            block_version = gbt_results['version']
-            # If we're not indicating segwit support, we will still be
-            # signalling for segwit activation.
-            assert_equal((block_version & (1 << VB_WITNESS_BIT) != 0), node == self.nodes[0])
-            # If we don't specify the segwit rule, then we won't get a default
-            # commitment.
-            assert ('default_witness_commitment' not in gbt_results)
+    def test_getblocktemplate(self):
+        self.log.info("Testing the default witness commitment of getblocktemplate")
+        # Segwit is always active, so the template has it whether the client names the rule or not.
+        assert 'default_witness_commitment' in self.nodes[0].getblocktemplate()
 
-        # Workaround:
-        # Can either change the tip, or change the mempool and wait 5 seconds
-        # to trigger a re-computation of getblocktemplate.
-        txid = int(self.nodes[0].sendtoaddress(self.nodes[0].getnewaddress(), 1), 16)
-        # Using mocktime lets us avoid sleep()
-        sync_mempools(self.nodes)
-        self.nodes[0].setmocktime(int(time.time()) + 10)
-        self.nodes[2].setmocktime(int(time.time()) + 10)
+        gbt_results = self.nodes[0].getblocktemplate({"rules": ["segwit"]})
+        assert 'default_witness_commitment' in gbt_results
+        witness_commitment = gbt_results['default_witness_commitment']
 
-        for node in [self.nodes[0], self.nodes[2]]:
-            gbt_results = node.getblocktemplate({"rules": ["segwit"]})
-            block_version = gbt_results['version']
-            if node == self.nodes[2]:
-                # If this is a non-segwit node, we should still not get a witness
-                # commitment, nor a version bit signalling segwit.
-                assert_equal(block_version & (1 << VB_WITNESS_BIT), 0)
-                assert ('default_witness_commitment' not in gbt_results)
-            else:
-                # For segwit-aware nodes, check the version bit and the witness
-                # commitment are correct.
-                assert (block_version & (1 << VB_WITNESS_BIT) != 0)
-                assert ('default_witness_commitment' in gbt_results)
-                witness_commitment = gbt_results['default_witness_commitment']
+        # Check that default_witness_commitment is present.
+        witness_root = CBlock.get_merkle_root([ser_uint256(0)])
+        script = get_witness_script(witness_root, 0)
+        assert_equal(witness_commitment, bytes_to_hex_str(script))
 
-                # Check that default_witness_commitment is present.
-                witness_root = CBlock.get_merkle_root([ser_uint256(0),
-                                                       ser_uint256(txid)])
-                script = get_witness_script(witness_root, 0)
-                assert_equal(witness_commitment, bytes_to_hex_str(script))
-
-        # undo mocktime
-        self.nodes[0].setmocktime(0)
-        self.nodes[2].setmocktime(0)
-
-    # Uncompressed pubkeys are no longer supported in default relay policy,
-    # but (for now) are still valid in blocks.
     def test_uncompressed_pubkey(self):
         self.log.info("Testing uncompressed pubkeys")
         # Segwit transactions using uncompressed pubkeys are not accepted
@@ -1803,7 +1544,7 @@ class SegWitTest(RavenTestFramework):
         scriptPKH = CScript([OP_0, pubkeyhash])
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(utxo.x16r, utxo.n), b""))
-        tx.vout.append(CTxOut(utxo.nValue - 1000, scriptPKH))
+        tx.vout.append(CTxOut(utxo.nValue - FEE, scriptPKH))
         tx.rehash()
 
         # Confirm it in a block.
@@ -1819,7 +1560,7 @@ class SegWitTest(RavenTestFramework):
 
         tx2 = CTransaction()
         tx2.vin.append(CTxIn(COutPoint(tx.x16r, 0), b""))
-        tx2.vout.append(CTxOut(tx.vout[0].nValue - 1000, scriptWSH))
+        tx2.vout.append(CTxOut(tx.vout[0].nValue - FEE, scriptWSH))
         script = get_p2pkh_script(pubkeyhash)
         sig_hash = segwit_version1_signature_hash(script, tx2, 0, SIGHASH_ALL, tx.vout[0].nValue)
         signature = key.sign_ecdsa(sig_hash) + b'\x01'  # 0x1 is SIGHASH_ALL
@@ -1843,7 +1584,7 @@ class SegWitTest(RavenTestFramework):
 
         tx3 = CTransaction()
         tx3.vin.append(CTxIn(COutPoint(tx2.x16r, 0), b""))
-        tx3.vout.append(CTxOut(tx2.vout[0].nValue - 1000, scriptP2SH))
+        tx3.vout.append(CTxOut(tx2.vout[0].nValue - FEE, scriptP2SH))
         tx3.wit.vtxinwit.append(CTxInWitness())
         sign_p2pk_witness_input(witness_program, tx3, 0, SIGHASH_ALL, tx2.vout[0].nValue, key)
 
@@ -1860,7 +1601,7 @@ class SegWitTest(RavenTestFramework):
         scriptPubKey = get_p2pkh_script(pubkeyhash)
         tx4 = CTransaction()
         tx4.vin.append(CTxIn(COutPoint(tx3.x16r, 0), scriptSig))
-        tx4.vout.append(CTxOut(tx3.vout[0].nValue - 1000, scriptPubKey))
+        tx4.vout.append(CTxOut(tx3.vout[0].nValue - FEE, scriptPubKey))
         tx4.wit.vtxinwit.append(CTxInWitness())
         sign_p2pk_witness_input(witness_program, tx4, 0, SIGHASH_ALL, tx3.vout[0].nValue, key)
 
@@ -1874,7 +1615,7 @@ class SegWitTest(RavenTestFramework):
         # transactions.
         tx5 = CTransaction()
         tx5.vin.append(CTxIn(COutPoint(tx4.x16r, 0), b""))
-        tx5.vout.append(CTxOut(tx4.vout[0].nValue - 1000, CScript([OP_TRUE])))
+        tx5.vout.append(CTxOut(tx4.vout[0].nValue - FEE, CScript([OP_TRUE])))
         (sig_hash, _) = signature_hash(scriptPubKey, tx5, 0, SIGHASH_ALL)
         signature = key.sign_ecdsa(sig_hash) + b'\x01'  # 0x1 is SIGHASH_ALL
         tx5.vin[0].scriptSig = CScript([signature, pubkey])
@@ -1903,7 +1644,7 @@ class SegWitTest(RavenTestFramework):
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
 
         # For each script, generate a pair of P2WSH and P2SH-P2WSH output.
-        outputvalue = (self.utxo[0].nValue - 1000) // (len(scripts) * 2)
+        outputvalue = (self.utxo[0].nValue - FEE) // (len(scripts) * 2)
         for i in scripts:
             p2wsh = CScript([OP_0, sha256(i)])
             p2sh = hash160(p2wsh)
@@ -1923,13 +1664,13 @@ class SegWitTest(RavenTestFramework):
         for i in range(len(scripts)):
             p2wsh_tx = CTransaction()
             p2wsh_tx.vin.append(CTxIn(COutPoint(txid, i * 2)))
-            p2wsh_tx.vout.append(CTxOut(outputvalue - 5000, CScript([OP_0, hash160(hex_str_to_bytes(""))])))
+            p2wsh_tx.vout.append(CTxOut(outputvalue - 5 * FEE, CScript([OP_0, hash160(hex_str_to_bytes(""))])))
             p2wsh_tx.wit.vtxinwit.append(CTxInWitness())
             p2wsh_tx.rehash()
             p2wsh_txs.append(p2wsh_tx)
             p2sh_tx = CTransaction()
             p2sh_tx.vin.append(CTxIn(COutPoint(txid, i * 2 + 1), CScript([p2wsh_scripts[i]])))
-            p2sh_tx.vout.append(CTxOut(outputvalue - 5000, CScript([OP_0, hash160(hex_str_to_bytes(""))])))
+            p2sh_tx.vout.append(CTxOut(outputvalue - 5 * FEE, CScript([OP_0, hash160(hex_str_to_bytes(""))])))
             p2sh_tx.wit.vtxinwit.append(CTxInWitness())
             p2sh_tx.rehash()
             p2sh_txs.append(p2sh_tx)
