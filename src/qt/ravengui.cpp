@@ -1636,29 +1636,44 @@ void RavenGUI::lotteryPaid(const QString& summary)
     notificator->notify(Notificator::Information, tr("Lottery"), summary, QIcon(), 1200);
 }
 
-void RavenGUI::incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label, const QString& assetName)
+bool RavenGUI::incomingNotification(const QString& date, int unit, const CAmount& amount, const QString& type,
+                                    const QString& address, const QString& label, const QString& assetName,
+                                    const QStringList& hiddenAssets, QString& title, QString& text)
 {
-    // On new transaction, make an info balloon
-    QString msg = tr("Date: %1\n").arg(date);
-    if (assetName.isEmpty() || assetName == "XFER" || assetName == "RVN")
-        msg += tr("Amount: %1\n").arg(RavenUnits::formatWithUnit(unit, amount, true));
-    else
-        msg += tr("Amount: %1\n").arg(RavenUnits::formatWithCustomName(assetName, amount, MAX_ASSET_UNITS, true));
+    const bool fAsset = !assetName.isEmpty() && assetName != "XFER" && assetName != "RVN";
+    // Assets the user hid in the asset list (often sent unasked, as advertising) don't announce themselves
+    if (fAsset && amount >= 0 && hiddenAssets.contains(assetName))
+        return false;
 
-    msg += tr("Type: %1\n").arg(type);
-
+    text = tr("Date: %1\n").arg(date);
+    if (fAsset) {
+        text += tr("Asset: %1\n").arg(assetName);
+        text += tr("Amount: %1\n").arg(RavenUnits::formatWithCustomName(assetName, amount, MAX_ASSET_UNITS, true));
+    } else {
+        text += tr("Amount: %1\n").arg(RavenUnits::formatWithUnit(unit, amount, true));
+    }
+    text += tr("Type: %1\n").arg(type);
     if (!label.isEmpty())
-        msg += tr("Label: %1\n").arg(label);
+        text += tr("Label: %1\n").arg(label);
     else if (!address.isEmpty())
-        msg += tr("Address: %1\n").arg(address);
-    QString title;
+        text += tr("Address: %1\n").arg(address);
+
     if (type.contains(QLatin1String("Lottery"), Qt::CaseInsensitive))
         title = tr("Lottery win");
-    else if (amount < 0)
-        title = tr("Sent");
+    else if (fAsset)
+        title = amount < 0 ? tr("Sent asset: %1").arg(assetName) : tr("Incoming asset: %1").arg(assetName);
     else
-        title = tr("Received");
-    message(title, msg, CClientUIInterface::MSG_INFORMATION);
+        title = amount < 0 ? tr("Sent") : tr("Received");
+    return true;
+}
+
+void RavenGUI::incomingTransaction(const QString& date, int unit, const CAmount& amount, const QString& type, const QString& address, const QString& label, const QString& assetName)
+{
+    // On new transaction, make an info balloon; a received asset gets one of its own, unless it is hidden
+    QString title, msg;
+    if (incomingNotification(date, unit, amount, type, address, label, assetName,
+                             QSettings().value("hiddenAssets").toStringList(), title, msg))
+        message(title, msg, CClientUIInterface::MSG_INFORMATION);
 }
 
 void RavenGUI::checkAssets()
