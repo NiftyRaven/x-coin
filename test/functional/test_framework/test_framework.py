@@ -84,9 +84,12 @@ class RavenTestFramework:
 
         os.environ['PATH'] = self.options.srcdir + ":" + self.options.srcdir + "/qt:" + os.environ['PATH']
         # The hash of blocks comes from a program next to the node, not next to the tests (they differ in a build out of the source tree)
-        x16r_hash_cmd = os.path.join(self.options.srcdir, "test", "test_raven_hash")
-        if os.path.isfile(x16r_hash_cmd):
-            util.x16r_hash_cmd = x16r_hash_cmd
+        # (test_xcoin_hash after the X Coin rename of the build targets, test_raven_hash before)
+        for name in ("test_xcoin_hash", "test_raven_hash"):
+            x16r_hash_cmd = os.path.join(self.options.srcdir, "test", name)
+            if os.path.isfile(x16r_hash_cmd):
+                util.x16r_hash_cmd = x16r_hash_cmd
+                break
 
         check_json_precision()
 
