@@ -6,8 +6,18 @@
 
 #include "qt/assetfilterproxy.h"
 #include "qt/assettablemodel.h"
+#include "qt/platformstyle.h"
+#include "qt/ravenunits.h"
+#include "qt/transactiontablemodel.h"
+#include "qt/transactionview.h"
 
+#include "amount.h"
+
+#include <memory>
+
+#include <QLabel>
 #include <QSettings>
+#include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QStringList>
 
@@ -51,4 +61,49 @@ void AssetViewTests::hiddenAssetsTest()
 
     if (saved.isValid())
         QSettings().setValue("hiddenAssets", saved);
+}
+
+void AssetViewTests::filteredTotalTest()
+{
+    // The rows a filter leaves add up per coin and per asset, each asset with its decimals (upstream #1100)
+    QStandardItemModel rows;
+    const auto add = [&rows](qint64 amount, const QString& name, bool fAsset, int units) {
+        QStandardItem* item = new QStandardItem();
+        item->setData(amount, TransactionTableModel::AmountRole);
+        item->setData(name, TransactionTableModel::AssetNameRole);
+        item->setData(fAsset, TransactionTableModel::IsAssetRole);
+        item->setData(units, TransactionTableModel::AssetUnitsRole);
+        rows.appendRow(item);
+    };
+    add(5 * COIN, "XFER", false, 8);
+    add(-COIN / 2, "XFER", false, 8);
+    add(20 * COIN, "GOLD", true, 0);
+    add(-5 * COIN, "GOLD", true, 0);
+    add(COIN / 4, "SILVER", true, 2);
+
+    TransactionView::Totals totals = TransactionView::computeTotals(&rows);
+    QCOMPARE(totals.nRows, 5);
+    QCOMPARE(totals.nCoins, CAmount(4 * COIN + COIN / 2));
+    QCOMPARE(totals.assets.size(), size_t(2));
+    QCOMPARE(totals.assets["GOLD"].first, CAmount(15 * COIN));
+    QCOMPARE(totals.assets["GOLD"].second, 0);
+    QCOMPARE(totals.assets["SILVER"].first, CAmount(COIN / 4));
+    QCOMPARE(TransactionView::formatTotals(totals, RavenUnits::RVN).remove(QChar(0x2009)),
+             QString("5 transactions shown, total: 4.50000000 XFER, 15 GOLD, 0.25 SILVER"));
+    QCOMPARE(TransactionView::formatTotals(totals, RavenUnits::RVN, 1).remove(QChar(0x2009)),
+             QString("5 transactions shown, total: 4.50000000 XFER, 15 GOLD and 1 more asset"));
+
+    // A filter that shows nothing adds up to nothing
+    QSortFilterProxyModel none;
+    none.setSourceModel(&rows);
+    none.setFilterRegExp("^never$");
+    totals = TransactionView::computeTotals(&none);
+    QCOMPARE(totals.nRows, 0);
+    QCOMPARE(TransactionView::formatTotals(totals, RavenUnits::RVN).remove(QChar(0x2009)), QString("0 transactions shown, total: 0.00000000 XFER"));
+    QCOMPARE(TransactionView::computeTotals(nullptr).nRows, 0);
+
+    // The label is under the list
+    std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    TransactionView view(platformStyle.get());
+    QVERIFY(view.findChild<QLabel*>("totalLabel"));
 }
