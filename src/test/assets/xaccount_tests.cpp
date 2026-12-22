@@ -304,6 +304,8 @@ BOOST_AUTO_TEST_CASE(xclaim_proof_policy)
 
     std::map<uint8_t, CPubKey> pubs;
     pubs[keyId] = pub;
+    // The signer keys are process-wide: put back what was there before this test, or later suites see enforcement on.
+    const std::map<uint8_t, CPubKey> original = XClaimProofPubs();
     SetXClaimProofPubsForTest(pubs);
 
     std::string err;
@@ -467,7 +469,7 @@ BOOST_AUTO_TEST_CASE(xclaim_proof_policy)
     BOOST_CHECK_EQUAL(XClaimProofUrls().size(), 2u);
     gArgs.ForceSetArg("-xclaimproofurls", "");
 
-    SetXClaimProofPubsForTest(saved);
+    SetXClaimProofPubsForTest(original);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
