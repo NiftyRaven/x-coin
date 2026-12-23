@@ -8,11 +8,17 @@
 
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, disconnect_all_nodes, connect_all_nodes_bi
+from test_framework.xcoin_assets import claim_identity_root
+
+# X Coin: users can't issue main assets, only sub-assets under the identity root their X sign-in claims, so two
+# nodes can only race for the same name when they share one identity. Node 1 signs in with node 0's handle and
+# holds the key of node 0's root owner token (shared before each race), so both chains can issue the same name.
 
 class AssetMempoolTest(RavenTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 2
+        self.extra_args = [[], ["-xoauthmock=testnode0:verified"]]
 
 
     def activate_assets(self):
@@ -26,15 +32,34 @@ class AssetMempoolTest(RavenTestFramework):
         n1.generate(216)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+        self.root = claim_identity_root(n0, "testnode0")
+        # node 1 pays for its own issues (100 XFER per sub-asset, 5 per unique)
+        n0.sendtoaddress(n1.getnewaddress(), 5000)
+        n0.generate(1)
+        self.sync_all()
+
+    def share_owner_token(self):
+        """Move the root owner token to a key that both wallets hold. Whichever chain won the last race, the token sits
+        at a change address of the node whose issue was kept."""
+        n0, n1 = self.nodes[0], self.nodes[1]
+        owner = self.root + "!"
+        holder = n0 if owner in n0.listmyassets(owner) else n1
+        address = n0.getnewaddress()
+        n1.importprivkey(n0.dumpprivkey(address), "", False)
+        holder.transfer(owner, 1, address)
+        holder.generate(1)
+        self.sync_all()
+        assert_equal(1, n1.listmyassets(self.root + "!")[self.root + "!"])
 
 
     def issue_mempool_test(self):
         self.log.info("Testing (issue_mempool_test) mempool state after asset issuance on two chains(only one is mined, the other is in the mempool), and then connecting the nodes together")
         n0, n1 = self.nodes[0], self.nodes[1]
 
+        self.share_owner_token()
         disconnect_all_nodes(self.nodes)
 
-        asset_name = "MEMPOOL"
+        asset_name = self.root + "/MEMPOOL"
 
         # Issue asset on chain 1 and mine it into the blocks
         n0.issue(asset_name)
@@ -57,9 +82,10 @@ class AssetMempoolTest(RavenTestFramework):
         self.log.info("Testing (issue_mempool_test_extended) mempool state after, asset issuance, reissue, transfer, issue sub asset, getting reorged, with asset override on other chain")
         n0, n1 = self.nodes[0], self.nodes[1]
 
+        self.share_owner_token()
         disconnect_all_nodes(self.nodes)
         # Create new asset for testing
-        asset_name = "MEMPOOL_2"
+        asset_name = self.root + "/MEMPOOL_2"
         n0.issue(asset_name)
         n0.generate(15)
 
@@ -99,9 +125,10 @@ class AssetMempoolTest(RavenTestFramework):
         self.log.info("Testing (issue_mempool_test) mempool state after asset issuance on two chains(only one is mined, the other is in the mempool), and then connecting the nodes together")
         n0, n1 = self.nodes[0], self.nodes[1]
 
+        self.share_owner_token()
         disconnect_all_nodes(self.nodes)
 
-        asset_name = "MEMPOOL_3"
+        asset_name = self.root + "/MP_3"
 
         # Issue asset on chain 1 and mine it into the blocks
         n0.issue(asset_name)
