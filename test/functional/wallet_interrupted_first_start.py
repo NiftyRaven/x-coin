@@ -21,7 +21,9 @@ from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_greater_than_or_equal, wait_until
 
 # In the fixture: an address it handed out, and how many HD keys it holds.
-FIXTURE_ADDRESS = 'n3UErbJ9jmSSmiE6ZeibuayUvRUuuNRMY4'
+# The fixture wallet was made by a Ravencoin-based build; this is its address n3UErbJ9jmSSmiE6ZeibuayUvRUuuNRMY4 (same key
+# hash) with X Coin's regtest prefix, which is what validateaddress on X Coin takes.
+FIXTURE_ADDRESS = 'yiGjQjwWKzsrVHGcGpNqyDsJB3xGVqs4K4'
 FIXTURE_KEYS = 170
 
 
