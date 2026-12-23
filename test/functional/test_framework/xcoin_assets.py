@@ -37,3 +37,28 @@ def claim_identity_root(node, handle):
 def node_root(index):
     """The identity root test node <index> claims."""
     return "TESTNODE%d" % index
+
+
+# Lottery payouts. Every test node runs -xoauthmock=testnode<i>:verified, so it holds a lottery seat (linked or not)
+# and blocks keep paying it. Those coinbase outputs mature into the wallet 100 blocks later, so an exact balance
+# check across generate() calls moves by whatever matured. Take a snapshot before and compare without the payouts
+# that matured since.
+
+def spendable(node):
+    """The wallet's spendable coins by outpoint (txid, vout) -> amount."""
+    return {(u['txid'], u['vout']): u['amount'] for u in node.listunspent()}
+
+
+def balance_of(coins):
+    """The total of a spendable() snapshot, rounded to satoshis."""
+    return round(float(sum(coins.values())), 8)
+
+
+def balance_without_payouts(node, before):
+    """The node's spendable balance, leaving out lottery payouts (coinbase outputs) that were not in the snapshot
+    <before>. Coins the wallet received or kept as change still count."""
+    total = 0
+    for outpoint, amount in spendable(node).items():
+        if outpoint in before or not node.gettransaction(outpoint[0]).get('generated', False):
+            total += amount
+    return round(float(total), 8)

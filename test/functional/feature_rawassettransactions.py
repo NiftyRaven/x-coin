@@ -13,7 +13,7 @@ import math
 from io import BytesIO
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error, assert_is_hash_string, assert_does_not_contain_key, assert_contains_key, assert_contains_pair
-from test_framework.xcoin_assets import ISSUE_ROOT_BURN, REISSUE_BURN, GLOBAL_BURN, ISSUE_UNIQUE_BURN, ISSUE_SUB_BURN, ISSUE_SUB_BURN_AMOUNT, claim_identity_root
+from test_framework.xcoin_assets import ISSUE_ROOT_BURN, REISSUE_BURN, GLOBAL_BURN, ISSUE_UNIQUE_BURN, ISSUE_SUB_BURN, ISSUE_SUB_BURN_AMOUNT, claim_identity_root, spendable, balance_of, balance_without_payouts
 from test_framework.mininode import CTransaction, hex_str_to_bytes, bytes_to_hex_str, CScriptReissue, CScriptOwner, CScriptTransfer, CTxOut, CScriptIssue
 
 def truncate(number, digits=8):
@@ -62,21 +62,6 @@ def as_sub_issue(node, inputs, outputs):
     plain[node.getnewaddress()] = {'transfer': {OWNER: 1}}
     plain.update(issues)
     return inputs, plain
-
-
-def spendable(node):
-    """The wallet's spendable coins by outpoint."""
-    return {(u['txid'], u['vout']): u['amount'] for u in node.listunspent()}
-
-
-def balance_after(node, before):
-    """X Coin: every test node holds a lottery seat, so block payouts keep maturing into the wallets while a test runs.
-    This is the balance without the payouts that matured after the snapshot <before>."""
-    total = 0
-    for outpoint, amount in spendable(node).items():
-        if outpoint in before or not node.gettransaction(outpoint[0]).get('generated', False):
-            total += amount
-    return round(float(total), 8)
 
 
 def create_raw(node, inputs, outputs):
@@ -1466,7 +1451,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(1)
         self.sync_all()
         coins1 = spendable(n1)
-        balance1 = round(float(sum(coins1.values())), 8)
+        balance1 = balance_of(coins1)
 
         receive2 = n2.getnewaddress()
         change2 = n2.getnewaddress()
@@ -1477,7 +1462,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(1)
         self.sync_all()
         coins2 = spendable(n2)
-        balance2 = round(float(sum(coins2.values())), 8)
+        balance2 = balance_of(coins2)
 
         ########################################
         # rvn for assets
@@ -1520,8 +1505,8 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = balance_after(n1, coins1)
-        newbalance2 = balance_after(n2, coins2)
+        newbalance1 = balance_without_payouts(n1, coins1)
+        newbalance2 = balance_without_payouts(n2, coins2)
         assert_equal(round(balance1 - price - fee, 8), newbalance1)
         assert_equal(round(balance2 + price, 8), newbalance2)
 
@@ -1535,9 +1520,9 @@ class RawAssetTransactionsTest(RavenTestFramework):
         price = 20000
         amount = 1
         coins1 = spendable(n1)
-        balance1 = round(float(sum(coins1.values())), 8)
+        balance1 = balance_of(coins1)
         coins2 = spendable(n2)
-        balance2 = round(float(sum(coins2.values())), 8)
+        balance2 = balance_of(coins2)
 
         unspent2 = get_first_unspent(self, n2, price + fee)
         unspent_amount2 = float(unspent2['amount'])
@@ -1567,8 +1552,8 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = balance_after(n1, coins1)
-        newbalance2 = balance_after(n2, coins2)
+        newbalance1 = balance_without_payouts(n1, coins1)
+        newbalance2 = balance_without_payouts(n2, coins2)
         assert_equal(round(balance1 + price, 8), newbalance1)
         assert_equal(round(balance2 - price - fee, 8), newbalance2)
 
@@ -1583,7 +1568,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         amount = 300
         amount_owner = 1
         coins1 = spendable(n1)
-        balance1 = round(float(sum(coins1.values())), 8)
+        balance1 = balance_of(coins1)
 
         unspent1 = get_first_unspent(self, n1)
         unspent_amount1 = float(unspent1['amount'])
@@ -1641,7 +1626,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = balance_after(n1, coins1)
+        newbalance1 = balance_without_payouts(n1, coins1)
         assert_equal(round(balance1 - fee, 8), newbalance1)
 
         assert_does_not_contain_key(anduin_owner, n2.listmyassets())
