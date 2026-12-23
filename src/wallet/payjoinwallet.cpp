@@ -492,7 +492,7 @@ static PayjoinOriginal CreateOriginal(CWallet* pwallet, const UniValue& uriParam
                 !pwallet->IsLockedCoin(c.tx->GetHash(), c.i))
                 vPlain.push_back(&c);
         }
-        std::random_shuffle(vPlain.begin(), vPlain.end(), GetRandInt);
+        Shuffle(vPlain.begin(), vPlain.end(), FastRandomContext()); // std::random_shuffle is deprecated (removed in C++17)
         std::map<COutPoint, CTxOut> mapInputs;
         CAmount nIn = 0;
         for (const COutput* c : vPlain) {
