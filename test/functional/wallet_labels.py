@@ -51,7 +51,8 @@ class WalletAccountsTest(RavenTestFramework):
         # send 50 from each address to a third address not in this wallet
         # There's some fee that will come back to us when the miner reward
         # matures.
-        common_address = "msf4WtN1YQKXvNtvdFYt9JBnUD2FB41kjr"
+        # the same key hash as Ravencoin's msf4WtN1YQKXvNtvdFYt9JBnUD2FB41kjr, as an X Coin regtest address
+        common_address = "yYTZ531N8dkwdwwSLRD8Cw5biqVboBoD9x"
         txid = node.sendmany(
             fromaccount="",
             amounts={common_address: 10000},
