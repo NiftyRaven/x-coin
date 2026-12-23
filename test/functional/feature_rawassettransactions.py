@@ -118,14 +118,19 @@ class RawAssetTransactionsTest(RavenTestFramework):
         text, examples = n0.help("createrawtransaction").split("Examples:")
         # the table at the start of the help: "issue    500 to <address>"
         burns = {line.split()[0]: (int(line.split()[1]), line.split()[3]) for line in text.splitlines()
-                 if re.match(r"^ *(issue|issue_unique|issue_restricted) +[0-9]+ to ", line)}
-        assert_equal(set(burns), {"issue", "issue_unique", "issue_restricted"})
+                 if re.match(r"^ *(issue|issue_unique) +[0-9]+ to ", line)}
+        assert_equal(set(burns), {"issue", "issue_unique"})
         used = re.findall(r'"{\\"(\w+)\\":(\d+),.*?{\\"(issue\w*)\\":', examples)
-        assert_equal(len(used), 3)
+        assert_equal(len(used), 2)
         for address, amount, command in used:
             assert n0.validateaddress(address)['isvalid']
             # the example of issue_unique issues two assets
             assert_equal((int(amount) // (2 if command == "issue_unique" else 1), address), burns[command])
+
+        # X Coin removed restricted assets, qualifiers, tags and freezes: the help no longer offers them
+        for removed in ("issue_restricted", "reissue_restricted", "issue_qualifier", "tag_addresses", "untag_addresses",
+                        "freeze_addresses", "unfreeze_addresses", "freeze_asset", "unfreeze_asset"):
+            assert removed not in text + examples, removed
 
     def reissue_tampering_test(self):
         self.log.info("Tampering with raw reissues...")
