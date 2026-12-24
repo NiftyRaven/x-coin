@@ -377,14 +377,21 @@ class OffersTest(RavenTestFramework):
         token, owner = self.token, self.token + "!"
         n1.issue(token, 10)
         self.mine()
-        assert_raises_rpc_error(-4, owner + " is an owner token: whoever takes the offer can reissue " + token + " and create its sub-assets and unique assets",
+        rule = "X Coin wallets let the holder do that only when signed in with " + self.root1 + "'s X account (a wallet rule, not a network rule)"
+        text = "whoever holds it can reissue " + token + "; creating " + token + "'s sub-assets and unique assets needs it too, and " + rule
+        assert_raises_rpc_error(-4, owner + " is an owner token: " + text + ". Set allow_owner_token to offer it anyway",
                                 n1.createoffer, {"asset": owner, "quantity": 1}, {"coins": 100})
+        # The identity root's owner token: no reissue, and the root's X account can't create anything while it is away
+        root_text = (self.root1 + " is an identity root and can't be reissued. Creating " + self.root1 + "'s sub-assets and unique assets needs this token, "
+                     "so " + self.root1 + "'s X account can't create any while someone else holds it; " + rule)
+        assert_raises_rpc_error(-4, self.root1 + "! is an owner token: " + root_text + ". Set allow_owner_token to offer it anyway",
+                                n1.createoffer, {"asset": self.root1 + "!", "quantity": 1}, {"coins": 100})
         made = n1.createoffer({"asset": owner, "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
         assert any("owner token" in w for w in made["warnings"])
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["give"]["kind"], "owner token")
-        assert "the offer gives away the owner token " + owner + ": whoever takes it can reissue " + token + " and create its sub-assets and unique assets" in d["warnings"]
+        assert "the offer gives away the owner token " + owner + ": " + text in d["warnings"], d["warnings"]
         # X Coin has no token-controlled addresses in this branch: the texts don't mention them
         assert not any("token-controlled" in w for w in made["warnings"] + d["warnings"])
         # Not a name's owner token (no names on this branch): no name text
@@ -401,6 +408,11 @@ class OffersTest(RavenTestFramework):
         n0.reissue(token, 5, n0.getnewaddress())
         self.mine()
         assert_equal(self.balance(n0, token), 5)
+        # but its wallet (signed in as the other root's account) creates nothing under it, and the root's account can't
+        # either without the token
+        assert_raises_rpc_error(-8, "only be issued under your signed-in main asset (" + self.root0 + ")", n0.issue, token + "/DEEP", 1)
+        assert_raises_rpc_error(-8, "only be issued under your signed-in main asset (" + self.root0 + ")", n0.issueunique, token, ["ONE"])
+        assert_raises_rpc_error(-32600, "Wallet doesn't have asset: " + owner, n1.issue, token + "/DEEP", 1)
 
     def test_vote_tokens(self):
         self.log.info("Vote tokens can't be offered (VC-8)")

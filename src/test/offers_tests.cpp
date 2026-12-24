@@ -471,6 +471,22 @@ BOOST_AUTO_TEST_CASE(trade_legs)
     BOOST_CHECK_EQUAL(OfferAssetKind("GOLD/SUB"), "sub");
 }
 
+BOOST_AUTO_TEST_CASE(owner_token_texts)
+{
+    // An identity root's owner token: no reissue, and the root's X account for anything created under it
+    const std::string root = OfferOwnerTokenText("GOLD!");
+    BOOST_CHECK(root.find("GOLD is an identity root and can't be reissued") == 0);
+    BOOST_CHECK(root.find("GOLD's X account can't create any while someone else holds it") != std::string::npos);
+    BOOST_CHECK(root.find("signed in with GOLD's X account") != std::string::npos);
+    BOOST_CHECK(root.find("reissue GOLD") == std::string::npos);
+    // A sub-asset's (also deeper ones): reissue it, create under it only with the top root's X account
+    const std::string sub = OfferOwnerTokenText("GOLD/BAR/SUB!");
+    BOOST_CHECK(sub.find("whoever holds it can reissue GOLD/BAR/SUB;") == 0);
+    BOOST_CHECK(sub.find("creating GOLD/BAR/SUB's sub-assets and unique assets needs it too") != std::string::npos);
+    BOOST_CHECK(sub.find("signed in with GOLD's X account") != std::string::npos);
+    BOOST_CHECK(sub.find("identity root") == std::string::npos);
+}
+
 static std::vector<unsigned char> VecHex(const UniValue& o, const std::string& key)
 {
     BOOST_REQUIRE(o[key].isStr());

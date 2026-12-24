@@ -280,8 +280,7 @@ bool CreateOffer(CWallet* pwallet, const CreateOfferRequest& req, CreateOfferRes
         return false;
     }
     if (req.give.fAsset && IsAssetNameAnOwner(req.give.asset) && !req.fAllowOwnerToken) {
-        strError = strprintf("%s is an owner token: whoever takes the offer can reissue %s and create its sub-assets and unique assets. "
-                             "Set allow_owner_token to offer it anyway", req.give.asset, req.give.asset.substr(0, req.give.asset.size() - 1));
+        strError = strprintf("%s is an owner token: %s. Set allow_owner_token to offer it anyway", req.give.asset, OfferOwnerTokenText(req.give.asset));
         return false;
     }
     TradeLeg give = req.give, want = req.want;
