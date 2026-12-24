@@ -508,7 +508,7 @@ void CheckOffer(OfferInfo& info)
             info.errors.push_back(strprintf("the maker's address is frozen for %s", info.want.asset));
     }
     if (info.give.fAsset && IsAssetNameAnOwner(info.give.asset))
-        info.warnings.push_back(strprintf("the offer gives away the owner token %s: the right to reissue %s and to spend from token-controlled addresses that name it",
+        info.warnings.push_back(strprintf("the offer gives away the owner token %s: whoever takes it can reissue %s and create its sub-assets and unique assets",
                                           info.give.asset, info.give.asset.substr(0, info.give.asset.size() - 1)));
     if (info.want.fAsset && IsAssetNameAnOwner(info.want.asset))
         info.warnings.push_back(strprintf("the offer asks for the owner token %s", info.want.asset));

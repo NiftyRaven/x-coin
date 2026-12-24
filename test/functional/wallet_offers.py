@@ -325,13 +325,16 @@ class OffersTest(RavenTestFramework):
         n0, n1, n2 = self.nodes
         n1.issue("TOKEN", 10)
         self.mine()
-        assert_raises_rpc_error(-4, "owner token", n1.createoffer, {"asset": "TOKEN!", "quantity": 1}, {"coins": 100})
+        assert_raises_rpc_error(-4, "TOKEN! is an owner token: whoever takes the offer can reissue TOKEN and create its sub-assets and unique assets",
+                                n1.createoffer, {"asset": "TOKEN!", "quantity": 1}, {"coins": 100})
         made = n1.createoffer({"asset": "TOKEN!", "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
         assert any("owner token" in w for w in made["warnings"])
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["give"]["kind"], "owner token")
-        assert any("owner token TOKEN!" in w for w in d["warnings"])
+        assert "the offer gives away the owner token TOKEN!: whoever takes it can reissue TOKEN and create its sub-assets and unique assets" in d["warnings"]
+        # X Coin has no token-controlled addresses in this branch: the texts don't mention them
+        assert not any("token-controlled" in w for w in made["warnings"] + d["warnings"])
         n1.canceloffer(made["offer"])
         # Asking for somebody's owner token: the taker has to allow it
         ask = n0.createoffer({"coins": 50}, {"asset": "TOKEN!", "quantity": 1})
