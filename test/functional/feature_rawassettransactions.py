@@ -8,6 +8,7 @@
 Test the rawtransaction RPCs for asset transactions.
 """
 
+import re
 import math
 from io import BytesIO
 from test_framework.test_framework import RavenTestFramework
@@ -70,6 +71,21 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(431)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+
+    def help_burn_addresses_test(self):
+        self.log.info("Checking the burn addresses in the examples of createrawtransaction's help...")
+        n0 = self.nodes[0]
+        text, examples = n0.help("createrawtransaction").split("Examples:")
+        # the table at the start of the help: "issue    500 to <address>"
+        burns = {line.split()[0]: (int(line.split()[1]), line.split()[3]) for line in text.splitlines()
+                 if re.match(r"^ *(issue|issue_unique|issue_restricted) +[0-9]+ to ", line)}
+        assert_equal(set(burns), {"issue", "issue_unique", "issue_restricted"})
+        used = re.findall(r'"{\\"(\w+)\\":(\d+),.*?{\\"(issue\w*)\\":', examples)
+        assert_equal(len(used), 3)
+        for address, amount, command in used:
+            assert n0.validateaddress(address)['isvalid']
+            # the example of issue_unique issues two assets
+            assert_equal((int(amount) // (2 if command == "issue_unique" else 1), address), burns[command])
 
     def reissue_tampering_test(self):
         self.log.info("Tampering with raw reissues...")
@@ -1823,6 +1839,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
     def run_test(self):
         self.activate_assets()
+        self.help_burn_addresses_test()
         self.issue_reissue_transfer_test()
         self.unique_assets_test()
         self.issue_tampering_test()
