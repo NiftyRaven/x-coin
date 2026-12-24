@@ -20,6 +20,9 @@
 #include "test/test_raven.h"
 #include "qt/psbtdialog.h"
 #include "qt/sendcoinsdialog.h"
+#include "qt/xcoinsend.h"
+#include "qt/xsend.h"
+#include "psbtnodedata.h"
 
 #include <univalue.h>
 
@@ -78,7 +81,7 @@ public:
         info.txid = "aa11";
         PsbtInput in;
         in.outpoint = "bb22:0";
-        in.address = "RmineAddress";
+        in.address = "XmineAddress";
         in.amount = 50 * UNIT;
         in.fMine = true;
         in.fFinal = next == "extractor";
@@ -88,7 +91,7 @@ public:
         info.inputs << in;
         PsbtInput asset;
         asset.outpoint = "cc33:1";
-        asset.address = "RotherAddress";
+        asset.address = "XotherAddress";
         asset.amount = 0;
         asset.asset = "GOLD";
         asset.assetAmount = 10 * UNIT;
@@ -96,13 +99,13 @@ public:
         info.inputs << asset;
         PsbtOutput pay;
         pay.vout = 0;
-        pay.address = "RtheirAddress";
+        pay.address = "XtheirAddress";
         pay.amount = 25 * UNIT;
         pay.type = "coin";
         info.outputs << pay;
         PsbtOutput gold;
         gold.vout = 1;
-        gold.address = "RmineAddress";
+        gold.address = "XmineAddress";
         gold.type = "transfer";
         gold.asset = "GOLD";
         gold.assetAmount = 10 * UNIT;
@@ -110,7 +113,7 @@ public:
         info.outputs << gold;
         PsbtOutput change;
         change.vout = 2;
-        change.address = "RchangeAddress";
+        change.address = "XchangeAddress";
         change.amount = 2499000000LL;
         change.change = "wallet";
         change.type = "coin";
@@ -234,23 +237,6 @@ struct PsbtTest {
     }
 };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 } // namespace
 
 void WalletPlusTests::psbtInfoTest()
@@ -260,16 +246,16 @@ void WalletPlusTests::psbtInfoTest()
         "tx": {"txid": "77aa", "vin": [{"txid": "11", "vout": 0}, {"txid": "22", "vout": 3}], "vout": []},
         "chain": "0b2c", "this_chain": true,
         "inputs": [
-          {"state": "unspent", "utxo": {"amount": 50.0, "scriptPubKey": {"addresses": ["Rmine"], "type": "pubkeyhash"}},
+          {"state": "unspent", "utxo": {"amount": 50.0, "scriptPubKey": {"addresses": ["Xmine"], "type": "pubkeyhash"}},
            "partial_signatures": {"02ab": "3044"}},
-          {"state": "spent in the mempool", "utxo": {"amount": 0, "scriptPubKey": {"addresses": ["Rother"], "type": "transfer_asset", "asset": {"name": "GOLD", "amount": 10.5}}}}
+          {"state": "spent in the mempool", "utxo": {"amount": 0, "scriptPubKey": {"addresses": ["Xother"], "type": "transfer_asset", "asset": {"name": "GOLD", "amount": 10.5}}}}
         ],
         "signatures_valid": true, "fee": 0.0102,
         "summary": {
           "outputs": [
-            {"vout": 0, "type": "coin", "amount": 25.0, "address": "Rtheir"},
-            {"vout": 1, "type": "transfer", "asset": "GOLD", "asset_amount": 10.5, "amount": 0, "address": "Rmine", "ismine": true},
-            {"vout": 2, "type": "coin", "amount": 24.9898, "address": "Rchange", "change": "wallet", "ismine": true},
+            {"vout": 0, "type": "coin", "amount": 25.0, "address": "Xtheir"},
+            {"vout": 1, "type": "transfer", "asset": "GOLD", "asset_amount": 10.5, "amount": 0, "address": "Xmine", "ismine": true},
+            {"vout": 2, "type": "coin", "amount": 24.9898, "address": "Xchange", "change": "wallet", "ismine": true},
             {"vout": 3, "type": "issue", "asset": "NEW", "asset_amount": 1, "amount": 500, "address": "RXBurn", "burn": true}
           ],
           "wallet": {"inputs": [0], "outputs": [1, 2], "coins": -25.0102, "assets": {"GOLD": 10.5}},
@@ -288,7 +274,7 @@ void WalletPlusTests::psbtInfoTest()
     QCOMPARE(info.txid, QString("77aa"));
     QCOMPARE(info.inputs.size(), 2);
     QCOMPARE(info.inputs[0].outpoint, QString("11:0"));
-    QCOMPARE(info.inputs[0].address, QString("Rmine"));
+    QCOMPARE(info.inputs[0].address, QString("Xmine"));
     QCOMPARE(info.inputs[0].amount, 50 * UNIT);
     QCOMPARE(info.inputs[0].signatures, 1);
     QVERIFY(info.inputs[0].fMine);
@@ -322,7 +308,7 @@ void WalletPlusTests::psbtInfoTest()
 
     // Complete, and an older summary without outputs: the transaction's own
     const UniValue bare = Json(R"({"tx": {"txid": "88", "vin": [{"txid": "11", "vout": 0}],
-        "vout": [{"value": 1.5, "n": 0, "scriptPubKey": {"type": "transfer_asset", "addresses": ["Rx"], "asset": {"name": "SILVER", "amount": 2}}}]},
+        "vout": [{"value": 1.5, "n": 0, "scriptPubKey": {"type": "transfer_asset", "addresses": ["Xx"], "asset": {"name": "SILVER", "amount": 2}}}]},
         "inputs": [{"final_scriptSig": {"hex": "00"}}], "this_chain": false, "chain": "ff"})");
     const PsbtInfo complete = CorePsbtBackend::infoFrom(bare, Json(R"({"next": "extractor"})"));
     QVERIFY(complete.fComplete);
@@ -359,28 +345,28 @@ void WalletPlusTests::psbtCallsTest()
     });
 
     PsbtRecipient coins;
-    coins.address = "Rtheir";
+    coins.address = "Xtheir";
     coins.amount = 25 * UNIT + 5;
     coins.fSubtractFee = true;
     PsbtRecipient gold;
-    gold.address = "Rgold";
+    gold.address = "Xgold";
     gold.amount = 10 * UNIT;
     gold.asset = "GOLD";
     PsbtFunding funding;
     funding.inputs << "11aa:2";
-    funding.changeAddress = "Rchange";
+    funding.changeAddress = "Xchange";
     funding.feeRate = 1000000;
     QString psbt, error;
     qint64 fee = 0;
     QVERIFY(backend.create({coins, gold}, funding, psbt, fee, error));
     QCOMPARE(psbt, QString("cHNidP8new"));
     QCOMPARE(fee, qint64(226000));
-    QCOMPARE(calls.takeFirst(), QString("walletcreatefundedpsbt [[{\"txid\":\"11aa\",\"vout\":2}],[{\"Rtheir\":25.00000005},{\"Rgold\":{\"transfer\":{\"GOLD\":10.00000000}}}],0,"
-                                        "{\"includeWatching\":true,\"changeAddress\":\"Rchange\",\"feeRate\":0.01000000,\"subtractFeeFromOutputs\":[0]},true]"));
+    QCOMPARE(calls.takeFirst(), QString("walletcreatefundedpsbt [[{\"txid\":\"11aa\",\"vout\":2}],[{\"Xtheir\":25.00000005},{\"Xgold\":{\"transfer\":{\"GOLD\":10.00000000}}}],0,"
+                                        "{\"includeWatching\":true,\"changeAddress\":\"Xchange\",\"feeRate\":0.01000000,\"subtractFeeFromOutputs\":[0]},true]"));
     funding = PsbtFunding();
     funding.confTarget = 6;
     QVERIFY(backend.create({gold}, funding, psbt, fee, error));
-    QCOMPARE(calls.takeFirst(), QString("walletcreatefundedpsbt [[],[{\"Rgold\":{\"transfer\":{\"GOLD\":10.00000000}}}],0,{\"includeWatching\":true,\"conf_target\":6},true]"));
+    QCOMPARE(calls.takeFirst(), QString("walletcreatefundedpsbt [[],[{\"Xgold\":{\"transfer\":{\"GOLD\":10.00000000}}}],0,{\"includeWatching\":true,\"conf_target\":6},true]"));
 
     bool fSigned = false;
     QString result, hex;
@@ -444,12 +430,12 @@ void WalletPlusTests::psbtDialogTest()
     QCOMPARE(test.dialog.psbt(), QString("cHNidP8unsigned"));
     QCOMPARE(test.dialog.statusText(), QString("This wallet can sign 1 input(s)."));
     const QString in = test.table("psbtInputs");
-    QVERIFY2(in.contains("bb22:0 | RmineAddress (this wallet)") && in.contains("needs 1 signature"), qPrintable(in));
-    QVERIFY2(in.contains("cc33:1 | RotherAddress") && in.contains("10 GOLD"), qPrintable(in));
+    QVERIFY2(in.contains("bb22:0 | XmineAddress (this wallet)") && in.contains("needs 1 signature"), qPrintable(in));
+    QVERIFY2(in.contains("cc33:1 | XotherAddress") && in.contains("10 GOLD"), qPrintable(in));
     const QString out = test.table("psbtOutputs");
-    QVERIFY2(out.contains("RtheirAddress") && out.contains("coin"), qPrintable(out));
-    QVERIFY2(out.contains("RmineAddress (this wallet)") && out.contains("10 GOLD | transfer"), qPrintable(out));
-    QVERIFY2(out.contains("RchangeAddress (change: wallet)"), qPrintable(out));
+    QVERIFY2(out.contains("XtheirAddress") && out.contains("coin"), qPrintable(out));
+    QVERIFY2(out.contains("XmineAddress (this wallet)") && out.contains("10 GOLD | transfer"), qPrintable(out));
+    QVERIFY2(out.contains("XchangeAddress (change: wallet)"), qPrintable(out));
     const QString summary = test.w.label("psbtSummary")->text();
     QVERIFY2(summary.contains("Transaction ID: aa11") && summary.contains("about 400 byte(s) when signed") && summary.contains("GOLD +10"), qPrintable(summary));
     QVERIFY(test.w.label("psbtWarnings")->text().contains("only claims"));
@@ -494,8 +480,8 @@ void WalletPlusTests::psbtDialogTest()
     QString question;
     answerBox(QMessageBox::Cancel, &question);
     test.w.button("buttonBroadcastPsbt")->click();
-    QVERIFY2(question.contains("RtheirAddress") && question.contains("10 GOLD") && question.contains("can't be undone"), qPrintable(question));
-    QVERIFY2(!question.contains("RchangeAddress"), qPrintable(question));
+    QVERIFY2(question.contains("XtheirAddress") && question.contains("10 GOLD") && question.contains("can't be undone"), qPrintable(question));
+    QVERIFY2(!question.contains("XchangeAddress"), qPrintable(question));
     QVERIFY(!test.backend.calls.join(",").contains("broadcast"));
 
     QString sentTxid;
@@ -587,6 +573,140 @@ void WalletPlusTests::psbtSendButtonTest()
     create->click();
 }
 
+void WalletPlusTests::psbtXSendTest()
+{
+    // X Coin's Send page (the one the nav tree opens) has Create unsigned next to Send all and Consolidate
+    XSend send(nullptr, style());
+    send.resize(900, 700);
+    send.show();
+    QPushButton* create = nullptr;
+    for (QPushButton* button : send.findChildren<QPushButton*>())
+        if (button->accessibleName() == "createUnsignedButton")
+            create = button;
+    QVERIFY(create && create->isVisible());
+    QCOMPARE(create->text(), QString("Create unsigned"));
+    QVERIFY(!create->toolTip().isEmpty());
+    QCOMPARE(shortcutProblem(&send), QString());
+    // Without a wallet it does nothing
+    create->click();
+
+    QList<QLineEdit*> edits = send.findChildren<QLineEdit*>();
+    QLineEdit* address = nullptr;
+    QLineEdit* amount = nullptr;
+    for (QLineEdit* edit : edits) {
+        if (edit->placeholderText().contains("address"))
+            address = edit;
+        else if (edit->placeholderText().contains("Amount"))
+            amount = edit;
+    }
+    QVERIFY(address && amount);
+
+    QList<PsbtRecipient> recipients;
+    PsbtFunding funding;
+    QString error;
+    // An empty form says what is missing
+    QVERIFY(!send.unsignedRequest(recipients, funding, error));
+    QVERIFY(error.contains("amount"));
+
+    // An X address and an amount in XFER: one recipient, the wallet picks the coins
+    // (the page passes an address through as it is; the wallet checks it when it makes the PSBT)
+    const QString dest = "XqUjvsaM1o3bMrrSqPm4mU7WCvTm4FeCfG";
+    address->setText(dest);
+    amount->setText("1.5");
+    error.clear();
+    QVERIFY(send.unsignedRequest(recipients, funding, error));
+    QCOMPARE(recipients.size(), 1);
+    QCOMPARE(recipients[0].address, dest);
+    QCOMPARE(recipients[0].amount, qint64(150000000));
+    QVERIFY(recipients[0].asset.isEmpty());
+    QVERIFY(funding.inputs.isEmpty());
+
+    // A bad amount is refused before the wallet is asked
+    recipients.clear();
+    amount->setText("-2");
+    QVERIFY(!send.unsignedRequest(recipients, funding, error));
+    QVERIFY(recipients.isEmpty());
+
+    // An @handle while handle payments are off: the page says so
+    const bool fHandles = xcoinsend::ResolveHandlesEnabled();
+    xcoinsend::SetResolveHandlesEnabled(false);
+    address->setText("@someone");
+    amount->setText("1");
+    QVERIFY(!send.unsignedRequest(recipients, funding, error));
+    QVERIFY(error.contains("turned off"));
+    xcoinsend::SetResolveHandlesEnabled(fHandles);
+}
+
+void WalletPlusTests::psbtNodeShapeTest()
+{
+    // What an X Coin node really answers (feat/psbt, regtest): the window reads every field it shows
+    auto json = [](const char* text) { UniValue value; value.read(text); return value; };
+    PsbtInfo info = CorePsbtBackend::infoFrom(json(PsbtNodeData::assetUnsignedDecode), json(PsbtNodeData::assetUnsignedAnalyze));
+    QCOMPARE(info.txid, QString("21401624214bf1156f8289fb825d8f58b26856fd1b5b4c95792c2edc9b968067"));
+    QCOMPARE(info.inputs.size(), 2);
+    QCOMPARE(info.inputs[0].asset, QString("QTSHOT/GOLD"));
+    QCOMPARE(info.inputs[0].assetAmount, 1000 * UNIT);
+    QCOMPARE(info.inputs[0].address, QString("yezhwEaCHN7P4onViouYoJQ1x9mV4V666J"));
+    QCOMPARE(info.inputs[1].amount, qint64(2500000005));
+    QVERIFY(info.inputs[1].asset.isEmpty());
+    for (const PsbtInput& input : info.inputs) {
+        QVERIFY(input.fMine);
+        QVERIFY(!input.fFinal);
+        QCOMPARE(input.state, QString("unspent"));
+        QCOMPARE(input.next, QString("signer"));
+        QCOMPARE(input.missing, QStringList() << "1 signature(s)");
+        QCOMPARE(input.signatures, 0);
+    }
+    QCOMPARE(info.signable, 2);
+    QCOMPARE(info.outputs.size(), 3);
+    QCOMPARE(info.outputs[0].type, QString("transfer"));
+    QCOMPARE(info.outputs[0].asset, QString("QTSHOT/GOLD"));
+    QCOMPARE(info.outputs[0].assetAmount, 10 * UNIT);
+    QCOMPARE(info.outputs[1].assetAmount, 990 * UNIT);
+    QCOMPARE(info.outputs[1].change, QString("wallet"));
+    QCOMPARE(info.outputs[2].type, QString("coin"));
+    QCOMPARE(info.outputs[2].amount, qint64(2499526455));
+    for (const PsbtOutput& output : info.outputs)
+        QVERIFY(output.fMine && !output.fBurn);
+    QCOMPARE(info.fee, qint64(473550));
+    QCOMPARE(info.feeRate, qint64(1025000));
+    QCOMPARE(info.size, 462);
+    QCOMPARE(info.next, QString("signer"));
+    QVERIFY(!info.fComplete);
+    QVERIFY(info.fThisChain);
+    QVERIFY(info.fRulesKnown && info.fRulesValid);
+    QVERIFY(info.fWalletKnown);
+    QCOMPARE(info.walletCoins, qint64(-473550));
+    QVERIFY(info.walletAssets.contains("QTSHOT/GOLD"));
+    QCOMPARE(info.walletAssets.value("QTSHOT/GOLD"), qint64(0));
+    QVERIFY(info.warnings.isEmpty());
+    QVERIFY(info.hasAssets());
+
+    // After walletprocesspsbt: one signature each, the finalizer is next
+    info = CorePsbtBackend::infoFrom(json(PsbtNodeData::assetSignedDecode), json(PsbtNodeData::assetSignedAnalyze));
+    QCOMPARE(info.inputs.size(), 2);
+    for (const PsbtInput& input : info.inputs) {
+        QCOMPARE(input.signatures, 1);
+        QCOMPARE(input.next, QString("finalizer"));
+        QVERIFY(input.missing.isEmpty());
+    }
+    QCOMPARE(info.next, QString("finalizer"));
+    QVERIFY(!info.fComplete);
+
+    // The window shows it: our two inputs signed once each, three outputs, waiting for the finalizer
+    PsbtTest test;
+    test.dialog.show();
+    test.backend.infos["cHNidP8node"] = info;
+    test.load("cHNidP8node");
+    const QString in = test.table("psbtInputs");
+    QVERIFY2(in.contains("yezhwEaCHN7P4onViouYoJQ1x9mV4V666J (this wallet)") && in.contains("1 signature"), qPrintable(in));
+    const QString out = test.table("psbtOutputs");
+    QVERIFY2(out.contains("transfer") && out.contains("QTSHOT/GOLD") && out.contains("(change: wallet)"), qPrintable(out));
+    QVERIFY(test.w.button("buttonFinalizePsbt")->isEnabled());
+    // Broadcast finalizes first, and the node said the transaction keeps the rules
+    QVERIFY(test.w.button("buttonBroadcastPsbt")->isEnabled());
+}
+
 void WalletPlusTests::psbtScreenshots()
 {
     if (qgetenv("ASSET_SCREENSHOTS").isEmpty())
@@ -599,44 +719,12 @@ void WalletPlusTests::psbtScreenshots()
         shot(&test.dialog, prefix + "1-to-sign");
         test.load("cHNidP8unsigned+mine+theirs+final");
         shot(&test.dialog, prefix + "2-complete");
+        // A PSBT made by a regtest node, signed once
+        UniValue decoded, analysed;
+        decoded.read(PsbtNodeData::assetSignedDecode);
+        analysed.read(PsbtNodeData::assetSignedAnalyze);
+        test.backend.infos["cHNidP8node"] = CorePsbtBackend::infoFrom(decoded, analysed);
+        test.load("cHNidP8node");
+        shot(&test.dialog, prefix + "3-node-signed");
     });
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -24,6 +24,8 @@ endif
 
 TEST_QT_H = \
   qt/test/compattests.h \
+  qt/test/assettesthelpers.h \
+  qt/test/psbtnodedata.h \
   qt/test/walletplustests.h \
   qt/test/rpcnestedtests.h \
   qt/test/shortcuttests.h \

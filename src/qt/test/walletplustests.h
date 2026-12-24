@@ -22,6 +22,8 @@ private Q_SLOTS:
     void psbtErrorTest();
     void psbtAccessibilityTest();
     void psbtSendButtonTest();
+    void psbtXSendTest();
+    void psbtNodeShapeTest();
     void psbtScreenshots();
 };
 

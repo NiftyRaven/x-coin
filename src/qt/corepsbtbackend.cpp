@@ -310,8 +310,6 @@ PsbtDialog* OpenPsbtDialog(const PlatformStyle* platformStyle, WalletModel* wall
     dialog->setBackend(backend);
     dialog->setCoinFormatter([walletModel](qint64 amount) { return FormatCoins(walletModel, amount); });
     dialog->setUnlocker([walletModel]() { return UnlockWalletModel(walletModel); });
-    if (walletModel && WalletModel::isMultiwallet())
-        dialog->setWindowTitle(dialog->windowTitle() + " - " + walletModel->getWalletName());
     if (!psbt.isEmpty())
         dialog->setPsbt(psbt);
     dialog->show();

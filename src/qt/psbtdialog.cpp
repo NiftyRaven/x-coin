@@ -9,6 +9,7 @@
 #include "guiconstants.h"
 #include "guiutil.h"
 #include "platformstyle.h"
+#include "xtheme.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -364,7 +365,8 @@ void PsbtDialog::showInfo()
 void PsbtDialog::showResult(const QString& value, bool fError)
 {
     result->setText(value);
-    result->setStyleSheet(fError ? STRING_LABEL_COLOR_WARNING : QString());
+    // X Coin: the theme colour for bad news, readable on every theme
+    result->setStyleSheet(fError ? QStringLiteral("color: ") + XThemeCss("negative") : QString());
     result->setAccessibleDescription(value);
 }
 
