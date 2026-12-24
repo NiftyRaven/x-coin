@@ -24,6 +24,7 @@ private Q_SLOTS:
     void restoresNavPage();
     void navSectionsStartExpanded();
     void styleChrome();
+    void checkBoxTickShows();
 #ifdef USE_QRCODE
     void qrModulesAreCrisp();
     void qrReceiveRequestHiDpi();

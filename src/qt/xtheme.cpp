@@ -929,6 +929,30 @@ QImage PaintCheck(const QColor& border, const QColor& fill, const QColor& mark, 
     return img;
 }
 
+// The plain QCheckBox indicator, drawn like the bundled 24x24 darkstyle
+// icons: an outline when unchecked, a filled box with the tick cut out
+// (the indicator background shows through) when checked. The bundled
+// icons are white, so on a light background the checked box was white
+// on white and no tick showed; these take the theme's colour.
+QImage PaintBox(const QColor& color, bool checked)
+{
+    QImage img(24, 24, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter painter(&img);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    if (!checked) {
+        painter.setPen(QPen(color, 2.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter.drawRect(QRectF(4.0, 4.0, 16.0, 16.0));
+        return img;
+    }
+    painter.fillRect(QRectF(3.0, 3.0, 18.0, 18.0), color);
+    painter.setCompositionMode(QPainter::CompositionMode_Clear);
+    painter.setPen(QPen(Qt::black, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawLine(QPointF(6.5, 11.5), QPointF(9.5, 14.5));
+    painter.drawLine(QPointF(9.5, 14.5), QPointF(17.0, 7.0));
+    return img;
+}
+
 QString ApplyStyleImages(QString css)
 {
     const QColor ink = XThemeColor("text");
@@ -938,6 +962,8 @@ QString ApplyStyleImages(QString css)
     const QColor fill = XThemeColor("fill");
     const QColor onFill = XThemeColor("textOn");
     const QColor strong = XThemeColor("strong");
+    css.replace(QStringLiteral("@boxOff@"), SaveStyleImage(QStringLiteral("box-off"), PaintBox(strong, false)));
+    css.replace(QStringLiteral("@boxOn@"), SaveStyleImage(QStringLiteral("box-on"), PaintBox(strong, true)));
     css.replace(QStringLiteral("@comboDown@"), SaveStyleImage(QStringLiteral("combo-down"), PaintChevron(ink, true)));
     css.replace(QStringLiteral("@spinUp@"), SaveStyleImage(QStringLiteral("spin-up"), PaintChevron(ink, false)));
     css.replace(QStringLiteral("@spinDown@"), SaveStyleImage(QStringLiteral("spin-down"), PaintChevron(ink, true)));
