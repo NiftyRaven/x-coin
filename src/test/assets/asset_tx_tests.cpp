@@ -595,11 +595,13 @@ BOOST_FIXTURE_TEST_SUITE(asset_tx_tests, BasicTestingSetup)
         BOOST_CHECK(!fCheck);
         BOOST_CHECK(state.GetRejectReason() == "bad-txns-coinbase-contains-asset-txes");
 
-        // Setting the coinbase check to false
-        // This check should now pass the CheckTransaction call
+        // X Coin enforces the coinbase asset check from genesis (asset activation height 0), so clearing the
+        // cached flag does not switch it off: the coinbase is still refused
         SetEnforcedCoinbase(false);
-        fCheck = CheckTransaction(tx, state, true);
-        BOOST_CHECK(fCheck);
+        CValidationState state2;
+        fCheck = CheckTransaction(tx, state2, true);
+        BOOST_CHECK(!fCheck);
+        BOOST_CHECK(state2.GetRejectReason() == "bad-txns-coinbase-contains-asset-txes");
 
         // Remove wallet used for testing
         bitdb.Flush(true);
