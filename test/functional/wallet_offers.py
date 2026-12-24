@@ -7,10 +7,19 @@ Asset trade offers (createoffer, decodeoffer, takeoffer, canceloffer, listoffers
 claimhtlc, refundhtlc). docs/proposals/asset-offers.md.
 
 node 0 and node 1 trade; node 2 is a third party (double takes, reorgs).
+
+X Coin: users can't issue root assets. Each trader takes its identity root through the regtest X sign-in mock
+(mockxsignin + linkxaccount) and trades sub-assets and a unique asset of it. Nodes 0 and 1 sign in unverified, so the
+lottery (which pays X Verified nodes from every block) doesn't change their balances; node 2 is the verified one and
+funds them. A claim is relayed only inside a block here (relaying it from the mempool needs fix/mempool-xid1-check),
+so the claiming node is cut off until its claim is mined. Assets at script-hash addresses aren't allowed on this
+branch, so the asset HTLC is checked as refused and the two-HTLC exchange runs with coins. Not ported: restricted assets (X Coin has none) and names (X Coin's names are @handles, not on this
+branch; the ".XFER" name texts of the offers code can't fire, as no root can be issued with that ending).
 """
 
 import base64
 import struct
+import time
 from decimal import Decimal
 
 from test_framework.test_framework import RavenTestFramework
@@ -85,7 +94,43 @@ class OffersTest(RavenTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 3
-        self.extra_args = [["-assetindex", "-txindex", "-fallbackfee=0.01"] for _ in range(3)]
+        # X Coin's lottery pays the X Verified nodes from every block, whoever mined it (and a block needs one in the
+        # draw). The traders are unverified, so only their trades change their balances; node 2 stays verified.
+        self.extra_args = [["-assetindex", "-txindex", "-fallbackfee=0.01"] + (["-xoauthmock=testnode%d:unverified" % i] if i < 2 else [])
+                           for i in range(3)]
+
+    def setup_network(self):
+        self.setup_nodes()
+        self.join()
+
+    def join(self):
+        connect_nodes_bi(self.nodes, 0, 1)
+        connect_nodes_bi(self.nodes, 1, 2)
+        connect_nodes_bi(self.nodes, 0, 2)
+        sync_blocks(self.nodes)
+
+    def apart(self):
+        for a in range(3):
+            for b in range(3):
+                if a != b:
+                    disconnect_nodes(self.nodes[a], b)
+        for _ in range(100):
+            if not any(node.getpeerinfo() for node in self.nodes):
+                return
+            time.sleep(0.1)
+        raise AssertionError("nodes still connected")
+
+    def claim_root(self, node, handle):
+        """The identity root of an X account (regtest sign-in mock), mined while the node is apart"""
+        self.apart()
+        node.mockxsignin(handle + ":unverified")
+        made = node.linkxaccount(handle)
+        assert_equal(made["already_assigned"], False)
+        node.generate(1)
+        self.join()
+        root = made["asset"]
+        assert_equal(node.listmyassets(root), {root: 1, root + "!": 1})
+        return root
 
     def mine(self, n=1, node=None):
         # node 2 mines, so that the balances of the traders change only by their trades
@@ -99,16 +144,17 @@ class OffersTest(RavenTestFramework):
     # ------------------------------------------------------------------------------------------------------------------
 
     def setup_chain_state(self):
-        self.log.info("Coins, assets and (where needed) assets on P2SH")
+        self.log.info("Coins, identity roots, and sub-assets and a unique asset of them")
         n0, n1, n2 = self.nodes
-        n0.generate(1)
+        # Node 2, the only X Verified node, is paid by every block: it funds the traders
+        n2.generate(1)
         self.sync_all()
         for _ in range(18):
-            n0.generate(25)
+            n2.generate(25)
         self.sync_all()
-        for node in (n1, n2):
+        for node in (n0, n1):
             for _ in range(4):
-                n0.sendtoaddress(node.getnewaddress(), 2000)
+                n2.sendtoaddress(node.getnewaddress(), 2000)
         self.mine()
         softforks = n0.getblockchaininfo()["bip9_softforks"]
         if "assets_v2" in softforks:
@@ -118,29 +164,34 @@ class OffersTest(RavenTestFramework):
                 n0.generate(144)
             self.sync_all()
             assert_equal(n0.getblockchaininfo()["bip9_softforks"]["assets_v2"]["status"], "active")
-        n0.issue("GOLD", 1000, "", "", 2, True)
-        n1.issue("SILVER", 500, "", "", 0, True)
-        n0.issue("CORP", 1, "", "", 0, True)
-        n0.issuequalifierasset("#KYC", 5)
+        # Users can't issue roots on X Coin
+        assert_raises_rpc_error(-8, "Users cannot create main assets", n0.issue, "GOLD", 1000)
+        self.root0 = self.claim_root(n0, "alpha")
+        self.root1 = self.claim_root(n1, "beta")
+        # One identity root per X account
+        assert_equal(n1.linkxaccount("beta")["already_assigned"], True)
+        self.gold = self.root0 + "/GOLD"
+        self.silver = self.root1 + "/SILVER"
+        self.token = self.root1 + "/TOKEN"
+        self.unique = self.root0 + "#ONE"
+        n0.issue(self.gold, 1000, "", "", 2, True)
+        n1.issue(self.silver, 500, "", "", 0, True)
+        n0.issueunique(self.root0, ["ONE"])
         self.mine()
-        self.tagged0 = n0.getnewaddress()
-        self.tagged1 = n1.getnewaddress()
-        n0.addtagtoaddress("#KYC", self.tagged0)
-        n0.addtagtoaddress("#KYC", self.tagged1)
-        self.mine()
-        n0.issuerestrictedasset("$CORP", 1000, "#KYC", self.tagged0, "", 0, True)
-        self.mine()
+        assert_equal(self.balance(n0, self.gold), 1000)
+        assert_equal(self.balance(n1, self.silver), 500)
+        assert_equal(self.balance(n0, self.unique), 1)
 
     def test_sell(self):
         self.log.info("Sell: asset for coins, with a setup transaction")
         n0, n1, n2 = self.nodes
-        dry = n0.createoffer({"asset": "GOLD", "quantity": 10}, {"coins": 25}, {"dry_run": True})
+        dry = n0.createoffer({"asset": self.gold, "quantity": 10}, {"coins": 25}, {"dry_run": True})
         assert_equal(dry["needs_setup"], True)
         assert type(dry["needs_setup"]) is bool
         assert dry["setup_fee"] > 0
         assert_equal(dry["offers"], [])
 
-        made = n0.createoffer({"asset": "GOLD", "quantity": 10}, {"coins": 25}, {"label": "first"})
+        made = n0.createoffer({"asset": self.gold, "quantity": 10}, {"coins": 25}, {"label": "first"})
         assert "setup_txid" in made
         offer = made["offer"]
         assert offer.startswith("cHNidP8")
@@ -152,7 +203,7 @@ class OffersTest(RavenTestFramework):
         assert_equal((d["valid"], d["errors"]), (True, []))
         assert_equal(d["kind"], "sell")
         assert_equal(d["state"], "unconfirmed")
-        assert_equal(d["give"], {"asset": "GOLD", "kind": "root", "quantity": 10})
+        assert_equal(d["give"], {"asset": self.gold, "kind": "sub", "quantity": 10})
         assert_equal(d["want"], {"coins": 25})
         assert_equal(d["taker_gives"], {"coins": 25})
         assert_equal(Decimal(d["price"]), Decimal("2.5"))
@@ -179,7 +230,7 @@ class OffersTest(RavenTestFramework):
 
         taken = n1.takeoffer(offer)
         self.mine()
-        assert_equal(self.balance(n1, "GOLD"), 10)
+        assert_equal(self.balance(n1, self.gold), 10)
         # (node 0's balance also grows by maturing coinbases)
         assert_equal(n0.getreceivedbyaddress(d["maker_receive_address"]), 25)
         tx = n1.getrawtransaction(taken["txid"], 1)
@@ -196,50 +247,50 @@ class OffersTest(RavenTestFramework):
     def test_buy_and_swap(self):
         self.log.info("Buy (coins for an asset) and swap (asset for asset)")
         n0, n1, n2 = self.nodes
-        made = n1.createoffer({"coins": 30}, {"asset": "GOLD", "quantity": "2.5"})
+        made = n1.createoffer({"coins": 30}, {"asset": self.gold, "quantity": "2.5"})
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["kind"], "buy")
         assert_equal(Decimal(d["price"]), Decimal(12))
-        gold0, coins1 = self.balance(n0, "GOLD"), n1.getbalance()
+        gold0, coins1 = self.balance(n0, self.gold), n1.getbalance()
         taken = n0.takeoffer(made["offer"])
         self.mine()
-        assert_equal(self.balance(n0, "GOLD"), gold0 - Decimal("2.5"))
-        assert_equal(self.balance(n1, "GOLD"), Decimal("12.5"))
+        assert_equal(self.balance(n0, self.gold), gold0 - Decimal("2.5"))
+        assert_equal(self.balance(n1, self.gold), Decimal("12.5"))
         # The maker's coins went to the taker, who paid the fee
         assert_equal(n1.getbalance(), coins1 - 30)
 
-        made = n1.createoffer({"asset": "SILVER", "quantity": 7}, {"asset": "GOLD", "quantity": 3})
+        made = n1.createoffer({"asset": self.silver, "quantity": 7}, {"asset": self.gold, "quantity": 3})
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["kind"], "swap")
         assert "price" not in d
         n0.takeoffer(made["offer"])
         self.mine()
-        assert_equal(self.balance(n0, "SILVER"), 7)
-        assert_equal(self.balance(n1, "GOLD"), Decimal("15.5"))
+        assert_equal(self.balance(n0, self.silver), 7)
+        assert_equal(self.balance(n1, self.gold), Decimal("15.5"))
 
         # Amounts that the asset's units don't allow, coins for coins, same asset
-        assert_raises_rpc_error(-4, "decimals", n0.createoffer, {"asset": "GOLD", "quantity": "0.001"}, {"coins": 1})
+        assert_raises_rpc_error(-4, "decimals", n0.createoffer, {"asset": self.gold, "quantity": "0.001"}, {"coins": 1})
         assert_raises_rpc_error(-4, "Coins for coins", n0.createoffer, {"coins": 1}, {"coins": 2})
-        assert_raises_rpc_error(-4, "same asset", n0.createoffer, {"asset": "GOLD", "quantity": 1}, {"asset": "GOLD", "quantity": 2})
-        assert_raises_rpc_error(-4, "doesn't exist", n0.createoffer, {"asset": "GOLD", "quantity": 1}, {"asset": "NOSUCH", "quantity": 2})
-        assert_raises_rpc_error(-8, "either asset", n0.createoffer, {"asset": "GOLD", "coins": 1}, {"coins": 2})
+        assert_raises_rpc_error(-4, "same asset", n0.createoffer, {"asset": self.gold, "quantity": 1}, {"asset": self.gold, "quantity": 2})
+        assert_raises_rpc_error(-4, "doesn't exist", n0.createoffer, {"asset": self.gold, "quantity": 1}, {"asset": "NOSUCH", "quantity": 2})
+        assert_raises_rpc_error(-8, "either asset", n0.createoffer, {"asset": self.gold, "coins": 1}, {"coins": 2})
 
     def test_exact_utxo_and_minconf(self):
         self.log.info("An output that holds exactly the amount is offered without a setup")
         n0, n1, n2 = self.nodes
         address = n0.getnewaddress()
-        n0.transfer("GOLD", 4, address)
+        n0.transfer(self.gold, 4, address)
         self.mine()
-        made = n0.createoffer({"asset": "GOLD", "quantity": 4}, {"coins": 8}, {"setup": False})
+        made = n0.createoffer({"asset": self.gold, "quantity": 4}, {"coins": 8}, {"setup": False})
         assert "setup_txid" not in made
-        assert_raises_rpc_error(-4, "Allow a setup", n0.createoffer, {"asset": "GOLD", "quantity": "4.01"}, {"coins": 8}, {"setup": False})
+        assert_raises_rpc_error(-4, "Allow a setup", n0.createoffer, {"asset": self.gold, "quantity": "4.01"}, {"coins": 8}, {"setup": False})
         n0.canceloffer(made["outpoints"][0])
         self.mine()
 
         self.log.info("minconf 0 takes an offer whose setup is in the mempool")
-        made = n0.createoffer({"asset": "GOLD", "quantity": 1}, {"coins": 1})
+        made = n0.createoffer({"asset": self.gold, "quantity": 1}, {"coins": 1})
         self.sync_all()
         n1.takeoffer(made["offer"], {"minconf": 0})
         self.mine()
@@ -247,7 +298,7 @@ class OffersTest(RavenTestFramework):
     def test_double_take(self):
         self.log.info("Double take: the first transaction wins")
         n0, n1, n2 = self.nodes
-        made = n0.createoffer({"asset": "GOLD", "quantity": 5}, {"coins": 5})
+        made = n0.createoffer({"asset": self.gold, "quantity": 5}, {"coins": 5})
         self.mine()
         first = n1.takeoffer(made["offer"])
         sync_mempools(self.nodes)
@@ -260,16 +311,16 @@ class OffersTest(RavenTestFramework):
     def test_cancel_and_expiry(self):
         self.log.info("Cancel: the input is spent back to the maker")
         n0, n1, n2 = self.nodes
-        made = n0.createoffer({"asset": "GOLD", "quantity": 6}, {"coins": 6})
+        made = n0.createoffer({"asset": self.gold, "quantity": 6}, {"coins": 6})
         self.mine()
-        gold = self.balance(n0, "GOLD")
+        gold = self.balance(n0, self.gold)
         dry = n0.canceloffer(made["offer"], {"dry_run": True})
         assert "txid" not in dry
         cancelled = n0.canceloffer(made["offer"])
         assert_equal(cancelled["cancelled"], made["outpoints"])
         self.mine()
         # listmyassets leaves out locked outputs: the offered 6 are back
-        assert_equal(self.balance(n0, "GOLD"), gold + 6)
+        assert_equal(self.balance(n0, self.gold), gold + 6)
         assert_raises_rpc_error(-4, "spent", n1.takeoffer, made["offer"])
         entry = [o for o in n0.listoffers(True) if o["outpoint"] == made["outpoints"][0]][0]
         assert_equal(entry["state"], "cancelled")
@@ -278,9 +329,9 @@ class OffersTest(RavenTestFramework):
         assert_raises_rpc_error(-4, "spent already", n0.canceloffer, made["offer"])
 
         self.log.info("Expiry: takers refuse, the maker cancels all expired offers at once")
-        a = n0.createoffer({"asset": "GOLD", "quantity": 1}, {"coins": 3}, {"expiry_blocks": 3})
-        b = n0.createoffer({"coins": 4}, {"asset": "SILVER", "quantity": 1}, {"expiry_blocks": 3})
-        c = n0.createoffer({"asset": "GOLD", "quantity": 2}, {"coins": 3}, {"expiry_height": 0})
+        a = n0.createoffer({"asset": self.gold, "quantity": 1}, {"coins": 3}, {"expiry_blocks": 3})
+        b = n0.createoffer({"coins": 4}, {"asset": self.silver, "quantity": 1}, {"expiry_blocks": 3})
+        c = n0.createoffer({"asset": self.gold, "quantity": 2}, {"coins": 3}, {"expiry_height": 0})
         self.mine(3)
         for o in (a, b):
             assert_equal(n1.decodeoffer(o["offer"])["state"], "expired")
@@ -296,12 +347,12 @@ class OffersTest(RavenTestFramework):
         n0.canceloffer("all")
         self.mine()
         assert_equal(n0.listoffers(), [])
-        assert_raises_rpc_error(-8, "expiry_blocks", n0.createoffer, {"asset": "GOLD", "quantity": 1}, {"coins": 3}, {"expiry_blocks": 1})
+        assert_raises_rpc_error(-8, "expiry_blocks", n0.createoffer, {"asset": self.gold, "quantity": 1}, {"coins": 3}, {"expiry_blocks": 1})
 
     def test_ladder(self):
         self.log.info("Ladder: four rungs of one setup transaction, taken one at a time")
         n0, n1, n2 = self.nodes
-        made = n0.createoffer({"asset": "GOLD", "quantity": 8}, {"coins": 20}, {"parts": 4})
+        made = n0.createoffer({"asset": self.gold, "quantity": 8}, {"coins": 20}, {"parts": 4})
         assert_equal(len(made["offers"]), 4)
         assert_equal([o[65:] for o in made["outpoints"]], ["0", "1", "2", "3"])
         self.mine()
@@ -316,108 +367,65 @@ class OffersTest(RavenTestFramework):
         self.mine()
         states = sorted(o["state"] for o in n0.listoffers(True) if o["outpoint"] in made["outpoints"])
         assert_equal(states, ["open", "open", "taken", "taken"])
-        assert_raises_rpc_error(-4, "divide", n0.createoffer, {"asset": "GOLD", "quantity": 1}, {"coins": 3}, {"parts": 3})
+        assert_raises_rpc_error(-4, "divide", n0.createoffer, {"asset": self.gold, "quantity": 1}, {"coins": 3}, {"parts": 3})
         n0.canceloffer("all")
         self.mine()
 
     def test_owner_tokens(self):
         self.log.info("Owner tokens: refused without allow_owner_token, warned with it")
         n0, n1, n2 = self.nodes
-        n1.issue("TOKEN", 10)
+        token, owner = self.token, self.token + "!"
+        n1.issue(token, 10)
         self.mine()
-        assert_raises_rpc_error(-4, "TOKEN! is an owner token: whoever takes the offer can reissue TOKEN and create its sub-assets and unique assets",
-                                n1.createoffer, {"asset": "TOKEN!", "quantity": 1}, {"coins": 100})
-        made = n1.createoffer({"asset": "TOKEN!", "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
+        assert_raises_rpc_error(-4, owner + " is an owner token: whoever takes the offer can reissue " + token + " and create its sub-assets and unique assets",
+                                n1.createoffer, {"asset": owner, "quantity": 1}, {"coins": 100})
+        made = n1.createoffer({"asset": owner, "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
         assert any("owner token" in w for w in made["warnings"])
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["give"]["kind"], "owner token")
-        assert "the offer gives away the owner token TOKEN!: whoever takes it can reissue TOKEN and create its sub-assets and unique assets" in d["warnings"]
+        assert "the offer gives away the owner token " + owner + ": whoever takes it can reissue " + token + " and create its sub-assets and unique assets" in d["warnings"]
         # X Coin has no token-controlled addresses in this branch: the texts don't mention them
         assert not any("token-controlled" in w for w in made["warnings"] + d["warnings"])
+        # Not a name's owner token (no names on this branch): no name text
+        assert not any("owner token of the name" in w for w in made["warnings"] + d["warnings"])
         n1.canceloffer(made["offer"])
         # Asking for somebody's owner token: the taker has to allow it
-        ask = n0.createoffer({"coins": 50}, {"asset": "TOKEN!", "quantity": 1})
+        ask = n0.createoffer({"coins": 50}, {"asset": owner, "quantity": 1})
         self.mine()
         assert_raises_rpc_error(-4, "allow_owner_token", n1.takeoffer, ask["offer"])
         n1.takeoffer(ask["offer"], {"allow_owner_token": True})
         self.mine()
-        assert_equal(self.balance(n0, "TOKEN!"), 1)
+        assert_equal(self.balance(n0, owner), 1)
+        # The new holder of the owner token can reissue the sub-asset
+        n0.reissue(token, 5, n0.getnewaddress())
+        self.mine()
+        assert_equal(self.balance(n0, token), 5)
 
-    def test_vote_tokens_and_names(self):
-        self.log.info("Vote tokens can't be offered (VC-8); a name's owner token warns that the record ends")
+    def test_vote_tokens(self):
+        self.log.info("Vote tokens can't be offered (VC-8)")
         n0, n1, n2 = self.nodes
         assert_raises_rpc_error(-4, "vote token", n0.createoffer, {"coins": 10}, {"asset": "POLL^YES", "quantity": 1})
         assert_raises_rpc_error(-4, "vote token", n0.createoffer, {"asset": "POLL^YES", "quantity": 1}, {"coins": 10})
-        n1.issue("LABEL.RVN", 1, "", "", 0, False)
-        self.mine()
-        made = n1.createoffer({"asset": "LABEL.RVN!", "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
-        give_text = "LABEL.RVN! is the owner token of the name LABEL.RVN: after the sale the name points to the buyer, and its record (if any) stops counting."
-        want_text = "LABEL.RVN! is the owner token of the name LABEL.RVN: it points to you once the trade confirms; set a new record afterwards if you want one."
-        assert give_text in made["warnings"]
-        self.mine()
-        assert give_text in n0.decodeoffer(made["offer"])["warnings"]
-        n1.canceloffer(made["offer"])
-        self.mine()
-        ask = n0.createoffer({"coins": 50}, {"asset": "LABEL.RVN!", "quantity": 1})
-        assert want_text in ask["warnings"]
-        assert want_text in n1.decodeoffer(ask["offer"])["warnings"]
-        # An owner token that isn't a name's gets neither text
-        plain = n1.createoffer({"asset": "SILVER", "quantity": 1}, {"coins": 1})
-        assert not any("owner token of the name" in w for w in plain["warnings"] + n0.decodeoffer(plain["offer"])["warnings"])
-        n1.canceloffer(plain["offer"])
-        n0.canceloffer(ask["offer"])
-        self.mine()
 
-    def test_restricted(self):
-        self.log.info("Restricted assets: the receiving address must pass the verifier")
+    def test_unique(self):
+        self.log.info("A unique asset of an identity root: offered with a warning and taken")
         n0, n1, n2 = self.nodes
-        # Asking for a restricted asset needs a qualified address of the maker
-        assert_raises_rpc_error(-4, "verifier", n1.createoffer, {"coins": 10}, {"asset": "$CORP", "quantity": 5})
-        assert_raises_rpc_error(-4, "verifier", n1.createoffer, {"coins": 10}, {"asset": "$CORP", "quantity": 5}, {"address": n1.getnewaddress()})
-        made = n0.createoffer({"asset": "$CORP", "quantity": 50}, {"coins": 10}, {"address": self.tagged0})
+        made = n0.createoffer({"asset": self.unique, "quantity": 1}, {"coins": 40})
         self.mine()
         d = n1.decodeoffer(made["offer"])
-        assert_equal(d["give"]["kind"], "restricted")
-        assert any("verifier" in w for w in d["warnings"])
-        assert_raises_rpc_error(-4, "verifier", n1.takeoffer, made["offer"])
-        assert_raises_rpc_error(-4, "verifier", n1.takeoffer, made["offer"], {"address": n1.getnewaddress()})
-        n1.takeoffer(made["offer"], {"address": self.tagged1})
+        assert_equal(d["give"], {"asset": self.unique, "kind": "unique", "quantity": 1})
+        assert self.unique + " is a unique asset" in d["warnings"]
+        assert_raises_rpc_error(-4, "decimals", n0.createoffer, {"asset": self.unique, "quantity": "0.5"}, {"coins": 1})
+        n1.takeoffer(made["offer"])
         self.mine()
-        assert_equal(self.balance(n1, "$CORP"), 50)
-        # And back: n1 asks for $CORP at its qualified address, n0 takes and its change stays qualified
-        made = n1.createoffer({"coins": 10}, {"asset": "$CORP", "quantity": 20}, {"address": self.tagged1})
-        self.mine()
-        n0.takeoffer(made["offer"])
-        self.mine()
-        assert_equal(self.balance(n1, "$CORP"), 70)
-        self.log.info("Restricted assets: frozen holders and a frozen asset")
-        standing = n0.createoffer({"asset": "$CORP", "quantity": 5}, {"coins": 1}, {"address": self.tagged0})
-        n0.freezeaddress("$CORP", self.tagged1)
-        self.mine()
-        # n1 holds its $CORP at the frozen address: it can't offer it, can't ask for more there, can't take there
-        assert_raises_rpc_error(-4, "frozen", n1.createoffer, {"asset": "$CORP", "quantity": 5}, {"coins": 1})
-        assert_raises_rpc_error(-4, "frozen", n1.createoffer, {"coins": 1}, {"asset": "$CORP", "quantity": 5}, {"address": self.tagged1})
-        assert_raises_rpc_error(-4, "frozen", n1.takeoffer, standing["offer"], {"address": self.tagged1})
-        n0.unfreezeaddress("$CORP", self.tagged1)
-        self.mine()
-        # The whole asset frozen: the standing offer stops checking and nobody can take or make one
-        n0.freezerestrictedasset("$CORP")
-        self.mine()
-        d = n1.decodeoffer(standing["offer"])
-        assert not d["valid"] and any("frozen for everybody" in e for e in d["errors"])
-        assert_raises_rpc_error(-4, "frozen", n1.takeoffer, standing["offer"], {"address": self.tagged1})
-        assert_raises_rpc_error(-4, "frozen", n0.createoffer, {"asset": "$CORP", "quantity": 5}, {"coins": 1}, {"address": self.tagged0})
-        n0.unfreezerestrictedasset("$CORP")
-        self.mine()
-        n1.takeoffer(standing["offer"], {"address": self.tagged1})
-        self.mine()
-        assert_equal(self.balance(n1, "$CORP"), 75)
+        assert_equal(self.balance(n1, self.unique), 1)
+        assert_equal(self.balance(n0, self.unique), 0)
 
     def test_altered(self):
         self.log.info("Malformed and altered offers are refused")
         n0, n1, n2 = self.nodes
-        made = n0.createoffer({"asset": "GOLD", "quantity": 3}, {"coins": 9})
+        made = n0.createoffer({"asset": self.gold, "quantity": 3}, {"coins": 9})
         self.mine()
         offer = made["offer"]
 
@@ -475,9 +483,9 @@ class OffersTest(RavenTestFramework):
         self.log.info("Legacy signed partial (RIP-15, Raven Trader Pro): decoded and taken")
         n0, n1, n2 = self.nodes
         address = n0.getnewaddress()
-        n0.transfer("GOLD", 2, address)
+        n0.transfer(self.gold, 2, address)
         self.mine()
-        utxo = [o for o in n0.listmyassets("GOLD", True)["GOLD"]["outpoints"] if o["amount"] == 2][0]
+        utxo = [o for o in n0.listmyassets(self.gold, True)[self.gold]["outpoints"] if o["amount"] == 2][0]
         raw = n0.createrawtransaction([{"txid": utxo["txid"], "vout": utxo["vout"], "sequence": 0}], {n0.getnewaddress(): 4})
         signed = n0.signrawtransaction(raw, None, None, "SINGLE|ANYONECANPAY")["hex"]
         d = n1.decodeoffer(signed)
@@ -488,9 +496,9 @@ class OffersTest(RavenTestFramework):
         n1.takeoffer(signed)
         self.mine()
         # Signed ALL: not an offer
-        n0.transfer("GOLD", 2, address)
+        n0.transfer(self.gold, 2, address)
         self.mine()
-        utxo = [o for o in n0.listmyassets("GOLD", True)["GOLD"]["outpoints"] if o["amount"] == 2][0]
+        utxo = [o for o in n0.listmyassets(self.gold, True)[self.gold]["outpoints"] if o["amount"] == 2][0]
         raw = n0.createrawtransaction([{"txid": utxo["txid"], "vout": utxo["vout"]}], {n0.getnewaddress(): 4})
         signed = n0.signrawtransaction(raw)["hex"]
         assert any("hash type" in e for e in n1.decodeoffer(signed)["errors"])
@@ -498,9 +506,9 @@ class OffersTest(RavenTestFramework):
     def test_reorg(self):
         self.log.info("Reorg: a take on the shorter branch, a cancel on the longer one")
         n0, n1, n2 = self.nodes
-        made = n0.createoffer({"asset": "GOLD", "quantity": 7}, {"coins": 7})
+        made = n0.createoffer({"asset": self.gold, "quantity": 7}, {"coins": 7})
         self.mine()
-        gold1 = self.balance(n1, "GOLD")
+        gold1 = self.balance(n1, self.gold)
         # n1 alone
         disconnect_nodes(n0, 1)
         disconnect_nodes(n1, 0)
@@ -509,7 +517,7 @@ class OffersTest(RavenTestFramework):
         connect_nodes_bi(self.nodes, 0, 2)
         taken = n1.takeoffer(made["offer"])
         n1.generate(1)
-        assert_equal(self.balance(n1, "GOLD"), gold1 + 7)
+        assert_equal(self.balance(n1, self.gold), gold1 + 7)
         # n0 and n2: cancel, two blocks
         cancelled = n0.canceloffer(made["offer"])
         sync_mempools([n0, n2])
@@ -519,13 +527,13 @@ class OffersTest(RavenTestFramework):
         connect_nodes_bi(self.nodes, 1, 2)
         sync_blocks(self.nodes)
         assert cancelled["txid"] in n1.getblock(n1.getblockhash(n1.getblockcount() - 1))["tx"]
-        assert_equal(self.balance(n1, "GOLD"), gold1)
+        assert_equal(self.balance(n1, self.gold), gold1)
         assert n1.gettransaction(taken["txid"])["confirmations"] <= 0
         entry = [o for o in n0.listoffers(True) if o["outpoint"] == made["outpoints"][0]][0]
         assert_equal(entry["state"], "cancelled")
 
         self.log.info("Reorg: a confirmed take goes back to the mempool and confirms again")
-        made = n0.createoffer({"asset": "GOLD", "quantity": 1}, {"coins": 1})
+        made = n0.createoffer({"asset": self.gold, "quantity": 1}, {"coins": 1})
         self.mine()
         taken = n1.takeoffer(made["offer"])
         self.mine()
@@ -602,12 +610,36 @@ class OffersTest(RavenTestFramework):
         self.log.info("Swap with two HTLCs: n0 locks GOLD, n1 locks coins under n0's hash; n0 claims, n1 learns the secret")
         n0, n1, n2 = self.nodes
         if not self.p2sh_assets:
-            self.log.info("Assets on P2SH are not active: asset HTLC skipped")
+            self.log.info("Assets at script-hash addresses aren't allowed on this chain: an asset HTLC is refused, and so is a P2SH receiving address for an asset")
+            assert_raises_rpc_error(-4, "Assets can't be sent to a script hash address on this chain",
+                                    n0.createhtlc, {"recipient_pubkey": self.pubkey(n1), "blocks": 40, "fund": {"asset": self.gold, "quantity": 5, "coins": "0.5"}})
+            p2sh = n1.addmultisigaddress(1, [self.pubkey(n1)])
+            assert_raises_rpc_error(-4, "script hash address on this chain yet", n1.createoffer, {"coins": 10}, {"asset": self.gold, "quantity": 1}, {"address": p2sh})
+            made = n0.createoffer({"asset": self.gold, "quantity": 1}, {"coins": 1})
+            self.mine()
+            assert_raises_rpc_error(-4, "script hash address on this chain yet", n1.takeoffer, made["offer"], {"address": p2sh})
+            n0.canceloffer(made["offer"])
+            self.mine()
+            self.log.info("The same two-HTLC exchange with coins on both sides")
+            a = n0.createhtlc({"recipient_pubkey": self.pubkey(n1), "blocks": 40, "fund": {"coins": 5}})
+            self.mine()
+            da = n1.decodehtlc(a["script"], a["txid"])
+            b = n1.createhtlc({"recipient_pubkey": self.pubkey(n0), "hash": da["hash"], "blocks": 20, "fund": {"coins": 4}})
+            assert "secret" not in b
+            self.mine()
+            claim_b = n0.claimhtlc(b["script"], "", b["txid"])  # n0 has the secret stored
+            self.mine()
+            secret = n1.decodehtlc(claim_b["txid"])["secret"]
+            assert_equal(secret, a["secret"])
+            balance = n1.getbalance()
+            claim_a = n1.claimhtlc(a["script"], secret, a["txid"])
+            self.mine()
+            assert_equal(n1.getbalance(), balance + 5 - claim_a["fee"])
             return
-        a = n0.createhtlc({"recipient_pubkey": self.pubkey(n1), "blocks": 40, "fund": {"asset": "GOLD", "quantity": 5, "coins": "0.5"}})
+        a = n0.createhtlc({"recipient_pubkey": self.pubkey(n1), "blocks": 40, "fund": {"asset": self.gold, "quantity": 5, "coins": "0.5"}})
         self.mine()
         da = n1.decodehtlc(a["script"], a["txid"])
-        assert_equal(sorted(((o.get("asset", ""), o["coins"]) for o in da["outputs"])), [("", Decimal("0.5")), ("GOLD", 0)])
+        assert_equal(sorted(((o.get("asset", ""), o["coins"]) for o in da["outputs"])), [("", Decimal("0.5")), (self.gold, 0)])
         b = n1.createhtlc({"recipient_pubkey": self.pubkey(n0), "hash": da["hash"], "blocks": 20, "fund": {"coins": 40}})
         assert "secret" not in b
         self.mine()
@@ -615,21 +647,18 @@ class OffersTest(RavenTestFramework):
         self.mine()
         secret = n1.decodehtlc(claim_b["txid"])["secret"]
         assert_equal(secret, a["secret"])
-        gold = self.balance(n1, "GOLD")
+        gold = self.balance(n1, self.gold)
         claim_a = n1.claimhtlc(a["script"], secret, a["txid"])
-        assert_equal(sorted(r.get("asset", "coins") for r in claim_a["received"]), ["GOLD", "coins"])
+        assert_equal(sorted(r.get("asset", "coins") for r in claim_a["received"]), [self.gold, "coins"])
         self.mine()
-        assert_equal(self.balance(n1, "GOLD"), gold + 5)
+        assert_equal(self.balance(n1, self.gold), gold + 5)
 
         self.log.info("Asset HTLC whose coins don't cover the fee: the wallet pays it")
-        c = n0.createhtlc({"recipient_pubkey": self.pubkey(n1), "blocks": 5, "fund": {"asset": "GOLD", "quantity": 1}})
+        c = n0.createhtlc({"recipient_pubkey": self.pubkey(n1), "blocks": 5, "fund": {"asset": self.gold, "quantity": 1}})
         self.mine(6)
         refund = n0.refundhtlc(c["script"], c["txid"])
         self.mine()
-        assert_equal(refund["received"], [{"asset": "GOLD", "kind": "root", "quantity": 1}])
-
-        self.log.info("Restricted assets are refused in an HTLC")
-        assert_raises_rpc_error(-4, "Restricted", n0.createhtlc, {"recipient_pubkey": self.pubkey(n1), "fund": {"asset": "$CORP", "quantity": 1}})
+        assert_equal(refund["received"], [{"asset": self.gold, "kind": "sub", "quantity": 1}])
 
     def test_htlc_timelock(self):
         self.log.info("HTLC with a time lock (as the Sisyphus wallet uses)")
@@ -665,8 +694,10 @@ class OffersTest(RavenTestFramework):
 
     def run_test(self):
         self.setup_chain_state()
-        softforks = self.nodes[0].getblockchaininfo()["bip9_softforks"]
-        self.p2sh_assets = "assets_v2" not in softforks or softforks["assets_v2"]["status"] == "active"
+        # X Coin: assets at P2SH come with assets_v2 (not on this branch)
+        info = self.nodes[0].getblockchaininfo()
+        assets_v2 = info["bip9_softforks"].get("assets_v2") or info.get("height_softforks", {}).get("assets_v2")
+        self.p2sh_assets = assets_v2 is not None and assets_v2["status"] == "active"
         self.test_sell()
         self.test_buy_and_swap()
         self.test_exact_utxo_and_minconf()
@@ -674,8 +705,8 @@ class OffersTest(RavenTestFramework):
         self.test_cancel_and_expiry()
         self.test_ladder()
         self.test_owner_tokens()
-        self.test_vote_tokens_and_names()
-        self.test_restricted()
+        self.test_vote_tokens()
+        self.test_unique()
         self.test_altered()
         self.test_legacy()
         self.test_reorg()
