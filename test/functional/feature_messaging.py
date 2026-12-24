@@ -18,7 +18,7 @@ class MessagingTest(RavenTestFramework):
         self.extra_args = [['-assetindex'], ['-assetindex'], ['-assetindex']]
 
     def activate_messaging(self):
-        self.log.info("Generating RVN for node[0] and activating messaging...")
+        self.log.info("Generating XFER for node[0] and activating messaging...")
         n0 = self.nodes[0]
 
         n0.generate(1)
@@ -31,20 +31,29 @@ class MessagingTest(RavenTestFramework):
         self.log.info("Testing messaging!")
         n0, n1 = self.nodes[0], self.nodes[1]
 
-        spam_name = "SPAM"
-        asset_name = "MESSAGING"
-        owner_name = "MESSAGING!"
-        channel_one = "MESSAGING~ONE"
-        channel_two = "MESSAGING~TWO"
+        # X Coin: nobody issues a root. Node 0 is signed in as testnode0 (-xoauthmock) and
+        # linkxaccount assigns its identity root TESTNODE0 and the owner token TESTNODE0!.
+        asset_name = "TESTNODE0"
+        owner_name = "TESTNODE0!"
+        spam_parent = "TESTNODE0/SPAM"
+        spam_name = "TESTNODE0/SPAM/JUNK"
+        news_name = "TESTNODE0/NEWS"
+        channel_one = "TESTNODE0~ONE"
+        channel_two = "TESTNODE0~TWO"
         ipfs_hash = "QmZPGfJojdTzaqCWJu2m3krark38X1rqEHBo4SjeqHKB26"
 
-        # need ownership before channels can be created
-        assert_raises_rpc_error(-32600, "Wallet doesn't have asset: " + owner_name,
-            n0.issue, channel_one)
+        # the identity root comes first: channels hang off it
+        assert_raises_rpc_error(-8, "Claim your main asset first", n0.issue, channel_one)
 
-        n0.issue(asset_name, 100)
+        assert_equal(asset_name, n0.linkxaccount()["asset"])
+        n0.generate(1)
         n0.issue(channel_one)
         n0.issue(channel_two)
+        n0.issue(spam_parent, 100)
+        # the identity root is one unit: a holder of its sub is subscribed to TESTNODE0!
+        n0.issue(news_name, 100)
+        n0.generate(1)
+        # the spam is a sub of a sub: its channel is TESTNODE0/SPAM!
         n0.issue(spam_name, 100)
 
         n0.generate(1)
@@ -120,14 +129,14 @@ class MessagingTest(RavenTestFramework):
 
         # auto-subscribe / spam protection (first address use only)
         addr1 = n1.getnewaddress()
-        n0.transfer(asset_name, 10, addr1)
+        n0.transfer(news_name, 10, addr1)
         n0.generate(1)
         self.sync_all()
         n0.transfer(spam_name, 10, addr1)
         n1_channels = n1.viewallmessagechannels()
         assert_equal(1, len(n1_channels))
         assert_contains(owner_name, n1_channels)
-        assert_does_not_contain(spam_name, n1_channels)
+        assert_does_not_contain(spam_parent + "!", n1_channels)
         n1.unsubscribefromchannel(owner_name)
 
         # pre-existing messages (don't see w/o rescan)
@@ -154,15 +163,15 @@ class MessagingTest(RavenTestFramework):
     def test_status(self):
         self.log.info("Testing the status of messages, and messaging after a restart...")
         n0, n1 = self.nodes[0], self.nodes[1]
-        owner_name = "MESSAGING!"
+        owner_name = "TESTNODE0!"
         ipfs_hash = "QmZPGfJojdTzaqCWJu2m3krark38X1rqEHBo4SjeqHKB26"
 
         n1.clearmessages()
         # the name of an asset, or of a restricted asset, stands for its owner token
-        assert_equal("Subscribed to channel: " + owner_name, n1.subscribetochannel("MESSAGING"))
-        assert_equal("Subscribed to channel: " + owner_name, n1.subscribetochannel("$MESSAGING"))
+        assert_equal("Subscribed to channel: " + owner_name, n1.subscribetochannel("TESTNODE0"))
+        assert_equal("Subscribed to channel: " + owner_name, n1.subscribetochannel("$TESTNODE0"))
         assert_raises_rpc_error(-8, "Channel Name must be a owner asset", n1.subscribetochannel, "#QUALIFIER")
-        assert_raises_rpc_error(-8, "Channel Name is not valid", n1.subscribetochannel, "messaging")
+        assert_raises_rpc_error(-8, "Channel Name is not valid", n1.subscribetochannel, "testnode0")
 
         expire_time = n0.getblock(n0.getbestblockhash())['time'] + 100000
         txid = n0.sendmessage(owner_name, ipfs_hash, expire_time)[0]
@@ -184,15 +193,15 @@ class MessagingTest(RavenTestFramework):
         assert_equal("READ", n1.viewallmessages()[0]["Status"])
 
         self.log.info("The status, the channels and what was unsubscribed survive a restart...")
-        n1.subscribetochannel("MESSAGING~TWO")
+        n1.subscribetochannel("TESTNODE0~TWO")
         self.restart_node(1, ['-assetindex'])
-        n1.unsubscribefromchannel("MESSAGING~TWO")
+        n1.unsubscribefromchannel("TESTNODE0~TWO")
         assert_equal("READ", n1.viewallmessages()[0]["Status"])
         # a flush empties the caches
         n1.gettxoutsetinfo()
         assert_equal([owner_name], n1.viewallmessagechannels())
         self.reconnect_node_1()
-        n0.sendmessage("MESSAGING~TWO", ipfs_hash)
+        n0.sendmessage("TESTNODE0~TWO", ipfs_hash)
         n0.generate(1)
         self.sync_all()
         assert_equal(1, len(n1.viewallmessages()))
@@ -221,32 +230,32 @@ class MessagingTest(RavenTestFramework):
         n0, n2 = self.nodes[0], self.nodes[2]
         ipfs_hash = "QmZPGfJojdTzaqCWJu2m3krark38X1rqEHBo4SjeqHKB26"
 
-        n0.issue("SCAN", 100)
+        n0.issue("TESTNODE0/SCAN", 100)
         n0.generate(1)
-        n0.issue("SCAN~NEWS")
+        n0.issue("TESTNODE0/SCAN~NEWS")
         n0.generate(1)
         # node 2 isn't subscribed to anything
         self.sync_all()
         assert_equal([], n2.viewallmessagechannels())
         # a transfer of the token with a message to another address is not a message
-        n0.transfer("SCAN~NEWS", 1, n0.getnewaddress(), ipfs_hash)
+        n0.transfer("TESTNODE0/SCAN~NEWS", 1, n0.getnewaddress(), ipfs_hash)
         n0.generate(1)
-        txid = n0.sendmessage("SCAN~NEWS", ipfs_hash)[0]
+        txid = n0.sendmessage("TESTNODE0/SCAN~NEWS", ipfs_hash)[0]
         n0.generate(1)
         height = n0.getblockcount()
-        owner_txid = n0.sendmessage("SCAN", ipfs_hash)[0]
+        owner_txid = n0.sendmessage("TESTNODE0/SCAN", ipfs_hash)[0]
         n0.generate(1)
         self.sync_all()
         assert_equal([], n2.viewallmessages())
 
-        assert_raises_rpc_error(-8, "Not subscribed to channel: SCAN~NEWS", n2.scanmessages, "SCAN~NEWS")
+        assert_raises_rpc_error(-8, "Not subscribed to channel: TESTNODE0/SCAN~NEWS", n2.scanmessages, "TESTNODE0/SCAN~NEWS")
         assert_equal(0, n2.scanmessages())
-        n2.subscribetochannel("SCAN~NEWS")
-        n2.subscribetochannel("SCAN")
-        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "SCAN~NEWS", n2.getblockcount() + 1)
-        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "SCAN~NEWS", -1)
-        assert_equal(0, n2.scanmessages("SCAN~NEWS", height + 1))
-        assert_equal(1, n2.scanmessages("SCAN~NEWS", height))
+        n2.subscribetochannel("TESTNODE0/SCAN~NEWS")
+        n2.subscribetochannel("TESTNODE0/SCAN")
+        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "TESTNODE0/SCAN~NEWS", n2.getblockcount() + 1)
+        assert_raises_rpc_error(-8, "out of range", n2.scanmessages, "TESTNODE0/SCAN~NEWS", -1)
+        assert_equal(0, n2.scanmessages("TESTNODE0/SCAN~NEWS", height + 1))
+        assert_equal(1, n2.scanmessages("TESTNODE0/SCAN~NEWS", height))
         assert_equal(txid, n2.viewallmessages()[0]["Txid"])
         assert_equal(height, n2.viewallmessages()[0]["Block Height"])
         assert_equal(n0.getblock(n0.getblockhash(height))['time'], n2.viewallmessages()[0]["Timestamp"])
@@ -258,16 +267,17 @@ class MessagingTest(RavenTestFramework):
         assert_equal("Erased 2 Messages from the database and cache", n2.clearmessages())
         assert_equal(2, n2.scanmessages())
         # the same as what node 0 stored when the blocks were connected
-        assert_equal([m for m in n0.viewallmessages() if m["Asset Name"].startswith("SCAN")], n2.viewallmessages())
+        assert_equal([m for m in n0.viewallmessages() if m["Asset Name"].startswith("TESTNODE0/SCAN")], n2.viewallmessages())
 
         # a wallet finds the channels of the assets that it was sent
-        n2.unsubscribefromchannel("SCAN")
-        n2.unsubscribefromchannel("SCAN~NEWS")
-        n0.transfer("SCAN", 10, n2.getnewaddress())
+        n2.unsubscribefromchannel("TESTNODE0/SCAN")
+        n2.unsubscribefromchannel("TESTNODE0/SCAN~NEWS")
+        n0.transfer("TESTNODE0/SCAN", 10, n2.getnewaddress())
         n0.generate(1)
         self.sync_all()
-        assert_equal(["SCAN!"], n2.viewallmessagechannels())
-        n2.unsubscribefromchannel("SCAN")
+        # the holder of a sub is subscribed to the owner token of its parent, the identity root
+        assert_equal(["TESTNODE0!"], n2.viewallmessagechannels())
+        n2.unsubscribefromchannel("TESTNODE0")
         assert_equal([], n2.scanmessagechannels())  # the address can't subscribe the wallet again
         before = n0.viewallmessagechannels()
         for name in before:
