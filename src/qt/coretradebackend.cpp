@@ -475,8 +475,10 @@ QStringList CoreTradeBackend::XCoinTokenWarnings(const QString& token)
     const QString asset = token.left(token.size() - 1);
     // A root is the main asset of an X account (Sign in with X). Nobody can issue another one, so this token is the identity.
     if (!asset.isEmpty() && !asset.contains('/') && !asset.contains('#') && !asset.contains('~') && !asset.contains('$'))
-        warnings << tr("%1 is the owner token of %2, the main asset of an X account: whoever holds it can reissue %2 and make its "
-                       "sub-assets. Roots are made only by Sign in with X, so it can't be made again.").arg(token, asset);
+        warnings << tr("%1 is the owner token of %2, the main asset of an X account. %2 can't be reissued, and roots are made only "
+                       "by Sign in with X, so it can't be made again. Creating the sub-assets and unique assets of %2 needs this "
+                       "token, so while someone else holds it the X account of %2 can't create any; X Coin wallets let the holder "
+                       "create them only when signed in with that X account.").arg(token, asset);
     return warnings;
 }
 

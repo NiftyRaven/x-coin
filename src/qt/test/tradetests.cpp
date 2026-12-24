@@ -570,6 +570,12 @@ void TradeTests::xcoinTokenTest()
     QCOMPARE(root.size(), 1);
     QVERIFY(root[0].contains("main asset of an X account"));
     QVERIFY(root[0].contains("Sign in with X"));
+    // It can't be reissued, and holding it doesn't let a wallet create under the root without the root's X account
+    QVERIFY(root[0].contains("ALICE can't be reissued"));
+    QVERIFY(root[0].contains("while someone else holds it the X account of ALICE can't create any"));
+    QVERIFY(root[0].contains("only when signed in with that X account"));
+    QVERIFY(!root[0].contains("can reissue"));
+    QVERIFY(!root[0].contains("make its sub-assets"));
     // Sub-assets and unique tokens get the core's own warning only; plain assets none
     QVERIFY(CoreTradeBackend::XCoinTokenWarnings("ALICE/GOLD!").isEmpty());
     QVERIFY(CoreTradeBackend::XCoinTokenWarnings("ALICE").isEmpty());
