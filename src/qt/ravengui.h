@@ -141,6 +141,8 @@ private:
     QAction *manageAssetAction = nullptr;
     QAction *messagingAction = nullptr;
     QAction *loadPsbtAction = nullptr;
+    QAction *addressListAction = nullptr;
+    QAction *watchOnlyAction = nullptr;
     QAction *votingAction = nullptr;
     QAction *restrictedAssetAction = nullptr;
     QAction *lotteryShareAction = nullptr;

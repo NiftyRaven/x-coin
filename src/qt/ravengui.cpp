@@ -525,6 +525,12 @@ void RavenGUI::createActions()
     loadPsbtAction = new QAction(platformStyle->TextColorIcon(":/icons/open"), tr("Load PS&BT..."), this);
     loadPsbtAction->setObjectName("loadPsbtAction");
     loadPsbtAction->setStatusTip(tr("Check, sign, combine and send a partially signed transaction (PSBT)"));
+    addressListAction = new QAction(platformStyle->TextColorIcon(":/icons/address-book"), tr("Wallet &addresses..."), this);
+    addressListAction->setObjectName("addressListAction");
+    addressListAction->setStatusTip(tr("Every address of this wallet: receiving and change, used and unused, with their balances"));
+    watchOnlyAction = new QAction(platformStyle->TextColorIcon(":/icons/eye"), tr("&Watch-only addresses..."), this);
+    watchOnlyAction->setObjectName("watchOnlyAction");
+    watchOnlyAction->setStatusTip(tr("Follow addresses without their keys, with their coins and assets"));
 
     openRPCConsoleAction = new QAction(platformStyle->TextColorIcon(":/icons/debugwindow"), tr("&RPC console (advanced)"), this);
     openRPCConsoleAction->setStatusTip(tr("Open the RPC console. New users do not need this."));
@@ -589,6 +595,8 @@ void RavenGUI::createActions()
         connect(changePassphraseAction, SIGNAL(triggered()), walletFrame, SLOT(changePassphrase()));
         connect(getMyWordsAction, SIGNAL(triggered()), walletFrame, SLOT(getMyWords()));
         connect(loadPsbtAction, SIGNAL(triggered()), walletFrame, SLOT(showPsbtDialog()));
+        connect(addressListAction, SIGNAL(triggered()), walletFrame, SLOT(showAddressList()));
+        connect(watchOnlyAction, SIGNAL(triggered()), walletFrame, SLOT(showWatchOnly()));
         connect(signMessageAction, SIGNAL(triggered()), this, SLOT(gotoSignMessageTab()));
         connect(verifyMessageAction, SIGNAL(triggered()), this, SLOT(gotoVerifyMessageTab()));
         connect(usedSendingAddressesAction, SIGNAL(triggered()), walletFrame, SLOT(usedSendingAddresses()));
@@ -621,6 +629,7 @@ void RavenGUI::createMenuBar()
         file->addSeparator();
         file->addAction(usedSendingAddressesAction);
         file->addAction(usedReceivingAddressesAction);
+        file->addAction(addressListAction);
         file->addAction(loadPsbtAction);
         file->addSeparator();
     }
@@ -635,6 +644,7 @@ void RavenGUI::createMenuBar()
         settings->addAction(backupWalletAction);
         settings->addAction(changePassphraseAction);
         settings->addAction(getMyWordsAction);
+        settings->addAction(watchOnlyAction);
         settings->addSeparator();
     }
     settings->addAction(optionsAction);
@@ -1117,6 +1127,8 @@ void RavenGUI::setWalletActionsEnabled(bool enabled)
     messagingAction->setEnabled(false);
     votingAction->setEnabled(false);
     loadPsbtAction->setEnabled(enabled);
+    addressListAction->setEnabled(enabled);
+    watchOnlyAction->setEnabled(enabled);
     restrictedAssetAction->setEnabled(false);
     if (lotteryShareAction)
         lotteryShareAction->setEnabled(enabled);

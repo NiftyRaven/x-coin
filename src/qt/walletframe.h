@@ -111,6 +111,10 @@ public Q_SLOTS:
     void gotoSwapPage();
     /** XCOIN END */
     void showPsbtDialog();
+    /** Every address of the wallet */
+    void showAddressList();
+    /** Addresses watched without keys */
+    void showWatchOnly();
 };
 
 #endif // RAVEN_QT_WALLETFRAME_H

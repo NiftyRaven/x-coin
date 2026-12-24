@@ -6,6 +6,9 @@
 
 #include "assettesthelpers.h"
 
+#include "qt/addresslistdialog.h"
+#include "qt/watchonlydialog.h"
+
 #include "qt/receiverequestdialog.h"
 #include "qt/corepsbtbackend.h"
 #include "qt/guiutil.h"
@@ -236,6 +239,134 @@ struct PsbtTest {
         return rows.join("\n");
     }
 };
+
+// ---------------------------------------------------------------- Addresses
+
+class FakeAddresses : public AddressListBackend
+{
+public:
+    QList<WalletAddressEntry> list;
+    QString failLabel;
+
+    static WalletAddressEntry Entry(const QString& address, const QString& label, bool fChange, int txs, qint64 balance, const QMap<QString, qint64>& assets = {})
+    {
+        WalletAddressEntry e;
+        e.address = address;
+        e.label = label;
+        e.fChange = fChange;
+        e.transactions = txs;
+        e.received = txs ? balance + UNIT : 0;
+        e.balance = balance;
+        e.assets = assets;
+        e.path = QString("m/44'/3844'/0'/%1/%2").arg(fChange ? 1 : 0).arg(address.size());
+        return e;
+    }
+    FakeAddresses()
+    {
+        list << Entry("XreceiveUsed", "Shop", false, 3, 12 * UNIT, {{"GOLD", 10 * UNIT}});
+        list << Entry("XreceiveEmpty", "", false, 1, 0);
+        list << Entry("XreceiveNew", "Invoice 7", false, 0, 0);
+        list << Entry("XchangeOne", "", true, 1, 3 * UNIT);
+        list << Entry("XchangeSpent", "", true, 2, 0, {{"SILVER", UNIT / 2}});
+        WalletAddressEntry watch = Entry("XwatchCold", "Cold storage", false, 1, 100 * UNIT);
+        watch.fWatchOnly = true;
+        watch.path.clear();
+        list << watch;
+    }
+    QList<WalletAddressEntry> addresses() override { return list; }
+    bool setLabel(const QString& address, const QString& label, QString& error) override
+    {
+        if (!failLabel.isEmpty()) {
+            error = failLabel;
+            return false;
+        }
+        for (WalletAddressEntry& e : list)
+            if (e.address == address)
+                e.label = label;
+        return true;
+    }
+};
+
+struct AddressTest {
+    FakeAddresses backend;
+    AddressListDialog dialog;
+    Widgets w;
+    AddressTest() : dialog(style()), w(&dialog) { dialog.setBackend(&backend); }
+    QStringList shown() const
+    {
+        QStringList list;
+        const QAbstractItemModel* m = dialog.view()->model();
+        for (int row = 0; row < m->rowCount(); row++)
+            list << m->index(row, WalletAddressModel::Address).data().toString();
+        list.sort();
+        return list;
+    }
+};
+
+
+class FakeWatch : public WatchOnlyBackend
+{
+public:
+    QList<WalletAddressEntry> list;
+    QStringList calls;
+    QString fail;
+    bool fCanRemove = true;
+    bool canRemove() const override { return fCanRemove; }
+    QList<WalletAddressEntry> addresses() override { return list; }
+    bool setLabel(const QString&, const QString&, QString&) override { return true; }
+    bool isAddress(const QString& text) const override { return text.startsWith("X"); }
+    bool importWatch(const QString& what, const QString& label, bool fRescan, QString& error) override
+    {
+        calls << QString("import %1 %2 %3").arg(what, label).arg(fRescan);
+        if (!fail.isEmpty()) {
+            error = fail;
+            return false;
+        }
+        WalletAddressEntry e = FakeAddresses::Entry(what, label, false, fRescan ? 2 : 0, fRescan ? 5 * UNIT : 0, fRescan ? QMap<QString, qint64>{{"GOLD", 3 * UNIT}} : QMap<QString, qint64>());
+        e.fWatchOnly = true;
+        list << e;
+        return true;
+    }
+    bool removeWatch(const QString& address, QString& error) override
+    {
+        calls << "remove " + address;
+        for (int i = 0; i < list.size(); i++)
+            if (list[i].address == address)
+                list.removeAt(i--);
+        return true;
+    }
+};
+
+
+
+
+
+void checkLooks(const std::function<QWidget*()>& make)
+{
+    inBothModes([&make]() {
+        std::unique_ptr<QWidget> widget(make());
+        widget->show();
+        QCOMPARE(accessibilityProblem(widget.get()), QString());
+        QCOMPARE(shortcutProblem(widget.get()), QString());
+        QCOMPARE(contrastProblem(widget.get()), QString());
+    });
+}
+
+/** Answer the next input dialog with a text, or cancel it */
+void answerInput(const QString& value, bool fAccept = true)
+{
+    QTimer::singleShot(0, qApp, [value, fAccept]() {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            QInputDialog* input = qobject_cast<QInputDialog*>(widget);
+            if (!input || !input->isVisible())
+                continue;
+            input->setTextValue(value);
+            fAccept ? input->accept() : input->reject();
+            return;
+        }
+        qWarning("no input dialog");
+    });
+}
 
 } // namespace
 
@@ -726,5 +857,220 @@ void WalletPlusTests::psbtScreenshots()
         test.backend.infos["cHNidP8node"] = CorePsbtBackend::infoFrom(decoded, analysed);
         test.load("cHNidP8node");
         shot(&test.dialog, prefix + "3-node-signed");
+    });
+}
+
+void WalletPlusTests::addressFilterTest()
+{
+    AddressTest test;
+    QCOMPARE(test.shown().size(), 6);
+    QCOMPARE(test.w.label("addressTotals")->text(), QString("6 shown. In the wallet: 4 receiving, 2 change; 5 used, 4 with a balance."));
+    QVERIFY(test.w.choose("addressKind", QString::number(WalletAddressFilter::Change)));
+    QCOMPARE(test.shown(), QStringList() << "XchangeOne" << "XchangeSpent");
+    QVERIFY(test.w.choose("addressKind", QString::number(WalletAddressFilter::Receiving)));
+    QCOMPARE(test.shown(), QStringList() << "XreceiveEmpty" << "XreceiveNew" << "XreceiveUsed");
+    QVERIFY(test.w.choose("addressState", QString::number(WalletAddressFilter::Unused)));
+    QCOMPARE(test.shown(), QStringList("XreceiveNew"));
+    QVERIFY(test.w.choose("addressKind", QString::number(WalletAddressFilter::AllKinds)));
+    QVERIFY(test.w.choose("addressState", QString::number(WalletAddressFilter::Funded)));
+    QCOMPARE(test.shown(), QStringList() << "XchangeOne" << "XchangeSpent" << "XreceiveUsed" << "XwatchCold");
+    QVERIFY(test.w.choose("addressKind", QString::number(WalletAddressFilter::WatchOnly)));
+    QCOMPARE(test.shown(), QStringList("XwatchCold"));
+    QVERIFY(test.w.choose("addressKind", QString::number(WalletAddressFilter::AllKinds)));
+    QVERIFY(test.w.choose("addressState", QString::number(WalletAddressFilter::Used)));
+    QCOMPARE(test.shown().size(), 5);
+    QVERIFY(test.w.choose("addressState", QString::number(WalletAddressFilter::AllStates)));
+    // Text: address, label or asset
+    test.w.line("addressSearch")->setText("gold");
+    QCOMPARE(test.shown(), QStringList("XreceiveUsed"));
+    test.w.line("addressSearch")->setText("invoice");
+    QCOMPARE(test.shown(), QStringList("XreceiveNew"));
+    test.w.line("addressSearch")->clear();
+
+    // What a row says
+    QVERIFY(test.dialog.selectAddress("XreceiveUsed"));
+    const QAbstractItemModel* m = test.dialog.view()->model();
+    int row = test.dialog.view()->selectionModel()->selectedRows().first().row();
+    QCOMPARE(m->index(row, WalletAddressModel::Type).data().toString(), QString("receiving"));
+    QCOMPARE(m->index(row, WalletAddressModel::Transactions).data().toInt(), 3);
+    QCOMPARE(m->index(row, WalletAddressModel::Assets).data().toString(), QString("10 GOLD"));
+    QCOMPARE(m->index(row, WalletAddressModel::Path).data().toString(), QString("m/44'/3844'/0'/0/12"));
+    QVERIFY(test.dialog.selectAddress("XchangeSpent"));
+    row = test.dialog.view()->selectionModel()->selectedRows().first().row();
+    QCOMPARE(m->index(row, WalletAddressModel::Type).data().toString(), QString("change"));
+    QCOMPARE(m->index(row, WalletAddressModel::Assets).data().toString(), QString("0.5 SILVER"));
+    QVERIFY(test.dialog.selectAddress("XwatchCold"));
+    row = test.dialog.view()->selectionModel()->selectedRows().first().row();
+    QCOMPARE(m->index(row, WalletAddressModel::Type).data().toString(), QString("watch-only"));
+
+    // Sorted by balance, largest first
+    test.dialog.view()->sortByColumn(WalletAddressModel::Balance, Qt::DescendingOrder);
+    QCOMPARE(m->index(0, WalletAddressModel::Address).data().toString(), QString("XwatchCold"));
+    QCOMPARE(m->index(1, WalletAddressModel::Address).data().toString(), QString("XreceiveUsed"));
+
+    test.w.button("buttonCopyAddress")->click();
+    QCOMPARE(QApplication::clipboard()->text(), QString("XwatchCold"));
+    // Refreshed: the selection stays
+    test.backend.list.removeAt(0);
+    test.dialog.refresh();
+    QCOMPARE(test.dialog.selectedAddress(), QString("XwatchCold"));
+    QCOMPARE(test.shown().size(), 5);
+}
+
+void WalletPlusTests::addressLabelTest()
+{
+    AddressTest test;
+    QVERIFY(!test.w.button("buttonEditLabel")->isEnabled());
+    QVERIFY(test.dialog.selectAddress("XchangeOne"));
+    QVERIFY(test.w.button("buttonEditLabel")->isEnabled());
+    QString changed;
+    QObject::connect(&test.dialog, &AddressListDialog::labelChanged, [&changed](const QString& address, const QString& label) { changed = address + "=" + label; });
+    answerInput("  Refund from Bob ");
+    test.w.button("buttonEditLabel")->click();
+    QCOMPARE(changed, QString("XchangeOne=Refund from Bob"));
+    QCOMPARE(test.backend.list[3].label, QString("Refund from Bob"));
+    QCOMPARE(test.dialog.selectedAddress(), QString("XchangeOne"));
+    // Cancelled: nothing changes
+    changed.clear();
+    answerInput("other", false);
+    test.w.button("buttonEditLabel")->click();
+    QVERIFY(changed.isEmpty());
+    // Refused by the wallet
+    test.backend.failLabel = "The label can't be saved";
+    answerInput("x");
+    test.w.button("buttonEditLabel")->click();
+    QCOMPARE(test.w.label("addressResult")->text(), QString("The label wasn't changed: The label can't be saved"));
+}
+
+void WalletPlusTests::addressAccessibilityTest()
+{
+    inBothModes([]() {
+        AddressTest test;
+        test.dialog.show();
+        test.dialog.selectAddress("XreceiveUsed");
+        QCOMPARE(accessibilityProblem(&test.dialog), QString());
+        QCOMPARE(shortcutProblem(&test.dialog), QString());
+        QCOMPARE(contrastProblem(&test.dialog), QString());
+    });
+}
+
+void WalletPlusTests::addressScreenshots()
+{
+    if (qgetenv("ASSET_SCREENSHOTS").isEmpty())
+        QSKIP("ASSET_SCREENSHOTS is not set");
+    screenshots("addresses", [](const QString& prefix) {
+        AddressTest test;
+        test.dialog.show();
+        test.dialog.selectAddress("XreceiveUsed");
+        shot(&test.dialog, prefix + "1-all");
+        test.w.choose("addressKind", QString::number(WalletAddressFilter::Change));
+        shot(&test.dialog, prefix + "2-change");
+    });
+}
+
+void WalletPlusTests::watchOnlyCallTest()
+{
+    std::string method;
+    UniValue params = CoreWatchOnlyBackend::importCall(" XAddr ", " Cold ", true, true, method);
+    QCOMPARE(QString::fromStdString(method), QString("importaddress"));
+    QCOMPARE(QString::fromStdString(params.write()), QString("[\"XAddr\",\"Cold\",true,false]"));
+    const QString pubkey = "02" + QString(64, 'a');
+    params = CoreWatchOnlyBackend::importCall(pubkey, "", false, false, method);
+    QCOMPARE(QString::fromStdString(method), QString("importpubkey"));
+    QCOMPARE(params.size(), (size_t)3);
+    params = CoreWatchOnlyBackend::importCall("5221aa52ae", "", false, false, method);
+    QCOMPARE(QString::fromStdString(method), QString("importaddress"));
+    QVERIFY(params[3].get_bool());   // a script: its P2SH address too
+
+    // The list is the address list's watch-only part
+    FakeAddresses addresses;
+    QStringList calls;
+    CoreWatchOnlyBackend backend(&addresses, [&calls](const std::string& m, const UniValue& p, UniValue& r, QString& e) {
+        calls << QString::fromStdString(m + " " + p.write());
+        return true;
+    });
+    QCOMPARE(backend.addresses().size(), 1);
+    QCOMPARE(backend.addresses()[0].address, QString("XwatchCold"));
+    QString error;
+    QVERIFY(!backend.importWatch("not hex", "", false, error));
+    QVERIFY(calls.isEmpty());
+    // X Coin's node has no removewatchonly yet: the window hides Remove
+    QVERIFY(!backend.canRemove());
+    QVERIFY(backend.removeWatch("XwatchCold", error));
+    QCOMPARE(calls, QStringList("removewatchonly [\"XwatchCold\"]"));
+}
+
+void WalletPlusTests::watchOnlyDialogTest()
+{
+    FakeWatch backend;
+    WatchOnlyDialog dialog(style());
+    dialog.setBackend(&backend);
+    Widgets w(&dialog);
+    QCOMPARE(w.label("watchTotals")->text(), QString("No address is watched."));
+    QVERIFY(!w.button("buttonImportWatch")->isEnabled());
+    w.line("watchInput")->setText("XcoldOne");
+    w.line("watchLabel")->setText("Cold");
+    QVERIFY(w.box("watchRescan")->isChecked());
+    w.button("buttonImportWatch")->click();
+    QVERIFY(waitFor(&dialog));
+    QCOMPARE(backend.calls, QStringList("import XcoldOne Cold 1"));
+    QCOMPARE(w.label("watchResult")->text(), QString("Watching it now; past payments are counted."));
+    QVERIFY(w.line("watchInput")->text().isEmpty());
+    QCOMPARE(dialog.view()->model()->rowCount(), 1);
+    QCOMPARE(w.label("watchTotals")->text(), QString("Watched: 5; assets: 3 GOLD"));
+
+    backend.fail = "Invalid X Coin address or script";
+    w.line("watchInput")->setText("zz");
+    w.box("watchRescan")->setChecked(false);
+    w.button("buttonImportWatch")->click();
+    QVERIFY(waitFor(&dialog));
+    QCOMPARE(w.label("watchResult")->text(), QString("Not imported: Invalid X Coin address or script"));
+    QCOMPARE(w.line("watchInput")->text(), QString("zz"));
+
+    // Removing asks first
+    dialog.view()->selectRow(0);
+    QVERIFY(w.button("buttonRemoveWatch")->isEnabled());
+    answerBox(QMessageBox::Cancel);
+    w.button("buttonRemoveWatch")->click();
+    QCOMPARE(dialog.view()->model()->rowCount(), 1);
+    checkLooks([&backend]() {
+        WatchOnlyDialog* other = new WatchOnlyDialog(style());
+        other->setBackend(&backend);
+        return other;
+    });
+    dialog.view()->selectRow(0);
+    answerBox(QMessageBox::Yes);
+    w.button("buttonRemoveWatch")->click();
+    QCOMPARE(dialog.view()->model()->rowCount(), 0);
+    QVERIFY(backend.calls.contains("remove XcoldOne"));
+
+    // A node without removewatchonly (X Coin today): no Remove button, and nothing is asked
+    FakeWatch plain;
+    plain.fCanRemove = false;
+    QString error;
+    plain.importWatch("XcoldTwo", "", false, error);
+    WatchOnlyDialog without(style());
+    without.setBackend(&plain);
+    without.show();
+    Widgets w2(&without);
+    QVERIFY(!w2.button("buttonRemoveWatch")->isVisible());
+    without.view()->selectRow(0);
+    without.removeClicked();
+    QCOMPARE(without.view()->model()->rowCount(), 1);
+    QVERIFY(!plain.calls.contains("remove XcoldTwo"));
+}
+
+void WalletPlusTests::watchOnlyScreenshots()
+{
+    if (qgetenv("ASSET_SCREENSHOTS").isEmpty())
+        QSKIP("ASSET_SCREENSHOTS is not set");
+    screenshots("watchonly", [](const QString& prefix) {
+        FakeWatch backend;
+        QString error;
+        backend.importWatch("XcoldStorageAddress", "Cold storage", true, error);
+        WatchOnlyDialog dialog(style());
+        dialog.setBackend(&backend);
+        dialog.show();
+        shot(&dialog, prefix + "1");
     });
 }

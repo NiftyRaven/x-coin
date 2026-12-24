@@ -25,6 +25,15 @@ private Q_SLOTS:
     void psbtXSendTest();
     void psbtNodeShapeTest();
     void psbtScreenshots();
+    // Addresses
+    void addressFilterTest();
+    void addressLabelTest();
+    void addressAccessibilityTest();
+    void addressScreenshots();
+    // Watch-only
+    void watchOnlyCallTest();
+    void watchOnlyDialogTest();
+    void watchOnlyScreenshots();
 };
 
 #endif // RAVEN_QT_TEST_WALLETPLUSTESTS_H

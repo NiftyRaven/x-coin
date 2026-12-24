@@ -289,3 +289,17 @@ void WalletFrame::showPsbtDialog()
     if (walletView)
         walletView->showPsbtDialog();
 }
+
+void WalletFrame::showAddressList()
+{
+    WalletView* walletView = currentWalletView();
+    if (walletView)
+        walletView->showAddressList();
+}
+
+void WalletFrame::showWatchOnly()
+{
+    WalletView* walletView = currentWalletView();
+    if (walletView)
+        walletView->showWatchOnly();
+}

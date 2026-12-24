@@ -173,6 +173,10 @@ public Q_SLOTS:
 
     /** The PSBT dialog for this wallet */
     void showPsbtDialog(const QString& psbt = QString());
+    /** Every address of the wallet */
+    void showAddressList();
+    /** Addresses watched without keys */
+    void showWatchOnly();
 
 Q_SIGNALS:
     /** Signal that we want to show the main window */

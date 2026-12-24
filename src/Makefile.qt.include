@@ -155,6 +155,8 @@ QT_MOC_CPP = \
   qt/moc_assettablemodel.cpp \
   qt/moc_overviewpage.cpp \
   qt/moc_psbtdialog.cpp \
+  qt/moc_addresslistdialog.cpp \
+  qt/moc_watchonlydialog.cpp \
   qt/moc_myrestrictedassettablemodel.cpp \
   qt/moc_peertablemodel.cpp \
   qt/moc_paymentserver.cpp \
@@ -254,6 +256,10 @@ RAVEN_QT_H = \
   qt/corepsbtbackend.h \
   qt/psbtbackend.h \
   qt/psbtdialog.h \
+  qt/addresslistbackend.h \
+  qt/addresslistdialog.h \
+  qt/coreaddresslistbackend.h \
+  qt/watchonlydialog.h \
   qt/myrestrictedassettablemodel.h \
   qt/myrestrictedassetrecord.h \
   qt/networkstyle.h \
@@ -475,6 +481,9 @@ RAVEN_QT_WALLET_CPP = \
   qt/overviewpage.cpp \
   qt/corepsbtbackend.cpp \
   qt/psbtdialog.cpp \
+  qt/addresslistdialog.cpp \
+  qt/coreaddresslistbackend.cpp \
+  qt/watchonlydialog.cpp \
   qt/myrestrictedassettablemodel.cpp \
   qt/myrestrictedassetrecord.cpp \
   qt/paymentrequestplus.cpp \
