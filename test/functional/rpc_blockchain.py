@@ -50,10 +50,12 @@ class BlockchainTest(RavenTestFramework):
             'blocks',
             'chain',
             'chainwork',
+            'currency',
             'difficulty',
             'difficulty_algorithm',
             'headers',
             'mediantime',
+            'name',
             'pruned',
             'size_on_disk',
             'softforks',
@@ -126,11 +128,23 @@ class BlockchainTest(RavenTestFramework):
         node = self.nodes[0]
         res = node.gettxoutsetinfo()
 
-        assert_equal(res['total_amount'], Decimal('872500.00000000'))
+        # X Coin: each coinbase pays the lottery draw (one or more winners and a commitment), so the set is counted from
+        # the blocks rather than from Ravencoin's one-output coinbases
+        total, txouts, bogosize = Decimal('0'), 0, 0
+        for height in range(1, 201):
+            coinbase = node.getblock(node.getblockhash(height), 2)['tx'][0]
+            for out in coinbase['vout']:
+                script = bytes.fromhex(out['scriptPubKey']['hex'])
+                if script[:1] == b'\x6a':
+                    continue  # OP_RETURN: not in the set
+                total += out['value']
+                txouts += 1
+                bogosize += 50 + len(script)
+        assert_equal(res['total_amount'], total)
         assert_equal(res['transactions'], 200)
         assert_equal(res['height'], 200)
-        assert_equal(res['txouts'], 200)
-        assert_equal(res['bogosize'], 17000),
+        assert_equal(res['txouts'], txouts)
+        assert_equal(res['bogosize'], bogosize),
         assert_equal(res['bestblock'], node.getblockhash(200))
         size = res['disk_size']
         assert size > 6400
@@ -196,9 +210,16 @@ class BlockchainTest(RavenTestFramework):
         assert abs(difficulty * 2**31 - 1) < 0.0001
 
     def _test_getnetworkhashps(self):
-        hashes_per_second = self.nodes[0].getnetworkhashps()
-        # This should be 2 hashes every 1 minutes or 1/30
-        assert abs(hashes_per_second * 30 - 1) < 0.0001
+        node = self.nodes[0]
+        hashes_per_second = node.getnetworkhashps()
+        # X Coin: the lottery's slot times, not Ravencoin's one block a minute. As the node computes it: the work of the
+        # last 120 blocks over the spread of their times
+        tip = node.getblockcount()
+        headers = [node.getblockheader(node.getblockhash(h)) for h in range(tip - 120, tip + 1)]
+        times = [h['time'] for h in headers]
+        work = int(headers[-1]['chainwork'], 16) - int(headers[0]['chainwork'], 16)
+        expected = work / (max(times) - min(times))
+        assert abs(float(hashes_per_second) / expected - 1) < 0.0001, (hashes_per_second, expected)
 
     def _test_stopatheight(self):
         assert_equal(self.nodes[0].getblockcount(), 200)
