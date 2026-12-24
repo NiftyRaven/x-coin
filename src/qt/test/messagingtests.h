@@ -33,6 +33,7 @@ private Q_SLOTS:
     void accessibilityTest();
     void unlockContextTest();
     void coreBackendTest();
+    void xcoinTest();
     void screenshots();
 
 private:

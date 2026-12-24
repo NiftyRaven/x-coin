@@ -8,6 +8,7 @@
 #include "platformstyle.h"
 #include "sendcoinsdialog.h"
 #include "ui_interface.h"
+#include "xtheme.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -70,7 +71,7 @@ QLabel* CreateDetail(const QString& name, const QString& title, QFormLayout* lay
 } // namespace
 
 MessagingPage::MessagingPage(const PlatformStyle* _platformStyle, QWidget* parent) :
-    AssetPage(_platformStyle, tr("Messaging"), tr("The holder of an owner token (NAME!) or of a message channel (NAME~TAG) can send messages to everyone who has subscribed to it. A message is the hash of a file or of a transaction. It is public, and stays on the chain."), parent),
+    AssetPage(_platformStyle, tr("Messaging"), tr("Channels belong to identity roots (the asset of an X account, ALICE for @alice) and their subs. The holder of an owner token (ALICE!, ALICE/NEWS!) or of a message channel (ALICE~NEWS) can send messages to everyone who has subscribed to it. A message is the hash of a file or of a transaction. It is public, and stays on the chain."), parent),
     urlOpener([](const QUrl& url) { QDesktopServices::openUrl(url); }),
     confirmDelay(SEND_CONFIRM_DELAY),
     backend(nullptr),
@@ -477,7 +478,7 @@ void MessagingPage::updateEmptyTexts()
     if (channelProxy->isFiltered())
         channelView->setEmptyText(tr("No channel in the list matches. Search the chain, or subscribe to the name that you have entered."));
     else
-        channelView->setEmptyText(tr("No channels. Enter the name of an asset and search the chain for its channels."));
+        channelView->setEmptyText(tr("No channels. Enter the name of an asset, for example the identity root of an X account, and search the chain for its channels."));
 }
 
 //
@@ -993,7 +994,7 @@ QString MessagingPage::sendProblem() const
     if (!backend || !featureStatus().usable())
         return featureStatus().text;
     if (sendChannel->count() == 0)
-        return tr("This wallet holds no owner token and no message channel, so it can't send. Create an asset or a message channel on the Create Assets page.");
+        return tr("This wallet holds no owner token and no message channel, so it can't send. Sign in with X on the Home page to get your identity root (NAME and NAME!), then make a sub or a message channel (NAME~TAG) of it on the Create page.");
     return QString();
 }
 
@@ -1011,7 +1012,7 @@ void MessagingPage::updateSendForm()
         sendHashText->setText(tr("Valid IPFS hash. It isn't checked that the file can be found."));
     else
         sendHashText->setText(tr("Valid transaction ID. It isn't checked that the transaction exists."));
-    sendHash->setStyleSheet(hash.isEmpty() || fHashValid ? QString() : QString("QLineEdit {border: 2px solid red;}"));
+    sendHash->setStyleSheet(hash.isEmpty() || fHashValid ? QString() : QString("QLineEdit {border: 2px solid %1;}").arg(XThemeCss("negative")));
 
     const bool fExpiryValid = !sendExpires->isChecked() || sendExpiry->dateTime() > QDateTime::currentDateTime();
     sendExpiry->setEnabled(sendExpires->isChecked());

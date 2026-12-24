@@ -407,7 +407,6 @@ void RavenGUI::createActions()
     messagingAction->setStatusTip(tr("Messages of the channels you are subscribed to"));
     messagingAction->setToolTip(messagingAction->statusTip());
     messagingAction->setCheckable(true);
-    messagingAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_9));
     messagingAction->setFont(font);
     tabGroup->addAction(messagingAction);
 
@@ -652,6 +651,7 @@ void RavenGUI::createMenuBar()
         addAdv(tr("Asset &dividends"), SLOT(gotoAssetDividendPage()));
         addAdv(tr("&My node"), SLOT(gotoMyNodePage()));
         addAdv(tr("Mar&ket"), SLOT(gotoSwapPage()));
+        addAdv(tr("M&essages (channels of assets)"), SLOT(gotoMessagingPage()));
         advanced->addSeparator();
         addAdv(tr("&RPC console"), SLOT(showDebugWindow()));
         addAdv(tr("&Wallet repair"), SLOT(showWalletRepair()));
@@ -772,6 +772,8 @@ void RavenGUI::createToolBars()
         addNavLeaf(assets, tr("Transfer"), "transfer");
         addNavLeaf(assets, tr("Manage"), "manage");
         addNavLeaf(assets, tr("Market"), "swap");
+        // Channels belong to assets (identity roots and their subs), so Messages sits with them
+        addNavLeaf(assets, tr("Messages"), "messages");
         assets->setExpanded(true);
 
         QTreeWidgetItem* rewards = new QTreeWidgetItem(navTree, QStringList() << tr("REWARDS"));
@@ -972,6 +974,8 @@ void RavenGUI::gotoNavId(const QString& id)
         gotoMyNodePage();
     else if (id == QLatin1String("swap"))
         gotoSwapPage();
+    else if (id == QLatin1String("messages"))
+        gotoMessagingPage();
     else if (id == QLatin1String("balances"))
         gotoBalancesPage();
     else if (id == QLatin1String("rpc"))
@@ -1354,6 +1358,7 @@ void RavenGUI::gotoSwapPage()
 void RavenGUI::gotoMessagingPage()
 {
     messagingAction->setChecked(true);
+    selectNav("messages");
     if (walletFrame) walletFrame->gotoMessagingPage();
 }
 /** XCOIN END */
@@ -1672,6 +1677,15 @@ void RavenGUI::setUnreadMessages(int count)
 {
     messagingAction->setText(count ? tr("M&essaging (%1)").arg(count) : tr("M&essaging"));
     messagingAction->setToolTip(count ? tr("Unread messages: %1").arg(count) : messagingAction->statusTip());
+    // The nav tree is what X Coin shows: the leaf carries the count
+    if (!navTree)
+        return;
+    for (QTreeWidgetItemIterator it(navTree); *it; ++it) {
+        if ((*it)->data(0, Qt::UserRole).toString() == QLatin1String("messages")) {
+            (*it)->setText(0, count ? tr("Messages (%1)").arg(count) : tr("Messages"));
+            (*it)->setToolTip(0, count ? tr("Unread messages: %1").arg(count) : QString());
+        }
+    }
 }
 
 void RavenGUI::checkAssets()

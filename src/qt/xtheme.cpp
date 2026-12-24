@@ -955,7 +955,7 @@ QString ApplyStyleImages(QString css)
 
 const char* kNavPages[] = {
     "home", "receive", "send", "activity",
-    "create", "transfer", "manage", "swap",
+    "create", "transfer", "manage", "swap", "messages",
     "lotteryshare", "dividends", "node", "balances",
     nullptr
 };

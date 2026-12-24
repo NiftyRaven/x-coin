@@ -243,7 +243,7 @@ bool CoreMessagingBackend::subscribe(const QString& name, QString& channel, QStr
     std::string strChannel;
     std::string strError;
     if (!GetChannelName(name.toStdString(), strChannel, strError)) {
-        error = tr("\"%1\" is not the name of a channel. Channels are called NAME! or NAME~TAG.").arg(name);
+        error = tr("\"%1\" is not the name of a channel. Channels are called NAME! (also NAME/SUB!) or NAME~TAG, where NAME is an identity root.").arg(name);
         return false;
     }
     channel = QString::fromStdString(strChannel);

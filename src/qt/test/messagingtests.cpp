@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "messagingtests.h"
+#include "assettesthelpers.h"
 
 #include "qt/channeltablemodel.h"
 #include "qt/coremessagingbackend.h"
@@ -1013,8 +1014,15 @@ void MessagingTests::coreBackendTest()
         pmessagechanneldb = channelDb.get();
         pMessagesCache = &messageCache;
         pMessageSubscribedChannelsCache = &channelCache;
-        // Where messaging is active from the first block, this node is still synchronizing
-        const AssetFeatureStatus::State state = AreMessagesDeployed() ? AssetFeatureStatus::Syncing : AssetFeatureStatus::NotActive;
+        // Where messaging is active from the first block, the node may still be synchronizing (X Coin's test
+        // chain can count as synchronized already)
+        bool fInitial;
+        {
+            LOCK(cs_main);
+            fInitial = IsInitialBlockDownload();
+        }
+        const AssetFeatureStatus::State state = !AreMessagesDeployed() ? AssetFeatureStatus::NotActive :
+            fInitial ? AssetFeatureStatus::Syncing : AssetFeatureStatus::Ready;
         QCOMPARE(backend.status().state, state);
         fMessaging = false;
         QCOMPARE(backend.status().state, AssetFeatureStatus::Disabled);
@@ -1055,8 +1063,8 @@ void MessagingTests::coreBackendTest()
         QCOMPARE(list.first().n, 1u);
         QCOMPARE(list.first().height, 5);
         QCOMPARE(list.first().status, MessageEntry::Unread);
-        // No notification before the chain is synchronized
-        QCOMPARE(arrived.count(), 0);
+        // No notification before the chain is synchronized; one after
+        QCOMPARE(arrived.count(), fInitial ? 0 : 1);
 
         // The status is written, and a block that is connected again doesn't change it
         QVERIFY(backend.setMessageStatus(list.first(), MessageEntry::Read));
@@ -1126,105 +1134,140 @@ void MessagingTests::coreBackendTest()
     pMessageSubscribedChannelsCache = nullptr;
 }
 
-extern bool darkModeEnabled;
+/** What is X Coin's own: identity roots in the texts, the nav page is remembered, the theme colours are readable */
+void MessagingTests::xcoinTest()
+{
+    TestPage test;
+    QStringList texts;
+    for (QLabel* label : test.page.findChildren<QLabel*>())
+        texts << label->text();
+    const QString all = texts.join("\n");
+    QVERIFY(all.contains("identity roots"));
+    QVERIFY(!all.contains("Create Assets"));
 
-/** Pictures of the page, for a review: set MESSAGING_SCREENSHOTS to a directory */
+    // Nothing to send with: the way to a channel is the identity root of Sign in with X, never a root of one's own
+    test.backend.ownedList.clear();
+    test.backend.changed();
+    test.page.showTab(2);
+    const QString why = test.label("sendText")->text();
+    QVERIFY(why.contains("Sign in with X"));
+    QVERIFY(why.contains("NAME~TAG"));
+    QVERIFY(!why.contains("Create an asset"));
+
+    // The page of the nav tree is kept for the next start
+    XRememberNavPage("messages");
+    QCOMPARE(XSavedNavPage(true), QString("messages"));
+    XRememberNavPage("nothing-like-it");
+    QCOMPARE(XSavedNavPage(true), QString("messages"));
+    QCOMPARE(XSavedNavPage(false), QString("home"));
+
+    // Readable and reachable in both of X Coin's looks (a page takes its colours when it is made, as in the wallet)
+    AssetTest::inBothModes([]() {
+        TestPage shown;
+        shown.page.resize(1100, 720);
+        shown.page.show();
+        for (int tab = 0; tab < 3; tab++) {
+            shown.page.showTab(tab);
+            shown.backend.changed();
+            QTest::qWait(50);
+            // The minimal platform draws no glyphs, so the contrast is measured where text is drawn (xcb)
+            if (QGuiApplication::platformName() != QLatin1String("minimal"))
+                QCOMPARE(AssetTest::contrastProblem(&shown.page), QString());
+            QCOMPARE(AssetTest::shortcutProblem(&shown.page), QString());
+        }
+        // A hash that isn't valid is framed in the theme's colour for bad news
+        QLineEdit* hash = Find<QLineEdit>(shown.page, "sendHash");
+        hash->setText(IPFS_HASH.left(40));
+        QVERIFY(hash->styleSheet().contains(XThemeCss("negative")));
+        hash->clear();
+    });
+}
+
+/** Pictures of the page in X Coin's dark ("default") and light theme, normal and large font: set ASSET_SCREENSHOTS
+ *  (or MESSAGING_SCREENSHOTS) to a directory */
 void MessagingTests::screenshots()
 {
-    const QString dir = QString::fromLocal8Bit(qgetenv("MESSAGING_SCREENSHOTS"));
-    if (dir.isEmpty())
-        QSKIP("MESSAGING_SCREENSHOTS is not set");
-    QVERIFY(QDir().mkpath(dir));
+    if (qgetenv("ASSET_SCREENSHOTS").isEmpty() && !qgetenv("MESSAGING_SCREENSHOTS").isEmpty())
+        qputenv("ASSET_SCREENSHOTS", qgetenv("MESSAGING_SCREENSHOTS"));
+    if (qgetenv("ASSET_SCREENSHOTS").isEmpty())
+        QSKIP("ASSET_SCREENSHOTS is not set");
+    AssetTest::screenshots("messaging", [](const QString& prefix) {
+        TestPage test;
+        test.page.resize(1100, 720);
+        test.backend.list[0].time -= 400000;
+        test.backend.list[2].hash = IPFS_HASH_2;
+        test.backend.changed();
+        auto shot = [&test, &prefix](const QString& name) {
+            QTest::qWait(50);
+            QVERIFY(test.page.grab().save(prefix + name + ".png"));
+        };
+        test.page.show();
+        test.selectMessage(Entry(2, "").id());
+        shot("inbox");
 
-    const QFont font = QApplication::font();
-    for (bool fDark : {false, true}) {
-        if (fDark)
-            QApplication::setStyle(new DarkStyle);
-        darkModeEnabled = fDark;
-        for (bool fLarge : {false, true}) {
-            QFont testFont("Open Sans");
-            testFont.setPointSizeF(fLarge ? 16 : 10);
-            QApplication::setFont(testFont);
-
-            const QString prefix = QString("%1/%2-%3-").arg(dir, fDark ? "dark" : "light", fLarge ? "large" : "normal");
-            TestPage test;
-            test.page.resize(1100, 720);
-            test.backend.list[0].time -= 400000;
-            test.backend.list[2].hash = IPFS_HASH_2;
-            test.backend.changed();
-            auto shot = [&test, &prefix](const QString& name) {
-                QTest::qWait(50);
-                QVERIFY(test.page.grab().save(prefix + name + ".png"));
-            };
-            test.page.show();
-            test.selectMessage(Entry(2, "").id());
-            shot("inbox");
-
-            // The question before a gateway is opened
-            QTimer::singleShot(50, qApp, [&prefix]() {
-                for (QWidget* widget : QApplication::topLevelWidgets()) {
-                    if (widget->objectName() == "openWithGateway") {
-                        widget->grab().save(prefix + "gateway.png");
-                        widget->close();
-                    }
+        // The question before a gateway is opened
+        QTimer::singleShot(50, qApp, [&prefix]() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (widget->objectName() == "openWithGateway") {
+                    widget->grab().save(prefix + "gateway.png");
+                    widget->close();
                 }
-            });
-            test.button("buttonOpen")->click();
+            }
+        });
+        test.button("buttonOpen")->click();
 
-            test.page.showTab(1);
-            test.selectChannel("ALPHA~News");
-            QComboBox* mode = Find<QComboBox>(test.page, "notifyMode");
-            mode->setCurrentIndex(mode->findData(ChannelTableModel::NotifyChosen));
-            ChannelTableModel* model = test.page.getChannelModel();
-            model->setData(model->index(model->rowOf("ALPHA!"), ChannelTableModel::Notify), Qt::Checked, Qt::CheckStateRole);
-            shot("channels");
-            test.button("buttonScanMessages")->click();
-            test.backend.progress(37);
-            shot("channels-scan");
-            test.backend.finishScan(0);
+        test.page.showTab(1);
+        test.selectChannel("ALPHA~News");
+        QComboBox* mode = Find<QComboBox>(test.page, "notifyMode");
+        mode->setCurrentIndex(mode->findData(ChannelTableModel::NotifyChosen));
+        ChannelTableModel* model = test.page.getChannelModel();
+        model->setData(model->index(model->rowOf("ALPHA!"), ChannelTableModel::Notify), Qt::Checked, Qt::CheckStateRole);
+        shot("channels");
+        test.button("buttonScanMessages")->click();
+        test.backend.progress(37);
+        shot("channels-scan");
+        test.backend.finishScan(0);
 
-            test.page.showTab(2);
-            test.backend.fLocked = true;
-            Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH);
-            Find<QCheckBox>(test.page, "sendExpires")->setChecked(true);
-            test.backend.changed();
-            shot("send-locked");
-            test.backend.fLocked = false;
-            Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH.left(40));
-            shot("send-invalid");
-            Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH);
-            QTimer::singleShot(50, qApp, [&prefix]() {
-                for (QWidget* widget : QApplication::topLevelWidgets()) {
-                    if (widget->objectName() == "confirmMessage") {
-                        widget->grab().save(prefix + "send-confirm.png");
-                        widget->close();
-                    }
+        test.page.showTab(2);
+        test.backend.fLocked = true;
+        Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH);
+        Find<QCheckBox>(test.page, "sendExpires")->setChecked(true);
+        test.backend.changed();
+        shot("send-locked");
+        test.backend.fLocked = false;
+        Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH.left(40));
+        shot("send-invalid");
+        Find<QLineEdit>(test.page, "sendHash")->setText(IPFS_HASH);
+        QTimer::singleShot(50, qApp, [&prefix]() {
+            for (QWidget* widget : QApplication::topLevelWidgets()) {
+                if (widget->objectName() == "confirmMessage") {
+                    widget->grab().save(prefix + "send-confirm.png");
+                    widget->close();
                 }
-            });
-            test.button("buttonSend")->click();
+            }
+        });
+        test.button("buttonSend")->click();
 
-            test.page.showTab(0);
-            test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::Syncing, CoreMessagingBackend::tr("The node is still synchronizing. Messages and channels may be missing until it has finished."));
-            test.backend.changed();
-            shot("state-syncing");
-            test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::NotActive, CoreMessagingBackend::tr("Messaging is not active on this chain yet."));
-            test.backend.changed();
-            shot("state-not-active");
-            test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::Disabled, CoreMessagingBackend::tr("Messaging is switched off. Remove the option disablemessaging and restart to use it."));
-            test.backend.changed();
-            shot("state-disabled");
-            test.backend.currentStatus = AssetFeatureStatus();
-            test.backend.list.clear();
-            test.backend.subscribedList.clear();
-            test.backend.ownedList.clear();
-            test.backend.walletList.clear();
-            test.backend.changed();
-            shot("state-empty-inbox");
-            test.page.showTab(2);
-            shot("state-empty-send");
-            mode->setCurrentIndex(0);
-        }
-    }
-    darkModeEnabled = false;
-    QApplication::setFont(font);
+        test.page.showTab(0);
+        test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::Syncing, CoreMessagingBackend::tr("The node is still synchronizing. Messages and channels may be missing until it has finished."));
+        test.backend.changed();
+        shot("state-syncing");
+        test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::NotActive, CoreMessagingBackend::tr("Messaging is not active on this chain yet."));
+        test.backend.changed();
+        shot("state-not-active");
+        test.backend.currentStatus = AssetFeatureStatus(AssetFeatureStatus::Disabled, CoreMessagingBackend::tr("Messaging is switched off. Remove the option disablemessaging and restart to use it."));
+        test.backend.changed();
+        shot("state-disabled");
+        test.backend.currentStatus = AssetFeatureStatus();
+        test.backend.list.clear();
+        test.backend.subscribedList.clear();
+        test.backend.ownedList.clear();
+        test.backend.walletList.clear();
+        test.backend.changed();
+        shot("state-empty-inbox");
+        test.page.showTab(2);
+        shot("state-empty-send");
+        QComboBox* notify = Find<QComboBox>(test.page, "notifyMode");
+        notify->setCurrentIndex(0);
+    });
 }
