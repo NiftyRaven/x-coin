@@ -27,6 +27,10 @@ from test_framework.key import ECKey
 
 MAX_SIGOP_COST = 80000
 
+# Block weight limits (src/consensus/consensus.h): below the open-lottery activation height, and from it on
+MAX_BLOCK_WEIGHT_RIP2 = 8000000
+MAX_BLOCK_WEIGHT_OPEN_LOTTERY = 32000000
+
 # Fee of the small transactions here: the minimum relay fee is 0.01 per kB
 FEE = 1000000
 
@@ -429,11 +433,23 @@ class SegWitTest(RavenTestFramework):
         self.test_node.test_witness_block(block, accepted=True)
 
     def test_witness_block_size(self):
-        self.log.info("Testing witness block size limit")
-        # TODO: Test that non-witness carrying blocks can't exceed 1MB
+        """X Coin: the weight limit is not Bitcoin's 4,000,000 (MAX_BLOCK_BASE_SIZE * 4, still in the test framework).
+        A block below the open-lottery activation height may weigh MAX_BLOCK_WEIGHT_RIP2 (8,000,000), one from it on
+        MAX_BLOCK_WEIGHT_OPEN_LOTTERY (32,000,000; src/consensus/consensus.h). Check each limit to the unit of
+        weight: one over is refused, exactly at the limit connects."""
+        next_height = self.nodes[0].getblockcount() + 1
+        activation = self.nodes[0].getlotteryinfo()["activation_height"]
+        assert next_height < activation, "the RIP2 limit is checked below the open-lottery activation height"
+        self.check_witness_block_weight_limit(MAX_BLOCK_WEIGHT_RIP2)
+        self.nodes[0].generate(activation - self.nodes[0].getblockcount() - 1)
+        assert_equal(self.nodes[0].getblockcount() + 1, activation)
+        self.check_witness_block_weight_limit(MAX_BLOCK_WEIGHT_OPEN_LOTTERY)
+
+    def check_witness_block_weight_limit(self, max_weight):
+        self.log.info("Testing witness block weight limit %d" % max_weight)
+        # TODO: Test that non-witness carrying blocks can't exceed the base size limit
         # Skipping this test for now; this is covered in feature_block.py
 
-        # Test that witness-bearing blocks are limited at ceil(base + wit/4) <= 1MB.
         block = self.build_next_block()
 
         assert (len(self.utxo) > 0)
@@ -443,9 +459,14 @@ class SegWitTest(RavenTestFramework):
         # This should give us plenty of room to tweak the spending tx's
         # virtual size.
         NUM_DROPS = 200  # 201 max ops per script!
-        NUM_OUTPUTS = 50
-
+        # X Coin: stack items start at ITEM_LEN bytes and grow up to MAX_SCRIPT_ELEMENT_SIZE (520); both lengths
+        # take a 3-byte size prefix, so each byte added is one unit of weight. The number of inputs is picked to
+        # start a little under the limit (32,000,000 needs about 265 of them).
+        ITEM_LEN = 300
+        MAX_ITEM_LEN = 520
         witness_program = CScript([OP_2DROP] * NUM_DROPS + [OP_TRUE])
+        NUM_OUTPUTS = max_weight // (2 * NUM_DROPS * (ITEM_LEN + 3) + len(witness_program) + 50) - 1
+
         witness_hash = uint256_from_str(sha256(witness_program))
         scriptPubKey = CScript([OP_0, ser_uint256(witness_hash)])
 
@@ -467,25 +488,31 @@ class SegWitTest(RavenTestFramework):
         child_tx.vout = [CTxOut(value - 100000, CScript([OP_TRUE]))]
         for i in range(NUM_OUTPUTS):
             child_tx.wit.vtxinwit.append(CTxInWitness())
-            child_tx.wit.vtxinwit[-1].scriptWitness.stack = [b'a' * 195] * (2 * NUM_DROPS) + [witness_program]
         child_tx.rehash()
+        # X Coin: price the lottery coinbase before the witnesses go in. getlotterycoinbase takes the block without
+        # witnesses, and a 32 MB block as hex would not fit in an RPC request anyway; witnesses don't change fees.
         self.update_witness_block_with_transactions(block, [parent_tx, child_tx])
+        for i in range(NUM_OUTPUTS):
+            block.vtx[-1].wit.vtxinwit[i].scriptWitness.stack = [b'a' * ITEM_LEN] * (2 * NUM_DROPS) + [witness_program]
 
-        vsize = get_virtual_size(block)
-        additional_bytes = (MAX_BLOCK_BASE_SIZE - vsize) * 4
+        def weight(b):
+            return 3 * len(b.serialize()) + len(b.serialize(with_witness=True))
+
+        add_witness_commitment(block)
+        additional_bytes = max_weight + 1 - weight(block)
+        assert 0 < additional_bytes <= NUM_OUTPUTS * 2 * NUM_DROPS * (MAX_ITEM_LEN - ITEM_LEN), additional_bytes
         i = 0
         while additional_bytes > 0:
-            # Add some more bytes to each input until we hit MAX_BLOCK_BASE_SIZE+1
-            extra_bytes = min(additional_bytes + 1, 55)
-            block.vtx[-1].wit.vtxinwit[int(i / (2 * NUM_DROPS))].scriptWitness.stack[i % (2 * NUM_DROPS)] = b'a' * (195 + extra_bytes)
+            # Add some more bytes to each stack item until the block weighs max_weight + 1
+            extra_bytes = min(additional_bytes, MAX_ITEM_LEN - ITEM_LEN)
+            block.vtx[-1].wit.vtxinwit[i // (2 * NUM_DROPS)].scriptWitness.stack[i % (2 * NUM_DROPS)] = b'a' * (ITEM_LEN + extra_bytes)
             additional_bytes -= extra_bytes
             i += 1
 
-        block.vtx[0].vout.pop()  # Remove old commitment
-        add_witness_commitment(block)
+        add_witness_commitment(block)  # replaces the old commitment
         block.solve()
-        vsize = get_virtual_size(block)
-        assert_equal(vsize, MAX_BLOCK_BASE_SIZE + 1)
+        assert_equal(weight(block), max_weight + 1)
+        assert_equal(get_virtual_size(block), max_weight // 4 + 1)
         # Make sure that our test case would exceed the old max-network-message
         # limit
         assert (len(block.serialize(True)) > 2 * 1024 * 1024)
@@ -494,11 +521,11 @@ class SegWitTest(RavenTestFramework):
 
         # Now resize the second transaction to make the block fit.
         cur_length = len(block.vtx[-1].wit.vtxinwit[0].scriptWitness.stack[0])
+        assert cur_length > ITEM_LEN
         block.vtx[-1].wit.vtxinwit[0].scriptWitness.stack[0] = b'a' * (cur_length - 1)
-        block.vtx[0].vout.pop()
         add_witness_commitment(block)
         block.solve()
-        assert (get_virtual_size(block) == MAX_BLOCK_BASE_SIZE)
+        assert_equal(weight(block), max_weight)
 
         self.test_node.test_witness_block(block, accepted=True)
 
