@@ -11,6 +11,7 @@
 #include "clientmodel.h"
 #include "coincontroldialog.h"
 #include "walletview.h"
+#include "corepsbtbackend.h"
 #include "guiutil.h"
 #include "optionsmodel.h"
 #include "platformstyle.h"
@@ -66,6 +67,13 @@ SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *p
 
     connect(ui->addButton, SIGNAL(clicked()), this, SLOT(addEntry()));
     connect(ui->clearButton, SIGNAL(clicked()), this, SLOT(clear()));
+
+    createUnsignedButton = new QPushButton(tr("Create u&nsigned"), this);
+    createUnsignedButton->setObjectName("createUnsignedButton");
+    createUnsignedButton->setAccessibleDescription(createUnsignedButton->toolTip());
+    createUnsignedButton->setAutoDefault(false);
+    ui->horizontalLayout->insertWidget(ui->horizontalLayout->indexOf(ui->sendButton) + 1, createUnsignedButton);
+    connect(createUnsignedButton, SIGNAL(clicked()), this, SLOT(createUnsignedClicked()));
 
     // Coin Control
     connect(ui->pushButtonCoinControl, SIGNAL(clicked()), this, SLOT(coinControlButtonClicked()));
@@ -487,6 +495,55 @@ void SendCoinsDialog::on_sendButton_clicked()
         }
     }
     fNewRecipientAllowed = true;
+}
+
+void SendCoinsDialog::createUnsignedClicked()
+{
+    if (!model || !model->getOptionsModel())
+        return;
+
+    QList<PsbtRecipient> recipients;
+    bool valid = true;
+    for (int i = 0; i < ui->entries->count(); ++i) {
+        SendCoinsEntry *entry = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(i)->widget());
+        if (!entry)
+            continue;
+        if (!entry->validate()) {
+            valid = false;
+            continue;
+        }
+        const SendCoinsRecipient value = entry->getValue();
+        PsbtRecipient recipient;
+        recipient.address = value.address;
+        recipient.amount = value.amount;
+        recipient.fSubtractFee = value.fSubtractFeeFromAmount;
+        recipients << recipient;
+    }
+    if (!valid || recipients.isEmpty())
+        return;
+
+    PsbtFunding funding;
+    if (model->getOptionsModel()->getCoinControlFeatures()) {
+        std::vector<COutPoint> selected;
+        CoinControlDialog::coinControl->ListSelected(selected);
+        for (const COutPoint& outpoint : selected)
+            funding.inputs << QString::fromStdString(outpoint.hash.GetHex()) + ":" + QString::number(outpoint.n);
+        if (IsValidDestination(CoinControlDialog::coinControl->destChange))
+            funding.changeAddress = QString::fromStdString(EncodeDestination(CoinControlDialog::coinControl->destChange));
+    }
+    if (ui->radioCustomFee->isChecked())
+        funding.feeRate = ui->customFee->value();
+    else
+        funding.confTarget = getConfTargetForIndex(ui->confTargetSelector->currentIndex());
+
+    CorePsbtBackend backend(CoreCallerFor(model->getWallet()));
+    QString psbt, error;
+    qint64 fee = 0;
+    if (!backend.create(recipients, funding, psbt, fee, error)) {
+        Q_EMIT message(tr("Create unsigned"), tr("The transaction can't be made: %1").arg(error), CClientUIInterface::MSG_ERROR);
+        return;
+    }
+    OpenPsbtDialog(platformStyle, model, this, psbt);
 }
 
 void SendCoinsDialog::clear()

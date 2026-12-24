@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "walletview.h"
+#include "corepsbtbackend.h"
 
 #include "addressbookpage.h"
 #include "askpassphrasedialog.h"
@@ -649,3 +650,8 @@ QString WalletView::callRpc(const QString& method, const QStringList& args) cons
     return QString::fromStdString(result);
 }
 /** XCOIN END */
+
+void WalletView::showPsbtDialog(const QString& psbt)
+{
+    OpenPsbtDialog(platformStyle, walletModel, this, psbt);
+}
