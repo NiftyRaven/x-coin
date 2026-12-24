@@ -325,14 +325,18 @@ class OffersTest(RavenTestFramework):
         n0, n1, n2 = self.nodes
         n1.issue("TOKEN", 10)
         self.mine()
-        assert_raises_rpc_error(-4, "TOKEN! is an owner token: whoever takes the offer can reissue TOKEN and create its sub-assets and unique assets",
+        # TOKEN is a root here (X Coin's identity roots come from Sign in with X; see wallet_offers_owner.py)
+        root_text = ("TOKEN is an identity root and can't be reissued. Creating TOKEN's sub-assets and unique assets needs this token, "
+                     "so TOKEN's X account can't create any while someone else holds it; X Coin wallets let the holder do that only "
+                     "when signed in with TOKEN's X account (a wallet rule, not a network rule)")
+        assert_raises_rpc_error(-4, "TOKEN! is an owner token: " + root_text + ". Set allow_owner_token to offer it anyway",
                                 n1.createoffer, {"asset": "TOKEN!", "quantity": 1}, {"coins": 100})
         made = n1.createoffer({"asset": "TOKEN!", "quantity": 1}, {"coins": 100}, {"allow_owner_token": True})
         assert any("owner token" in w for w in made["warnings"])
         self.mine()
         d = n0.decodeoffer(made["offer"])
         assert_equal(d["give"]["kind"], "owner token")
-        assert "the offer gives away the owner token TOKEN!: whoever takes it can reissue TOKEN and create its sub-assets and unique assets" in d["warnings"]
+        assert "the offer gives away the owner token TOKEN!: " + root_text in d["warnings"]
         # X Coin has no token-controlled addresses in this branch: the texts don't mention them
         assert not any("token-controlled" in w for w in made["warnings"] + d["warnings"])
         n1.canceloffer(made["offer"])

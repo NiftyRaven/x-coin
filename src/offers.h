@@ -83,6 +83,9 @@ bool IsOfferNameOwnerToken(const std::string& asset, std::string& strName);
 //! The warnings for a name's owner token on the side that gives it away and on the side that receives it
 std::string OfferNameGiveWarning(const std::string& asset, const std::string& strName);
 std::string OfferNameWantWarning(const std::string& asset, const std::string& strName);
+//! What holding an owner token (ROOT!, ROOT/SUB!) lets one do on X Coin, for createoffer's refusal and decodeoffer's
+//! warning. Reads whether the asset is still reissuable; takes cs_main
+std::string OfferOwnerTokenText(const std::string& token);
 
 //! Whether an asset output may have a script hash base (an HTLC holds assets that way) on this chain now; may take cs_main
 bool OfferAssetsOnScriptHash();

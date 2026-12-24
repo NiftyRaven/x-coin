@@ -213,6 +213,28 @@ std::string OfferNameWantWarning(const std::string& asset, const std::string& st
     return strprintf("%s is the owner token of the name %s: it points to you once the trade confirms; set a new record afterwards if you want one.", asset, strName);
 }
 
+std::string OfferOwnerTokenText(const std::string& token)
+{
+    const std::string asset = token.substr(0, token.size() - 1);
+    const std::string root = asset.substr(0, asset.find('/'));
+    // Creating sub-assets and unique assets spends the owner token of the parent (network rule); X Coin wallets also
+    // build them only under the signed-in X account's own identity root (RequireIssueUnderOwnMain, wallet/RPC only)
+    const std::string create = strprintf("X Coin wallets let the holder do that only when signed in with %s's X account (a wallet rule, not a network rule)", root);
+    if (asset == root)
+        return strprintf("%s is an identity root and can't be reissued. Creating %s's sub-assets and unique assets needs this token, "
+                         "so %s's X account can't create any while someone else holds it; %s", asset, asset, asset, create);
+    bool fReissuable = true;
+    {
+        LOCK(cs_main);
+        CNewAsset meta;
+        if (passets && passets->GetAssetMetaDataIfExists(asset, meta))
+            fReissuable = meta.nReissuable != 0;
+    }
+    return strprintf("%s; creating %s's sub-assets and unique assets needs it too, and %s",
+                     fReissuable ? strprintf("whoever holds it can reissue %s", asset) : strprintf("%s can't be reissued any more", asset),
+                     asset, create);
+}
+
 std::string OfferAssetKind(const std::string& name)
 {
     AssetType type;
@@ -508,8 +530,7 @@ void CheckOffer(OfferInfo& info)
             info.errors.push_back(strprintf("the maker's address is frozen for %s", info.want.asset));
     }
     if (info.give.fAsset && IsAssetNameAnOwner(info.give.asset))
-        info.warnings.push_back(strprintf("the offer gives away the owner token %s: whoever takes it can reissue %s and create its sub-assets and unique assets",
-                                          info.give.asset, info.give.asset.substr(0, info.give.asset.size() - 1)));
+        info.warnings.push_back(strprintf("the offer gives away the owner token %s: %s", info.give.asset, OfferOwnerTokenText(info.give.asset)));
     if (info.want.fAsset && IsAssetNameAnOwner(info.want.asset))
         info.warnings.push_back(strprintf("the offer asks for the owner token %s", info.want.asset));
     std::string strNameOf;
