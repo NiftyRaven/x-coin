@@ -9,6 +9,10 @@
 #include "paymentrequestdata.h"
 
 #include "amount.h"
+#include "base58.h"
+#include "chainparams.h"
+#include "chainparamsbase.h"
+#include "pubkey.h"
 #include "random.h"
 #include "script/script.h"
 #include "script/standard.h"
@@ -20,6 +24,9 @@
 
 #include <QFileOpenEvent>
 #include <QTemporaryFile>
+
+#include <string>
+#include <vector>
 
 X509 *parse_b64der_cert(const char* cert_data)
 {
@@ -204,6 +211,72 @@ void PaymentServerTests::paymentServerTests()
     }
 
     delete server;
+}
+
+namespace {
+
+// Run PaymentServer::ipcParseCommandLine on "xcoin-qt <flags> <uri>" with
+// those flags as the only arguments, as the GUI does at start.
+QString ChainAfterCommandLine(const std::vector<std::string>& flags, const QString& uri)
+{
+    const std::string datadir = gArgs.GetArg("-datadir", "");
+    std::vector<std::string> words{"xcoin-qt"};
+    words.insert(words.end(), flags.begin(), flags.end());
+    std::vector<const char*> parse;
+    for (const std::string& w : words)
+        parse.push_back(w.c_str());
+    gArgs.ParseParameters(parse.size(), parse.data());
+    SelectParams(ChainNameFromCommandLine());
+
+    const QByteArray uriBytes = uri.toUtf8();
+    words.push_back(uriBytes.constData());
+    std::vector<char*> argv;
+    for (std::string& w : words)
+        argv.push_back(&w[0]);
+    PaymentServer::ipcParseCommandLine(argv.size(), argv.data());
+    const QString chain = QString::fromStdString(GetParams().NetworkIDString());
+
+    const char* none[] = {"xcoin-qt"};
+    gArgs.ParseParameters(1, none);
+    if (!datadir.empty())
+        gArgs.ForceSetArg("-datadir", datadir);
+    return chain;
+}
+
+QString UriFor(const std::string& chain)
+{
+    SelectParams(chain);
+    const CKeyID key(uint160(std::vector<unsigned char>(20, 0x5a)));
+    return QStringLiteral("xcoin:") + QString::fromStdString(EncodeDestination(key)) + QStringLiteral("?amount=1");
+}
+
+} // namespace
+
+void PaymentServerTests::uriKeepsChosenChain()
+{
+    const QString regtestUri = UriFor(CBaseChainParams::REGTEST);
+    const QString testnetUri = UriFor(CBaseChainParams::TESTNET);
+    const QString mainUri = UriFor(CBaseChainParams::MAIN);
+    // Regtest and testnet share their address prefixes.
+    QCOMPARE(regtestUri, testnetUri);
+    QVERIFY(regtestUri != mainUri);
+
+    // An explicit chain is kept, whatever chain the URI's address is from.
+    QCOMPARE(ChainAfterCommandLine({"-regtest"}, regtestUri), QStringLiteral("regtest"));
+    QCOMPARE(ChainAfterCommandLine({"-regtest"}, mainUri), QStringLiteral("regtest"));
+    QCOMPARE(ChainAfterCommandLine({"-testnet"}, mainUri), QStringLiteral("test"));
+    QCOMPARE(ChainAfterCommandLine({"-testnet=0"}, testnetUri), QStringLiteral("main"));
+
+    // With no chain chosen, the URI still picks it, as before.
+    QCOMPARE(ChainAfterCommandLine({}, testnetUri), QStringLiteral("test"));
+    QCOMPARE(ChainAfterCommandLine({}, mainUri), QStringLiteral("main"));
+
+    // Hand the saved URIs to a server so they don't reach later tests.
+    SelectParams(CBaseChainParams::MAIN);
+    OptionsModel optionsModel;
+    PaymentServer server(nullptr, false);
+    server.setOptionsModel(&optionsModel);
+    server.uiReady();
 }
 
 void RecipientCatcher::getRecipient(const SendCoinsRecipient& r)
