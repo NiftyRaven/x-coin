@@ -32,6 +32,8 @@ class XRewardShare;
 class XRewardDividend;
 class XNodePage;
 class XSwap;
+class CoreTradeBackend;
+class TradePage;
 
 QT_BEGIN_NAMESPACE
 class QModelIndex;
@@ -104,6 +106,8 @@ private:
     XRewardDividend *xRewardDividend;
     XNodePage *xNodePage;
     XSwap *xSwap;
+    CoreTradeBackend *tradeBackend;
+    TradePage *tradePage;
     /** XCOIN END */
 
 public Q_SLOTS:
@@ -168,6 +172,8 @@ public Q_SLOTS:
     void gotoAssetDividendPage();
     void gotoMyNodePage();
     void gotoSwapPage();
+    /** Switch to the Trade page (offers and HTLC swaps) */
+    void gotoTradePage();
 
     /** XCOIN END */
 

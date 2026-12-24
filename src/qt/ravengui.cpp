@@ -451,6 +451,13 @@ void RavenGUI::createActions()
     swapAction->setFont(font);
     tabGroup->addAction(swapAction);
 
+    tradeAction = new QAction(tr("Tra&de"), this);
+    tradeAction->setStatusTip(tr("Offers and HTLC swaps of assets, without anybody in the middle"));
+    tradeAction->setCheckable(true);
+    tradeAction->setShortcut(QKeySequence(Qt::ALT + Qt::SHIFT + Qt::Key_T));
+    tradeAction->setFont(font);
+    tabGroup->addAction(tradeAction);
+
     /** XCOIN END */
 
 #ifdef ENABLE_WALLET
@@ -484,6 +491,8 @@ void RavenGUI::createActions()
     connect(myNodeAction, SIGNAL(triggered()), this, SLOT(gotoMyNodePage()));
     connect(swapAction, SIGNAL(triggered()), this, SLOT(showNormalIfMinimized()));
     connect(swapAction, SIGNAL(triggered()), this, SLOT(gotoSwapPage()));
+    connect(tradeAction, SIGNAL(triggered()), this, SLOT(showNormalIfMinimized()));
+    connect(tradeAction, SIGNAL(triggered()), this, SLOT(gotoTradePage()));
     // TODO add messaging actions to go to messaging page when clicked
     // TODO add voting actions to go to voting page when clicked
 #endif // ENABLE_WALLET
@@ -651,6 +660,7 @@ void RavenGUI::createMenuBar()
         addAdv(tr("Asset &dividends"), SLOT(gotoAssetDividendPage()));
         addAdv(tr("&My node"), SLOT(gotoMyNodePage()));
         addAdv(tr("Mar&ket"), SLOT(gotoSwapPage()));
+        addAdv(tr("Tra&de (offers and HTLC swaps)"), SLOT(gotoTradePage()));
         advanced->addSeparator();
         addAdv(tr("&RPC console"), SLOT(showDebugWindow()));
         addAdv(tr("&Wallet repair"), SLOT(showWalletRepair()));
@@ -771,6 +781,7 @@ void RavenGUI::createToolBars()
         addNavLeaf(assets, tr("Transfer"), "transfer");
         addNavLeaf(assets, tr("Manage"), "manage");
         addNavLeaf(assets, tr("Market"), "swap");
+        addNavLeaf(assets, tr("Trade"), "trade");
         assets->setExpanded(true);
 
         QTreeWidgetItem* rewards = new QTreeWidgetItem(navTree, QStringList() << tr("REWARDS"));
@@ -971,6 +982,8 @@ void RavenGUI::gotoNavId(const QString& id)
         gotoMyNodePage();
     else if (id == QLatin1String("swap"))
         gotoSwapPage();
+    else if (id == QLatin1String("trade"))
+        gotoTradePage();
     else if (id == QLatin1String("balances"))
         gotoBalancesPage();
     else if (id == QLatin1String("rpc"))
@@ -1119,6 +1132,8 @@ void RavenGUI::setWalletActionsEnabled(bool enabled)
         myNodeAction->setEnabled(enabled);
     if (swapAction)
         swapAction->setEnabled(enabled);
+    if (tradeAction)
+        tradeAction->setEnabled(enabled);
     /** XCOIN END */
 }
 
@@ -1348,6 +1363,14 @@ void RavenGUI::gotoSwapPage()
         swapAction->setChecked(true);
     selectNav("swap");
     if (walletFrame) walletFrame->gotoSwapPage();
+}
+
+void RavenGUI::gotoTradePage()
+{
+    if (tradeAction)
+        tradeAction->setChecked(true);
+    selectNav("trade");
+    if (walletFrame) walletFrame->gotoTradePage();
 }
 /** XCOIN END */
 #endif // ENABLE_WALLET

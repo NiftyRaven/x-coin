@@ -20,6 +20,7 @@
 #include "paymentservertests.h"
 #include "wallettests.h"
 #include "assetareatests.h"
+#include "tradetests.h"
 #endif
 
 #include <QApplication>
@@ -132,6 +133,10 @@ int main(int argc, char *argv[])
     }
     AssetAreaTests test6;
     if (QTest::qExec(&test6) != 0) {
+        fInvalid = true;
+    }
+    TradeTests tradeTests;
+    if (QTest::qExec(&tradeTests) != 0) {
         fInvalid = true;
     }
 #endif

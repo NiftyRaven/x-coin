@@ -33,6 +33,8 @@
 #include "xrewarddividend.h"
 #include "xnodepage.h"
 #include "xswap.h"
+#include "coretradebackend.h"
+#include "tradepage.h"
 #include "rpcconsole.h"
 #include <validation.h>
 #include <univalue.h>
@@ -94,6 +96,9 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, QWidget *parent):
     xRewardDividend = new XRewardDividend(this);
     xNodePage = new XNodePage(this);
     xSwap = new XSwap(this);
+    tradeBackend = new CoreTradeBackend(this);
+    tradePage = new TradePage(platformStyle);
+    tradePage->setBackend(tradeBackend);
 
     usedSendingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::SendingTab, this);
     usedReceivingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::ReceivingTab, this);
@@ -115,6 +120,7 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, QWidget *parent):
     addWidget(xRewardDividend);
     addWidget(xNodePage);
     addWidget(xSwap);
+    addWidget(tradePage);
     /** XCOIN END */
 
     // Clicking on a transaction on the overview pre-selects the transaction on the transaction history page
@@ -204,6 +210,7 @@ void WalletView::setClientModel(ClientModel *_clientModel)
     overviewPage->setClientModel(_clientModel);
     sendCoinsPage->setClientModel(_clientModel);
     xHome->setClientModel(_clientModel);
+    tradeBackend->setClientModel(_clientModel);
     if (xNodePage)
         xNodePage->setClientModel(_clientModel);
 }
@@ -222,6 +229,7 @@ void WalletView::setWalletModel(WalletModel *_walletModel)
     xSend->setWalletModel(_walletModel);
     if (xSwap)
         xSwap->setWalletModel(_walletModel);
+    tradeBackend->setWalletModel(_walletModel);
     usedReceivingAddressesPage->setModel(_walletModel ? _walletModel->getAddressTableModel() : nullptr);
     usedSendingAddressesPage->setModel(_walletModel ? _walletModel->getAddressTableModel() : nullptr);
 
@@ -563,6 +571,11 @@ void WalletView::gotoSwapPage()
     if (xSwap)
         xSwap->refresh();
     setCurrentWidget(xSwap);
+}
+
+void WalletView::gotoTradePage()
+{
+    setCurrentWidget(tradePage);
 }
 
 static QString wrapRpcError(const std::string& message)
