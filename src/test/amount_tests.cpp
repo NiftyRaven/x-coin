@@ -111,7 +111,7 @@ BOOST_FIXTURE_TEST_SUITE(amount_tests, BasicTestingSetup)
 
         CFeeRate feeRate;
         feeRate = CFeeRate(1);
-        BOOST_CHECK_EQUAL(feeRate.ToString(), "0.00000001 RVN/kB");
+        BOOST_CHECK_EQUAL(feeRate.ToString(), "0.00000001 " + CURRENCY_UNIT + "/kB");
     }
 
 BOOST_AUTO_TEST_SUITE_END()

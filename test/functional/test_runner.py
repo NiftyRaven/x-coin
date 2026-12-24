@@ -382,6 +382,10 @@ def run_tests(test_list, src_dir, build_dir, exeext, tmpdir, use_term_control, j
     if os.path.isdir(cache_dir):
         print("%sWARNING!%s There is a cache directory here: %s. If tests fail unexpectedly, try deleting the cache directory." % (BOLD[1], BOLD[0], cache_dir))
 
+    # Many tests make blocks: without this program they would fail in their network threads, after a timeout
+    if not os.path.isfile(build_dir + '/src/test/test_raven_hash' + exeext):
+        print("%sWARNING!%s src/test/test_raven_hash is missing, tests that make blocks will fail" % (BOLD[1], BOLD[0]))
+
     #Set env vars
     if "XCOIND" not in os.environ:
         os.environ["XCOIND"] = build_dir + '/src/xcoind' + exeext
