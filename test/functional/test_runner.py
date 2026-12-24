@@ -132,6 +132,7 @@ BASE_SCRIPTS= [
     'rpc_txoutproof.py',
     'feature_reindex.py',
     'rpc_decodescript.py',
+    'rpc_json_booleans.py',
     'wallet_keypool.py',
     'rpc_setban.py',
     'wallet_listsinceblock.py',
