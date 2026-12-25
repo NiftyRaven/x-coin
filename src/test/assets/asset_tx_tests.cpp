@@ -13,6 +13,7 @@
 #include <base58.h>
 #include <consensus/validation.h>
 #include <consensus/tx_verify.h>
+#include <txmempool.h>
 #include <validation.h>
 #ifdef ENABLE_WALLET
 #include <wallet/db.h>
@@ -419,6 +420,109 @@ BOOST_FIXTURE_TEST_SUITE(asset_tx_tests, BasicTestingSetup)
         // While only outputs only contain 900 Assets being sent to a destination
         // This should fail because 100 of each Asset isn't being sent to a destination (Trying to burn 100 Assets each)
         BOOST_CHECK_MESSAGE(!Consensus::CheckTxAssets(tx2, state, coins, nullptr, false, vReissueAssets, true), "CheckTxAssets should have failed");
+    }
+
+    BOOST_AUTO_TEST_CASE(asset_tx_duplicate_issue_mempool_dos_test)
+    {
+        BOOST_TEST_MESSAGE("Running Asset TX Duplicate Issue Mempool DoS Test");
+
+        SelectParams(CBaseChainParams::MAIN);
+
+        CAssetsCache* previousPassets = passets;
+        passets = new CAssetsCache();
+        CAssetsCache assetCache;
+
+        const std::string assetName = "DUPLICATEASSET";
+        CNewAsset asset(assetName, CAmount(100 * COIN), 8, 1, 0, "");
+        uint256 assetHash = uint256S("BF50CB9A63BE0019171456252989A459A7D0A5F494735278290079D22AB704A2");
+        BOOST_CHECK(assetCache.AddNewAsset(asset, GetParams().GlobalBurnAddress(), 0, assetHash));
+
+        CScript dest = GetScriptForDestination(DecodeDestination(GetParams().GlobalBurnAddress()));
+        CScript ownerScript = dest;
+        asset.ConstructOwnerTransaction(ownerScript);
+        CScript issueScript = dest;
+        asset.ConstructTransaction(issueScript);
+
+        CTxOut dummyOut;
+        dummyOut.nValue = 1 * COIN;
+        dummyOut.scriptPubKey = dest;
+
+        CTxOut ownerOut;
+        ownerOut.nValue = 0;
+        ownerOut.scriptPubKey = ownerScript;
+
+        CTxOut issueOut;
+        issueOut.nValue = 0;
+        issueOut.scriptPubKey = issueScript;
+
+        CCoinsView view;
+        CCoinsViewCache coins(&view);
+        COutPoint outpoint(assetHash, 1);
+        coins.AddCoin(outpoint, Coin(dummyOut, 10, 0), true);
+
+        CMutableTransaction mutTx;
+        mutTx.vin.emplace_back(CTxIn(outpoint));
+        mutTx.vout.emplace_back(dummyOut);
+        mutTx.vout.emplace_back(ownerOut);
+        mutTx.vout.emplace_back(issueOut);
+        CTransaction tx(mutTx);
+        BOOST_CHECK(tx.IsNewAsset());
+
+        std::vector<std::pair<std::string, uint256>> vReissueAssets;
+
+        CValidationState mempoolState;
+        BOOST_CHECK(!Consensus::CheckTxAssets(tx, mempoolState, coins, &assetCache, true, vReissueAssets, true));
+        int nDoS = 0;
+        BOOST_CHECK(mempoolState.IsInvalid(nDoS));
+        BOOST_CHECK_EQUAL(nDoS, 0);
+        BOOST_CHECK_EQUAL(mempoolState.GetRejectCode(), REJECT_DUPLICATE);
+
+        CValidationState blockState;
+        BOOST_CHECK(!Consensus::CheckTxAssets(tx, blockState, coins, &assetCache, false, vReissueAssets, true));
+        nDoS = 0;
+        BOOST_CHECK(blockState.IsInvalid(nDoS));
+        BOOST_CHECK_EQUAL(nDoS, 100);
+        BOOST_CHECK_EQUAL(blockState.GetRejectCode(), REJECT_INVALID);
+
+        const std::string mempoolName = "MEMPOOLASSET";
+        CNewAsset mempoolAsset(mempoolName, CAmount(100 * COIN), 8, 1, 0, "");
+        CScript mempoolOwnerScript = dest;
+        mempoolAsset.ConstructOwnerTransaction(mempoolOwnerScript);
+        CScript mempoolIssueScript = dest;
+        mempoolAsset.ConstructTransaction(mempoolIssueScript);
+
+        CMutableTransaction mempoolMutTx;
+        mempoolMutTx.vin.emplace_back(CTxIn(outpoint));
+        mempoolMutTx.vout.emplace_back(dummyOut);
+        CTxOut mempoolOwnerOut;
+        mempoolOwnerOut.nValue = 0;
+        mempoolOwnerOut.scriptPubKey = mempoolOwnerScript;
+        CTxOut mempoolIssueOut;
+        mempoolIssueOut.nValue = 0;
+        mempoolIssueOut.scriptPubKey = mempoolIssueScript;
+        mempoolMutTx.vout.emplace_back(mempoolOwnerOut);
+        mempoolMutTx.vout.emplace_back(mempoolIssueOut);
+        CTransaction mempoolTx(mempoolMutTx);
+
+        {
+            LOCK(mempool.cs);
+            mempool.mapAssetToHash[mempoolName] = mempoolTx.GetHash();
+        }
+
+        CValidationState mempoolDupState;
+        BOOST_CHECK(!Consensus::CheckTxAssets(mempoolTx, mempoolDupState, coins, &assetCache, true, vReissueAssets, true));
+        nDoS = 0;
+        BOOST_CHECK(mempoolDupState.IsInvalid(nDoS));
+        BOOST_CHECK_EQUAL(nDoS, 0);
+        BOOST_CHECK_EQUAL(mempoolDupState.GetRejectCode(), REJECT_DUPLICATE);
+
+        {
+            LOCK(mempool.cs);
+            mempool.mapAssetToHash.erase(mempoolName);
+        }
+
+        delete passets;
+        passets = previousPassets;
     }
 
     BOOST_AUTO_TEST_CASE(asset_tx_issue_units_test)
