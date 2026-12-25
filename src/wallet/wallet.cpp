@@ -2426,6 +2426,10 @@ void CWallet::AvailableCoinsAll(std::vector<COutput>& vCoins, std::map<std::stri
 
                 std::string address;
 
+                // Assets at watched addresses are for callers that ask for watch-only coins
+                if (isAssetScript && !(mine & ISMINE_SPENDABLE) && !(coinControl && coinControl->fAllowWatchOnly))
+                    continue;
+
                 // Looking for Asset Tx OutPoints Only
                 if (fGetAssets && AreAssetsDeployed() && isAssetScript) {
 

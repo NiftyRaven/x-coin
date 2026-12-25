@@ -901,9 +901,9 @@ void safe_advance(Iter& curr, const Iter& end, Incr n)
 #ifdef ENABLE_WALLET
 UniValue listmyassets(const JSONRPCRequest &request)
 {
-    if (request.fHelp || !AreAssetsDeployed() || request.params.size() > 5)
+    if (request.fHelp || !AreAssetsDeployed() || request.params.size() > 6)
         throw std::runtime_error(
-                "listmyassets \"( asset )\" ( verbose ) ( count ) ( start ) (confs) \n"
+                "listmyassets \"( asset )\" ( verbose ) ( count ) ( start ) (confs) ( include_watchonly )\n"
                 + AssetActivationWarning() +
                 "\nReturns a list of all asset that are owned by this wallet\n"
 
@@ -913,6 +913,7 @@ UniValue listmyassets(const JSONRPCRequest &request)
                 "3. \"count\"                    (integer, optional, default=ALL) truncates results to include only the first _count_ assets found\n"
                 "4. \"start\"                    (integer, optional, default=0) results skip over the first _start_ assets found (if negative it skips back from the end)\n"
                 "5. \"confs\"                    (integet, optional, default=0) results are skipped if they don't have this number of confirmations\n"
+                "6. \"include_watchonly\"        (boolean, optional, default=false) also assets at addresses that are only watched\n"
 
                 "\nResult (verbose=false):\n"
                 "{\n"
@@ -931,6 +932,7 @@ UniValue listmyassets(const JSONRPCRequest &request)
                 "            \"txid\": txid,\n"
                 "            \"vout\": vout,\n"
                 "            \"amount\": amount\n"
+                "            \"spendable\": true|false   (only with include_watchonly) whether this wallet has the keys\n"
                 "          }\n"
                 "          {...}, {...}\n"
                 "        ]\n"
@@ -954,50 +956,54 @@ UniValue listmyassets(const JSONRPCRequest &request)
     LOCK2(cs_main, pwallet->cs_wallet);
 
     std::string filter = "*";
-    if (request.params.size() > 0)
+    if (request.params.size() > 0 && !request.params[0].isNull())
         filter = request.params[0].get_str();
 
     if (filter == "")
         filter = "*";
 
     bool verbose = false;
-    if (request.params.size() > 1)
+    if (request.params.size() > 1 && !request.params[1].isNull())
         verbose = request.params[1].get_bool();
 
     size_t count = INT_MAX;
-    if (request.params.size() > 2) {
+    if (request.params.size() > 2 && !request.params[2].isNull()) {
         if (request.params[2].get_int() < 1)
             throw JSONRPCError(RPC_INVALID_PARAMETER, "count must be greater than 1.");
         count = request.params[2].get_int();
     }
 
     long start = 0;
-    if (request.params.size() > 3) {
+    if (request.params.size() > 3 && !request.params[3].isNull()) {
         start = request.params[3].get_int();
     }
 
     int confs = 0;
-    if (request.params.size() > 4) {
+    if (request.params.size() > 4 && !request.params[4].isNull()) {
         confs = request.params[4].get_int();
     }
+
+    bool fWatchOnly = false;
+    if (request.params.size() > 5 && !request.params[5].isNull())
+        fWatchOnly = request.params[5].get_bool();
 
     // retrieve balances
     std::map<std::string, CAmount> balances;
     std::map<std::string, std::vector<COutput> > outputs;
     if (filter == "*") {
-        if (!GetAllMyAssetBalances(outputs, balances, confs))
+        if (!GetAllMyAssetBalances(outputs, balances, confs, "", fWatchOnly))
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't get asset balances. For all assets");
     }
     else if (filter.back() == '*') {
         std::vector<std::string> assetNames;
         filter.pop_back();
-        if (!GetAllMyAssetBalances(outputs, balances, confs, filter))
+        if (!GetAllMyAssetBalances(outputs, balances, confs, filter, fWatchOnly))
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't get asset balances. For all assets");
     }
     else {
         if (!IsAssetNameValid(filter))
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid asset name.");
-        if (!GetAllMyAssetBalances(outputs, balances, confs, filter))
+        if (!GetAllMyAssetBalances(outputs, balances, confs, filter, fWatchOnly))
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't get asset balances. For all assets");
     }
 
@@ -1058,6 +1064,8 @@ UniValue listmyassets(const JSONRPCRequest &request)
                     txAmount = OWNER_ASSET_AMOUNT;
                 }
                 tempOut.push_back(Pair("amount", UnitValueFromAmount(txAmount, bal->first)));
+                if (fWatchOnly)
+                    tempOut.push_back(Pair("spendable", (pwallet->IsMine(txOut) & ISMINE_SPENDABLE) != ISMINE_NO));
                 //
                 //
 
@@ -3183,7 +3191,7 @@ static const CRPCCommand commands[] =
     { "assets",   "issue",                      &issue,                      {"asset_name","qty","to_address","change_address","units","reissuable","has_ipfs","ipfs_hash"} },
     { "assets",   "issueunique",                &issueunique,                {"root_name", "asset_tags", "ipfs_hashes", "to_address", "change_address"}},
     { "assets",   "linkxaccount",               &linkxaccount,               {"xaccount", "to_address"}},
-    { "assets",   "listmyassets",               &listmyassets,               {"asset", "verbose", "count", "start", "confs"}},
+    { "assets",   "listmyassets",               &listmyassets,               {"asset", "verbose", "count", "start", "confs", "include_watchonly"}},
 #endif
     { "assets",   "getmainasset",               &getmainasset,               {"xaccount"}},
     { "assets",   "listassetbalancesbyaddress", &listassetbalancesbyaddress, {"address", "onlytotal", "count", "start"} },
