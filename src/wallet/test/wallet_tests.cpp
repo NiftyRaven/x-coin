@@ -856,4 +856,22 @@ BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
         }
     }
 
+    // A BIP44 wallet without its BIP39 seed, as older versions left it when its first start was interrupted:
+    // no key is derived from the missing seed, and encryptwallet refuses before it changes anything.
+    BOOST_AUTO_TEST_CASE(bip44_wallet_without_seed)
+    {
+        CWallet wallet;
+        LOCK(wallet.cs_wallet);
+        CHDChain chain(&wallet);
+        chain.UseBip44(true);
+        chain.seed_id = CKeyID(uint160(std::vector<unsigned char>(20, 1)));
+        wallet.SetHDChain(chain, true);
+        BOOST_CHECK(wallet.IsHDEnabled());
+
+        CWalletDB walletdb(wallet.GetDBHandle());
+        BOOST_CHECK_THROW(wallet.GenerateNewKey(walletdb, false), std::runtime_error);
+        BOOST_CHECK(!wallet.EncryptWallet("a passphrase"));
+        BOOST_CHECK(!wallet.IsCrypted());
+    }
+
 BOOST_AUTO_TEST_SUITE_END()
