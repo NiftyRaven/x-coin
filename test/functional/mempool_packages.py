@@ -10,13 +10,15 @@ from test_framework.test_framework import RavenTestFramework
 from test_framework.util import satoshi_round, Decimal, assert_equal, assert_raises_rpc_error, sync_blocks, sync_mempools
 from test_framework.mininode import COIN
 
+# The defaults are 200 here, so the limits are set with options
 MAX_ANCESTORS = 25
 MAX_DESCENDANTS = 25
 
 class MempoolPackagesTest(RavenTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
-        self.extra_args = [["-maxorphantx=1000"], ["-maxorphantx=1000", "-limitancestorcount=5"]]
+        limits = ["-maxorphantx=1000", "-limitdescendantcount=%d" % MAX_DESCENDANTS]
+        self.extra_args = [limits + ["-limitancestorcount=%d" % MAX_ANCESTORS], limits + ["-limitancestorcount=5"]]
 
     # Build a transaction that spends parent_txid:vout
     # Return amount sent
@@ -42,7 +44,7 @@ class MempoolPackagesTest(RavenTestFramework):
         vout = utxo[0]['vout']
         value = utxo[0]['amount']
 
-        fee = Decimal("0.0001")
+        fee = Decimal("0.01")  # the minimum relay fee of 0.01 per kB, for less than 1 kB
         # MAX_ANCESTORS transactions off a confirmed tx should be fine
         chain = []
         for i in range(MAX_ANCESTORS):

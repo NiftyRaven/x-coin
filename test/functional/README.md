@@ -100,3 +100,5 @@ Helpers for script.py
 
 #### [test_framework/blocktools.py](test_framework/blocktools.py)
 Helper functions for creating blocks and transactions.
+On X Coin a block must pay the lottery draw: `add_lottery_coinbase(node, block, parents)` asks the node (regtest RPC
+`getlotterycoinbase`) for that coinbase, also for blocks built ahead of the node; `build_lottery_chain` builds such blocks.

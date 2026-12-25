@@ -9,6 +9,8 @@
 #include "consensus/merkle.h"
 #include "consensus/tx_verify.h"
 #include "consensus/validation.h"
+#include "key.h"
+#include "lottery.h"
 #include "validation.h"
 #include "miner.h"
 #include "policy/policy.h"
@@ -174,6 +176,66 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
         return CheckSequenceLocks(tx, flags);
     }
 
+    // X Coin: blocks are produced by the lottery, not mined. On main every coinbase pays the draw of its height to
+    // the stamped (X blue-check) entries, commits to them (XHB1, from 149624 the open-lottery seats) and carries the
+    // seed's signatures (XVA1/XSD1); a block's time lies in its height's 60-second slot. The test acts as the seed
+    // with a throwaway key, and its one entry is paid to an anyone-can-spend script so the test's transactions can
+    // spend the coinbases with a plain OP_1.
+    struct LotteryProducer
+    {
+        CKey attestor;
+        CScript producerScript; // the seed's own script: the producer stays out of the draw
+        CScript payeeScript;    // the one entry in the draw
+    };
+
+    static void ArmTestSeed(LotteryProducer& p)
+    {
+        p.attestor.MakeNewKey(true);
+        lottery::GetRegistry().Reset();
+        lottery::ResetAttestations();
+        lottery::ResetHatBind();
+        lottery::SetAttestorKeyForTest(p.attestor);
+        lottery::SetAttestorPubForTest(p.attestor.GetPubKey());
+        BOOST_REQUIRE(lottery::RequireXAttestation());
+        BOOST_REQUIRE(lottery::IsBakedSeed());
+        p.producerScript = GetScriptForDestination(p.attestor.GetPubKey().GetID());
+        p.payeeScript = CScript() << OP_TRUE;
+        std::vector<unsigned char> stamp;
+        BOOST_REQUIRE(lottery::SignAttestation(lottery::IdFromScript(p.payeeScript), "minertest", stamp));
+        lottery::StoreAttestation(lottery::IdFromScript(p.payeeScript), "minertest", stamp);
+    }
+
+    static void DisarmTestSeed()
+    {
+        SetMockTime(0);
+        lottery::GetRegistry().Reset();
+        lottery::ResetAttestations();
+        lottery::SetAttestorPubForTest(CPubKey());
+        lottery::SetAttestorKeyForTest(CKey());
+    }
+
+    /** Put the clock in the slot of the next block's height and refresh the entry's heartbeat. */
+    static void EnterSlot(const CChainParams& chainparams, const LotteryProducer& p, int nextHeight)
+    {
+        SetMockTime(lottery::SlotStartTime(nextHeight, chainparams.GenesisBlock().nTime) + 10);
+        lottery::GetRegistry().Reset();
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(p.payeeScript, GetTime(), "minertest", 0, true));
+    }
+
+    static void ProduceBlock(const CChainParams& chainparams, const LotteryProducer& p)
+    {
+        EnterSlot(chainparams, p, chainActive.Height() + 1);
+        std::unique_ptr<CBlockTemplate> tmpl = AssemblerForTest(chainparams).CreateNewBlock(p.producerScript);
+        BOOST_REQUIRE(tmpl);
+        CBlock assembled = tmpl->block;
+        unsigned int extraNonce = 0;
+        IncrementExtraNonce(&assembled, chainActive.Tip(), extraNonce); // sets the merkle root, as the producer does
+        std::shared_ptr<const CBlock> block = std::make_shared<const CBlock>(assembled);
+        const int before = chainActive.Height();
+        BOOST_REQUIRE(ProcessNewBlock(chainparams, block, true, nullptr));
+        BOOST_REQUIRE_EQUAL(chainActive.Height(), before + 1);
+    }
+
     // Test suite for ancestor feerate transaction selection.
     // Implemented as an additional function, rather than a separate test case,
     // to allow reusing the blockchain created in CreateNewBlock_validity.
@@ -294,9 +356,13 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
         chainparams.TurnOffBIP34();
         chainparams.TurnOffBIP65();
         chainparams.TurnOffBIP66();
-        CScript scriptPubKey = CScript()
-                << ParseHex("04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5f")
-                << OP_CHECKSIG;
+        LotteryProducer producer;
+        ArmTestSeed(producer);
+        struct SeedGuard {
+            ~SeedGuard() { DisarmTestSeed(); }
+        } seedGuard; // the seed key, stamps and clock go back even when a check stops the test
+        // The seed assembles the blocks; the coinbases pay the one entry (anyone can spend them)
+        CScript scriptPubKey = producer.producerScript;
         std::unique_ptr<CBlockTemplate> pblocktemplate;
         CMutableTransaction tx, tx2;
         CScript script;
@@ -309,88 +375,26 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
         fCheckpointsEnabled = false;
 
         // Simple block creation, nothing special yet:
+        EnterSlot(chainparams, producer, chainActive.Height() + 1);
         BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
 
-        // We can't make transactions until we have inputs
-        // Therefore, load 100 blocks :)
-        int baseheight = 0;
+        // We can't make transactions until we have inputs. Bitcoin loads blocks with fixed nonces here; X Coin
+        // produces them the lottery's way, each in its own slot, as many as Bitcoin's list has.
+        int baseheight = chainActive.Height();
         std::vector<CTransactionRef> txFirst;
-
-
         for (unsigned int i = 0; i < sizeof(blockinfo) / sizeof(*blockinfo); ++i)
-        {
-            CBlock *pblock = &pblocktemplate->block; // pointer for convenience
-            pblock->nVersion = 1;
-            pblock->nTime = chainActive.Tip()->GetMedianTimePast() + 1;
-            CMutableTransaction txCoinbase(*pblock->vtx[0]);
-            txCoinbase.nVersion = 1;
-            txCoinbase.vin[0].scriptSig = CScript();
-            txCoinbase.vin[0].scriptSig.push_back(blockinfo[i].extranonce);
-            txCoinbase.vin[0].scriptSig.push_back(chainActive.Height());
-            txCoinbase.vout.resize(1); // Ignore the (optional) segwit commitment added by CreateNewBlock (as the hardcoded nonces don't account for this)
-            txCoinbase.vout[0].scriptPubKey = CScript();
-            pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));
-            if (txFirst.size() == 0)
-                baseheight = chainActive.Height();
-            if (txFirst.size() < 4)
-                txFirst.push_back(pblock->vtx[0]);
-            pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
-            pblock->nNonce = blockinfo[i].nonce;
-            std::shared_ptr<const CBlock> shared_pblock = std::make_shared<const CBlock>(*pblock);
-            //BOOST_TEST_MESSAGE("Before process block");
-            BOOST_CHECK(ProcessNewBlock(chainparams, shared_pblock, true, nullptr));
-            pblock->hashPrevBlock = pblock->GetHash();
+            ProduceBlock(chainparams, producer);
+        // The first four coinbases, read back from the chain
+        for (int h = baseheight + 1; h <= baseheight + 4; ++h) {
+            CBlock block;
+            BOOST_REQUIRE(ReadBlockFromDisk(block, chainActive[h], chainparams.GetConsensus()));
+            BOOST_REQUIRE_EQUAL(block.vtx[0]->vout[0].scriptPubKey.size(), 1U); // the entry's OP_TRUE
+            txFirst.push_back(block.vtx[0]);
         }
 
-//   while(true) {
-//		CBlock *pblock = &pblocktemplate->block; // pointer for convenience
-//		pblock->nVersion = 1;
-//		pblock->nTime = chainActive.Tip()->GetMedianTimePast()+1;
-////		CMutableTransaction txCoinbase(*pblock->vtx[0]);
-//		bool processBlock = false;
-//		unsigned int a = 17000000;
-//		while(!processBlock) {
-//			pblock->nNonce = a++;
-//			if(a % 1000000 == 0) {
-//				std::cout << "at count " << a << std::endl;
-//			}
-//
-//		for(int j=1; j<7; j++) {
-////			CBlock *pblock = &pblocktemplate->block; // pointer for convenience
-////			pblock->nVersion = 1;
-////			pblock->nTime = chainActive.Tip()->GetMedianTimePast()+1;
-//			CMutableTransaction txCoinbase(*pblock->vtx[0]);
-//			txCoinbase.nVersion = 1;
-//			txCoinbase.vin[0].scriptSig = CScript();
-//			txCoinbase.vin[0].scriptSig.push_back(j); //blockinfo[i].extranonce);
-//			txCoinbase.vin[0].scriptSig.push_back(chainActive.Height());
-//			txCoinbase.vout.resize(1); // Ignore the (optional) segwit commitment added by CreateNewBlock (as the hardcoded nonces don't account for this)
-//			txCoinbase.vout[0].scriptPubKey = CScript();
-//			pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));
-//			if (txFirst.size() == 0)
-//				baseheight = chainActive.Height();
-//			if (txFirst.size() < 4)
-//				txFirst.push_back(pblock->vtx[0]);
-//			pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
-//			//pblock->nNonce = blockinfo[i].nonce;
-//			std::shared_ptr<const CBlock> shared_pblock = std::make_shared<const CBlock>(*pblock);
-//			processBlock = ProcessNewBlock(chainparams, shared_pblock, true, nullptr);
-//			//BOOST_CHECK(processBlock);
-//				if(processBlock) {
-//                    std::cout << "nounce is " << shared_pblock->nNonce << std::endl;
-//				    std::cout << "extra nounce is " << j << std::endl;
-//					break;
-//				}
-//		 }
-//		}
-//		  //  std::shared_ptr<const CBlock> shared_pblock = std::make_shared<const CBlock>(*pblock);
-//		  //  bool processBlock = ProcessNewBlock(chainparams, shared_pblock, true, nullptr);
-//		 //   BOOST_CHECK(ProcessNewBlock(chainparams, shared_pblock, true, nullptr));
-//			pblock->hashPrevBlock = pblock->GetHash();
-//	}
+        // Every template below is for the next height
+        EnterSlot(chainparams, producer, chainActive.Height() + 1);
 
-
-        return;
         //Just to make sure we can still make simple blocks
         BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
 
@@ -517,10 +521,12 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
         BOOST_CHECK_THROW(AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey), std::runtime_error);
         mempool.clear();
 
-        // subsidy changing
+        // Where the subsidy rules change. Bitcoin checks its first halving (210000); X Coin's halving interval and
+        // coinbase change at the open-lottery activation (main 149624): the last XHB1 block and the first open block.
         int nHeight = chainActive.Height();
-        // Create an actual 209999-long block chain (without valid blocks).
-        while (chainActive.Tip()->nHeight < 209999)
+        const int openHeight = chainparams.GetConsensus().nOpenLotteryActivationHeight;
+        // Create an actual (openHeight - 2)-long block chain (without valid blocks).
+        while (chainActive.Tip()->nHeight < openHeight - 2)
         {
             CBlockIndex *prev = chainActive.Tip();
             CBlockIndex *next = new CBlockIndex();
@@ -528,12 +534,16 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
             pcoinsTip->SetBestBlock(next->GetBlockHash());
             next->pprev = prev;
             next->nHeight = prev->nHeight + 1;
+            next->nTime = lottery::SlotStartTime(next->nHeight, chainparams.GenesisBlock().nTime);
             next->BuildSkip();
+            mapBlockIndex[next->GetBlockHash()] = next; // the lottery finds a block's parent by its hash
             chainActive.SetTip(next);
         }
+        EnterSlot(chainparams, producer, openHeight - 1);
         BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
-        // Extend to a 210000-long block chain.
-        while (chainActive.Tip()->nHeight < 210000)
+        BOOST_CHECK(pblocktemplate && pblocktemplate->block.vtx[0]->vout[0].nValue == GetBlockSubsidy(openHeight - 1, chainparams.GetConsensus()));
+        // Extend to an (openHeight - 1)-long block chain: the next block is the first open-lottery block.
+        while (chainActive.Tip()->nHeight < openHeight - 1)
         {
             CBlockIndex *prev = chainActive.Tip();
             CBlockIndex *next = new CBlockIndex();
@@ -541,22 +551,33 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
             pcoinsTip->SetBestBlock(next->GetBlockHash());
             next->pprev = prev;
             next->nHeight = prev->nHeight + 1;
+            next->nTime = lottery::SlotStartTime(next->nHeight, chainparams.GenesisBlock().nTime);
             next->BuildSkip();
+            mapBlockIndex[next->GetBlockHash()] = next; // the lottery finds a block's parent by its hash
             chainActive.SetTip(next);
         }
-        BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
+        EnterSlot(chainparams, producer, openHeight);
+        // The open-lottery coinbase keeps its seat list in the coinbase witness: segwit (on from genesis on X Coin,
+        // off in this test's copy of the parameters) has to be on for that block.
+        auto openChainParams = CreateChainParams(CBaseChainParams::MAIN);
+        BOOST_CHECK(pblocktemplate = AssemblerForTest(*openChainParams).CreateNewBlock(scriptPubKey));
+        if (pblocktemplate) {
+            lottery::OpenState seats;
+            BOOST_CHECK_EQUAL(lottery::ReadOpenBody(pblocktemplate->block, seats), 1); // the seat list, not XHB1
+        }
         // Delete the dummy blocks again.
         while (chainActive.Tip()->nHeight > nHeight)
         {
             CBlockIndex *del = chainActive.Tip();
             chainActive.SetTip(del->pprev);
             pcoinsTip->SetBestBlock(del->pprev->GetBlockHash());
+            mapBlockIndex.erase(del->GetBlockHash());
             delete del->phashBlock;
             delete del;
         }
+        EnterSlot(chainparams, producer, chainActive.Height() + 1);
 
         // non-final txs in mempool
-        SetMockTime(chainActive.Tip()->GetMedianTimePast() + 1);
         int flags = LOCKTIME_VERIFY_SEQUENCE | LOCKTIME_MEDIAN_TIME_PAST;
         // height map
         std::vector<int> prevheights;
@@ -639,17 +660,28 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
         // but relative locked txs will if inconsistently added to mempool.
         // For now these will still generate a valid template until BIP68 soft fork
         BOOST_CHECK_EQUAL(pblocktemplate->block.vtx.size(), (uint64_t)3);
-        // However if we advance height by 1 and time by 512, all of them should be mined
-        for (int i = 0; i < CBlockIndex::nMedianTimeSpan; i++)
-            chainActive.Tip()->GetAncestor(chainActive.Tip()->nHeight - i)->nTime += 512; //Trick the MedianTimePast
-        chainActive.Tip()->nHeight++;
-        SetMockTime(chainActive.Tip()->GetMedianTimePast() + 1);
+        // However if we advance height and time by 512 seconds, all of them should be mined. Bitcoin tricks the
+        // median time past; an X Coin block's time must lie in its height's slot, so the chain really moves on:
+        // ten empty blocks (600 seconds), then the same transactions again.
+        std::vector<CTransactionRef> locked;
+        {
+            LOCK(mempool.cs);
+            for (const auto& e : mempool.mapTx)
+                locked.push_back(e.GetSharedTx());
+        }
+        BOOST_CHECK_EQUAL(locked.size(), 4U);
+        mempool.clear();
+        const int64_t mtpBefore = chainActive.Tip()->GetMedianTimePast();
+        for (int i = 0; i < 10; i++)
+            ProduceBlock(chainparams, producer);
+        BOOST_CHECK_GE(chainActive.Tip()->GetMedianTimePast(), mtpBefore + 512);
+        for (const auto& ltx : locked)
+            mempool.addUnchecked(ltx->GetHash(), entry.Fee(HIGHFEE).Time(GetTime()).SpendsCoinbase(true).FromTx(*ltx));
+        EnterSlot(chainparams, producer, chainActive.Height() + 1);
 
         BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
         BOOST_CHECK_EQUAL(pblocktemplate->block.vtx.size(), (uint64_t)5);
 
-        chainActive.Tip()->nHeight--;
-        SetMockTime(0);
         mempool.clear();
 
         TestPackageSelection(chainparams, scriptPubKey, txFirst);

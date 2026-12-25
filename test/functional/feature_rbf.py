@@ -68,7 +68,9 @@ class ReplaceByFeeTest(RavenTestFramework):
 
     def set_test_params(self):
         self.num_nodes = 2
-        self.extra_args = [["-maxorphantx=1000",
+        # Replacement is off by default on this chain (DEFAULT_ENABLE_REPLACEMENT)
+        self.extra_args = [["-mempoolreplacement=1",
+                            "-maxorphantx=1000",
                             "-whitelist=127.0.0.1",
                             "-limitancestorcount=50",
                             "-limitancestorsize=101",
@@ -213,7 +215,7 @@ class ReplaceByFeeTest(RavenTestFramework):
         initial_n_value = 50 * COIN
         tx0_outpoint = make_utxo(self.nodes[0], initial_n_value)
 
-        def branch(prevout, initial_value, max_txs, tree_width=5, fee_val=0.0001 * COIN, _total_txs=None):
+        def branch(prevout, initial_value, max_txs, tree_width=5, fee_val=0.01 * COIN, _total_txs=None):
             if _total_txs is None:
                 _total_txs = [0]
             if _total_txs[0] >= max_txs:
@@ -244,7 +246,7 @@ class ReplaceByFeeTest(RavenTestFramework):
                                 _total_txs=_total_txs):
                     yield x
 
-        fee = int(0.0001 * COIN)
+        fee = int(0.01 * COIN)
         n = MAX_REPLACEMENT_LIMIT
         tree_txs = list(branch(tx0_outpoint, initial_n_value, n, fee_val=fee))
         assert_equal(len(tree_txs), n)
@@ -273,7 +275,7 @@ class ReplaceByFeeTest(RavenTestFramework):
         # Try again, but with more total transactions than the "max txs
         # double-spent at once" anti-DoS limit.
         for n in (MAX_REPLACEMENT_LIMIT + 1, MAX_REPLACEMENT_LIMIT * 2):
-            fee = int(0.0001 * COIN)
+            fee = int(0.01 * COIN)
             tx0_outpoint = make_utxo(self.nodes[0], initial_n_value)
             tree_txs = list(branch(tx0_outpoint, initial_n_value, n, fee_val=fee))
             assert_equal(len(tree_txs), n)
@@ -291,11 +293,11 @@ class ReplaceByFeeTest(RavenTestFramework):
 
     def test_replacement_fee_per_kb(self):
         """Replacement requires fee-per-KB to be higher"""
-        tx0_outpoint = make_utxo(self.nodes[0], int(1.1 * COIN))
+        tx0_outpoint = make_utxo(self.nodes[0], 100 * COIN)
 
         tx1a = CTransaction()
         tx1a.vin = [CTxIn(tx0_outpoint, n_sequence=0)]
-        tx1a.vout = [CTxOut(1 * COIN, CScript([b'a']))]
+        tx1a.vout = [CTxOut(int(99.9 * COIN), CScript([b'a']))]
         tx1a_hex = tx_to_hex(tx1a)
         self.nodes[0].sendrawtransaction(tx1a_hex, True)
 
@@ -374,10 +376,10 @@ class ReplaceByFeeTest(RavenTestFramework):
         # transactions
 
         # Start by creating a single transaction with many outputs
-        initial_n_value = 10 * COIN
+        initial_n_value = 1000 * COIN
         utxo = make_utxo(self.nodes[0], initial_n_value)
-        fee = int(0.0001 * COIN)
-        split_value = int((initial_n_value - fee) / (MAX_REPLACEMENT_LIMIT + 1))
+        fee = int(0.01 * COIN)
+        split_value = int((initial_n_value - 2 * fee) / (MAX_REPLACEMENT_LIMIT + 1))
 
         outputs = []
         for i in range(MAX_REPLACEMENT_LIMIT + 1):
@@ -494,11 +496,11 @@ class ReplaceByFeeTest(RavenTestFramework):
         # correctly used by replacement logic
 
         # 1. Check that feeperkb uses modified fees
-        tx0_outpoint = make_utxo(self.nodes[0], int(1.1 * COIN))
+        tx0_outpoint = make_utxo(self.nodes[0], 100 * COIN)
 
         tx1a = CTransaction()
         tx1a.vin = [CTxIn(tx0_outpoint, n_sequence=0)]
-        tx1a.vout = [CTxOut(1 * COIN, CScript([b'a']))]
+        tx1a.vout = [CTxOut(int(99.9 * COIN), CScript([b'a']))]
         tx1a_hex = tx_to_hex(tx1a)
         tx1a_txid = self.nodes[0].sendrawtransaction(tx1a_hex, True)
 
@@ -550,20 +552,15 @@ class ReplaceByFeeTest(RavenTestFramework):
         us0 = self.nodes[0].listunspent()[0]
         ins = [us0]
         outs = {self.nodes[0].getnewaddress(): Decimal(1.0000000)}
-        rawtx0 = self.nodes[0].createrawtransaction(ins, outs, 0, True)
-        rawtx1 = self.nodes[0].createrawtransaction(ins, outs, 0, False)
-        json0 = self.nodes[0].decoderawtransaction(rawtx0)
-        json1 = self.nodes[0].decoderawtransaction(rawtx1)
-        assert_equal(json0["vin"][0]["sequence"], 4294967293)
-        assert_equal(json1["vin"][0]["sequence"], 4294967295)
+        # The wallet and the RPCs don't make replaceable transactions: the options are gone, sequences don't signal
+        assert_raises_rpc_error(-1, "createrawtransaction", self.nodes[0].createrawtransaction, ins, outs, 0, True)
+        json0 = self.nodes[0].decoderawtransaction(self.nodes[0].createrawtransaction(ins, outs, 0))
+        assert_equal(json0["vin"][0]["sequence"], 4294967295)
 
-        rawtx2 = self.nodes[0].createrawtransaction([], outs)
-        f_raw_tx2a = self.nodes[0].fundrawtransaction(rawtx2, {"replaceable": True})
-        f_raw_tx2b = self.nodes[0].fundrawtransaction(rawtx2, {"replaceable": False})
-
-        json0 = self.nodes[0].decoderawtransaction(f_raw_tx2a['hex'])
-        json1 = self.nodes[0].decoderawtransaction(f_raw_tx2b['hex'])
-        assert_equal(json0["vin"][0]["sequence"], 4294967293)
+        rawtx1 = self.nodes[0].createrawtransaction([], outs)
+        assert_raises_rpc_error(-3, "Unexpected key replaceable", self.nodes[0].fundrawtransaction, rawtx1, {"replaceable": True})
+        funded = self.nodes[0].fundrawtransaction(rawtx1)
+        json1 = self.nodes[0].decoderawtransaction(funded['hex'])
         assert_equal(json1["vin"][0]["sequence"], 4294967294)
 
 

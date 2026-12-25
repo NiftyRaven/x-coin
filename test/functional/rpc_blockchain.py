@@ -50,10 +50,12 @@ class BlockchainTest(RavenTestFramework):
             'blocks',
             'chain',
             'chainwork',
+            'currency',      # X Coin: product name and listing ticker
             'difficulty',
             'difficulty_algorithm',
             'headers',
             'mediantime',
+            'name',
             'pruned',
             'size_on_disk',
             'softforks',
@@ -61,6 +63,8 @@ class BlockchainTest(RavenTestFramework):
             'warnings',
         ]
         res = self.nodes[0].getblockchaininfo()
+        if res['difficulty_algorithm'] == 'BTC':
+            keys.append('DGW_activation_height')  # shown until DGW is active
 
         # result should have these additional pruning keys if manual pruning is enabled
         assert_equal(sorted(res.keys()), sorted(['pruneheight', 'automatic_pruning'] + keys))
@@ -126,11 +130,23 @@ class BlockchainTest(RavenTestFramework):
         node = self.nodes[0]
         res = node.gettxoutsetinfo()
 
-        assert_equal(res['total_amount'], Decimal('872500.00000000'))
+        # X Coin: each coinbase pays the lottery draw (one or more winner outputs, commitments in OP_RETURN outputs
+        # that never enter the UTXO set), so count the cache chain's spendable coinbase outputs.
+        txouts, amount, bogosize = 0, Decimal('0'), 0
+        for h in range(1, 201):
+            coinbase = node.getblock(node.getblockhash(h), 2)['tx'][0]
+            for out in coinbase['vout']:
+                script = out['scriptPubKey']['hex']
+                if script.startswith('6a'):
+                    continue
+                txouts += 1
+                amount += out['value']
+                bogosize += 50 + len(script) // 2
+        assert_equal(res['total_amount'], amount)
         assert_equal(res['transactions'], 200)
         assert_equal(res['height'], 200)
-        assert_equal(res['txouts'], 200)
-        assert_equal(res['bogosize'], 17000),
+        assert_equal(res['txouts'], txouts)
+        assert_equal(res['bogosize'], bogosize),
         assert_equal(res['bestblock'], node.getblockhash(200))
         size = res['disk_size']
         assert size > 6400
@@ -197,8 +213,8 @@ class BlockchainTest(RavenTestFramework):
 
     def _test_getnetworkhashps(self):
         hashes_per_second = self.nodes[0].getnetworkhashps()
-        # This should be 2 hashes every 1 minutes or 1/30
-        assert abs(hashes_per_second * 30 - 1) < 0.0001
+        # X Coin: no proof of work, each block is one unit of chain work, one block a minute in the cache: 1/60
+        assert abs(hashes_per_second * 60 - 1) < 0.0001
 
     def _test_stopatheight(self):
         assert_equal(self.nodes[0].getblockcount(), 200)

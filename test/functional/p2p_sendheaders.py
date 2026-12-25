@@ -76,12 +76,13 @@ e. Announce one more that doesn't connect.
    Expect: disconnect.
 """
 
-from test_framework.mininode import NodeConnCB, mininode_lock, MsgGetdata, MsgGetHeaders, MsgHeaders, NodeConn, NetworkThread, MsgBlock, CInv, MsgInv, CBlockHeader, MsgGetBlocks, MsgSendHeaders
+from test_framework.mininode import NODE_NETWORK, NODE_WITNESS, NodeConnCB, mininode_lock, MsgGetdata, MsgGetHeaders, MsgHeaders, NodeConn, NetworkThread, MsgWitnessBlock, CInv, MsgInv, CBlockHeader, MsgGetBlocks, MsgSendHeaders
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import wait_until, sync_blocks, p2p_port, assert_equal
-from test_framework.blocktools import create_block, create_coinbase
+from test_framework.blocktools import add_lottery_coinbase, create_block, create_coinbase
 
-direct_fetch_response_time = 0.05
+# The direct fetch is answered at once; the time is for slow systems
+direct_fetch_response_time = 10
 
 class TestNode(NodeConnCB):
     def __init__(self):
@@ -121,7 +122,7 @@ class TestNode(NodeConnCB):
         if len(message.headers):
             self.block_announced = True
             message.headers[-1].calc_x16r()
-            self.last_blockhash_announced = message.headers[-1].sha256
+            self.last_blockhash_announced = message.headers[-1].x16r
 
     # Test whether the last announcement we received had the
     # right header or the right inv
@@ -144,7 +145,7 @@ class TestNode(NodeConnCB):
             hash_headers = []
             if "headers" in self.last_message:
                 # treat headers as a list of block hashes
-                hash_headers = [ x.sha256 for x in self.last_message["headers"].headers ]
+                hash_headers = [ x.x16r for x in self.last_message["headers"].headers ]
             if hash_headers != expect_headers:
                 success = False
 
@@ -214,9 +215,9 @@ class SendHeadersTest(RavenTestFramework):
 
         self.p2p_connections = [inv_node, test_node]
 
-        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], inv_node),
-                       NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], test_node, services=0)]
-        # Set nServices to 0 for test_node, so no block download will occur outside of
+        connections = [NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], inv_node, services=NODE_NETWORK | NODE_WITNESS),
+                       NodeConn('127.0.0.1', p2p_port(0), self.nodes[0], test_node, services=NODE_WITNESS)]
+        # Leave out NODE_NETWORK for test_node, so no block download will occur outside of
         # direct fetching
         inv_node.add_connection(connections[0])
         test_node.add_connection(connections[1])
@@ -259,10 +260,10 @@ class SendHeadersTest(RavenTestFramework):
                 last_time = self.nodes[0].getblock(self.nodes[0].getbestblockhash())['time']
                 block_time = last_time + 1
                 new_block = create_block(tip, create_coinbase(height+1), block_time)
-                new_block.solve()
+                add_lottery_coinbase(self.nodes[0], new_block)
                 test_node.send_header_for_blocks([new_block])
-                test_node.wait_for_getdata([new_block.sha256])
-                test_node.send_message(MsgBlock(new_block))
+                test_node.wait_for_getdata([new_block.x16r])
+                test_node.send_message(MsgWitnessBlock(new_block))
                 test_node.sync_with_ping() # make sure this block is processed
                 inv_node.clear_last_announcement()
                 test_node.clear_last_announcement()
@@ -293,8 +294,8 @@ class SendHeadersTest(RavenTestFramework):
                 blocks = []
                 for _ in range(i+1):
                     blocks.append(create_block(tip, create_coinbase(height), block_time))
-                    blocks[-1].solve()
-                    tip = blocks[-1].sha256
+                    add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+                    tip = blocks[-1].x16r
                     block_time += 1
                     height += 1
                 if j == 0:
@@ -305,18 +306,18 @@ class SendHeadersTest(RavenTestFramework):
                     test_node.send_header_for_blocks(blocks)
                     # Test that duplicate inv's won't result in duplicate
                     # getdata requests, or duplicate headers announcements
-                    [ inv_node.send_block_inv(x.sha256) for x in blocks ]
-                    test_node.wait_for_getdata([x.sha256 for x in blocks])
+                    [ inv_node.send_block_inv(x.x16r) for x in blocks ]
+                    test_node.wait_for_getdata([x.x16r for x in blocks])
                     inv_node.sync_with_ping()
                 else:
                     # Announce via headers
                     test_node.send_header_for_blocks(blocks)
-                    test_node.wait_for_getdata([x.sha256 for x in blocks])
+                    test_node.wait_for_getdata([x.x16r for x in blocks])
                     # Test that duplicate headers won't result in duplicate
                     # getdata requests (the check is further down)
                     inv_node.send_header_for_blocks(blocks)
                     inv_node.sync_with_ping()
-                [test_node.send_message(MsgBlock(x)) for x in blocks]
+                [test_node.send_message(MsgWitnessBlock(x)) for x in blocks]
                 test_node.sync_with_ping()
                 inv_node.sync_with_ping()
                 # This block should not be announced to the inv node (since it also
@@ -405,11 +406,11 @@ class SendHeadersTest(RavenTestFramework):
         blocks = []
         for _ in range(2):
             blocks.append(create_block(tip, create_coinbase(height), block_time))
-            blocks[-1].solve()
-            tip = blocks[-1].sha256
+            add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+            tip = blocks[-1].x16r
             block_time += 1
             height += 1
-            inv_node.send_message(MsgBlock(blocks[-1]))
+            inv_node.send_message(MsgWitnessBlock(blocks[-1]))
 
         inv_node.sync_with_ping() # Make sure blocks are processed
         test_node.last_message.pop("getdata", None)
@@ -423,29 +424,29 @@ class SendHeadersTest(RavenTestFramework):
         blocks = []
         for _ in range(3):
             blocks.append(create_block(tip, create_coinbase(height), block_time))
-            blocks[-1].solve()
-            tip = blocks[-1].sha256
+            add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+            tip = blocks[-1].x16r
             block_time += 1
             height += 1
 
         test_node.send_header_for_blocks(blocks)
         test_node.sync_with_ping()
-        test_node.wait_for_getdata([x.sha256 for x in blocks], timeout=int(direct_fetch_response_time))
+        test_node.wait_for_getdata([x.x16r for x in blocks], timeout=direct_fetch_response_time)
 
-        [test_node.send_message(MsgBlock(x)) for x in blocks]
+        [test_node.send_message(MsgWitnessBlock(x)) for x in blocks]
 
         test_node.sync_with_ping()
 
         # Now announce a header that forks the last two blocks
-        tip = blocks[0].sha256
-        height -= 1
+        tip = blocks[0].x16r
+        height -= 2  # BIP34 is enforced
         blocks = []
 
         # Create extra blocks for later
         for _ in range(20):
             blocks.append(create_block(tip, create_coinbase(height), block_time))
-            blocks[-1].solve()
-            tip = blocks[-1].sha256
+            add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+            tip = blocks[-1].x16r
             block_time += 1
             height += 1
 
@@ -457,17 +458,23 @@ class SendHeadersTest(RavenTestFramework):
         with mininode_lock:
             assert "getdata" not in test_node.last_message
 
-        # Announcing one more block on fork should trigger direct fetch for
-        # both blocks (same work as tip)
+        # X Coin: an equal-work branch is not direct-fetched (it can't replace the tip on its own), so announcing
+        # one more block on the fork (same work as tip) doesn't trigger it either...
         test_node.send_header_for_blocks(blocks[1:2])
         test_node.sync_with_ping()
-        test_node.wait_for_getdata([x.sha256 for x in blocks[0:2]], timeout=int(direct_fetch_response_time))
+        with mininode_lock:
+            assert "getdata" not in test_node.last_message
 
-        # Announcing 16 more headers should trigger direct fetch for 14 more
-        # blocks
-        test_node.send_header_for_blocks(blocks[2:18])
+        # ...and one more after that (more work than tip) triggers direct fetch for all three blocks
+        test_node.send_header_for_blocks(blocks[2:3])
         test_node.sync_with_ping()
-        test_node.wait_for_getdata([x.sha256 for x in blocks[2:16]], timeout=int(direct_fetch_response_time))
+        test_node.wait_for_getdata([x.x16r for x in blocks[0:3]], timeout=direct_fetch_response_time)
+
+        # Announcing 15 more headers should trigger direct fetch for 13 more
+        # blocks (16 in flight)
+        test_node.send_header_for_blocks(blocks[3:18])
+        test_node.sync_with_ping()
+        test_node.wait_for_getdata([x.x16r for x in blocks[3:16]], timeout=direct_fetch_response_time)
 
         # Announcing 1 more header should not trigger any response
         test_node.last_message.pop("getdata", None)
@@ -479,7 +486,8 @@ class SendHeadersTest(RavenTestFramework):
         self.log.info("Part 4: success!")
 
         # Now deliver all those blocks we announced.
-        [test_node.send_message(MsgBlock(x)) for x in blocks]
+        [test_node.send_message(MsgWitnessBlock(x)) for x in blocks]
+        test_node.sync_with_ping()  # X Coin: the next blocks get their coinbase from the node, on these
 
         self.log.info("Part 5: Testing handling of unconnecting headers")
         # First we test that receipt of an unconnecting header doesn't prevent
@@ -490,8 +498,8 @@ class SendHeadersTest(RavenTestFramework):
             # Create two more blocks.
             for j in range(2):
                 blocks.append(create_block(tip, create_coinbase(height), block_time))
-                blocks[-1].solve()
-                tip = blocks[-1].sha256
+                add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+                tip = blocks[-1].x16r
                 block_time += 1
                 height += 1
             # Send the header of the second block -> this won't connect.
@@ -500,10 +508,10 @@ class SendHeadersTest(RavenTestFramework):
             test_node.send_header_for_blocks([blocks[1]])
             test_node.wait_for_getheaders()
             test_node.send_header_for_blocks(blocks)
-            test_node.wait_for_getdata([x.sha256 for x in blocks])
-            [test_node.send_message(MsgBlock(x)) for x in blocks]
+            test_node.wait_for_getdata([x.x16r for x in blocks])
+            [test_node.send_message(MsgWitnessBlock(x)) for x in blocks]
             test_node.sync_with_ping()
-            assert_equal(int(self.nodes[0].getbestblockhash(), 16), blocks[1].sha256)
+            assert_equal(int(self.nodes[0].getbestblockhash(), 16), blocks[1].x16r)
 
         blocks = []
         # Now we test that if we repeatedly don't send connecting headers, we
@@ -511,8 +519,8 @@ class SendHeadersTest(RavenTestFramework):
         MAX_UNCONNECTING_HEADERS = 10
         for j in range(MAX_UNCONNECTING_HEADERS+1):
             blocks.append(create_block(tip, create_coinbase(height), block_time))
-            blocks[-1].solve()
-            tip = blocks[-1].sha256
+            add_lottery_coinbase(self.nodes[0], blocks[-1], blocks[:-1])
+            tip = blocks[-1].x16r
             block_time += 1
             height += 1
 

@@ -20,6 +20,7 @@ import time
 from .authproxy import JSONRPCException
 from . import coverage
 from .test_node import TestNode
+from . import util
 from .util import (MAX_NODES, PortSeed, assert_equal, check_json_precision, connect_nodes_bi, disconnect_nodes,
                    initialize_data_dir, log_filename, p2p_port, set_node_times, sync_blocks, sync_mempools)
 
@@ -82,6 +83,13 @@ class RavenTestFramework:
         PortSeed.n = self.options.port_seed
 
         os.environ['PATH'] = self.options.srcdir + ":" + self.options.srcdir + "/qt:" + os.environ['PATH']
+        # The hash of blocks comes from a program next to the node, not next to the tests (they differ in a build out of the source tree)
+        # (test_xcoin_hash after the X Coin rename of the build targets, test_raven_hash before)
+        for name in ("test_xcoin_hash", "test_raven_hash"):
+            x16r_hash_cmd = os.path.join(self.options.srcdir, "test", name)
+            if os.path.isfile(x16r_hash_cmd):
+                util.x16r_hash_cmd = x16r_hash_cmd
+                break
 
         check_json_precision()
 
