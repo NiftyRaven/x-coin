@@ -150,7 +150,17 @@ TransactionView::TransactionView(const PlatformStyle *platformStyle, QWidget *pa
     vlayout->addLayout(hlayout);
     vlayout->addWidget(createDateRangeWidget());
     vlayout->addWidget(view);
+    // What the rows shown add up to (upstream #1100)
+    totalLabel = new QLabel(this);
+    totalLabel->setObjectName("totalLabel");
+    totalLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    totalLabel->setContentsMargins(6, 4, 6, 4);
+    vlayout->addWidget(totalLabel);
     vlayout->setSpacing(0);
+    totalTimer = new QTimer(this);
+    totalTimer->setSingleShot(true);
+    totalTimer->setInterval(50);
+    connect(totalTimer, SIGNAL(timeout()), this, SLOT(updateTotal()));
     int width = view->verticalScrollBar()->sizeHint().width();
     // Cover scroll bar width with spacing
     if (platformStyle->getUseExtraSpacing()) {
@@ -255,6 +265,13 @@ void TransactionView::setModel(WalletModel *_model)
         transactionProxyModel->setSortRole(Qt::EditRole);
 
         transactionView->setModel(transactionProxyModel);
+        // A filter or new transactions change the rows; many changes at once update the total once
+        for (const char* sig : {SIGNAL(rowsInserted(QModelIndex,int,int)), SIGNAL(rowsRemoved(QModelIndex,int,int)), SIGNAL(modelReset()),
+                                SIGNAL(layoutChanged()), SIGNAL(dataChanged(QModelIndex,QModelIndex))})
+            connect(transactionProxyModel, sig, totalTimer, SLOT(start()));
+        if (_model->getOptionsModel())
+            connect(_model->getOptionsModel(), SIGNAL(displayUnitChanged(int)), totalTimer, SLOT(start()));
+        totalTimer->start();
         transactionView->setAlternatingRowColors(true);
         transactionView->setSelectionBehavior(QAbstractItemView::SelectRows);
         transactionView->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -297,6 +314,51 @@ void TransactionView::setModel(WalletModel *_model)
         // Watch-only signal
         connect(_model, SIGNAL(notifyWatchonlyChanged(bool)), this, SLOT(updateWatchOnlyColumn(bool)));
     }
+}
+
+TransactionView::Totals TransactionView::computeTotals(const QAbstractItemModel* model)
+{
+    Totals totals;
+    if (!model)
+        return totals;
+    totals.nRows = model->rowCount();
+    for (int row = 0; row < totals.nRows; row++) {
+        const QModelIndex index = model->index(row, 0);
+        const CAmount amount = index.data(TransactionTableModel::AmountRole).toLongLong();
+        if (index.data(TransactionTableModel::IsAssetRole).toBool()) {
+            auto& entry = totals.assets[index.data(TransactionTableModel::AssetNameRole).toString()];
+            entry.first += amount;
+            entry.second = index.data(TransactionTableModel::AssetUnitsRole).toInt();
+        } else {
+            totals.nCoins += amount;
+        }
+    }
+    return totals;
+}
+
+QString TransactionView::formatTotals(const Totals& totals, int nCoinUnit, int nMaxAssets)
+{
+    QStringList parts;
+    parts << RavenUnits::formatWithUnit(nCoinUnit, totals.nCoins, false, RavenUnits::separatorAlways);
+    int nNamed = 0;
+    for (const auto& asset : totals.assets) {
+        if (nNamed++ >= nMaxAssets)
+            break;
+        parts << RavenUnits::formatWithCustomName(asset.first, asset.second.first, asset.second.second, false, RavenUnits::separatorAlways);
+    }
+    QString text = (totals.nRows == 1 ? tr("1 transaction shown, total: %1") : tr("%1 transactions shown, total: %2").arg(totals.nRows))
+                       .arg(parts.join(", "));
+    const int nMore = (int)totals.assets.size() - nMaxAssets;
+    if (nMore > 0)
+        text += " " + (nMore == 1 ? tr("and 1 more asset") : tr("and %1 more assets").arg(nMore));
+    return text;
+}
+
+void TransactionView::updateTotal()
+{
+    if (!totalLabel || !transactionProxyModel || !model || !model->getOptionsModel())
+        return;
+    totalLabel->setText(formatTotals(computeTotals(transactionProxyModel), model->getOptionsModel()->getDisplayUnit()));
 }
 
 void TransactionView::chooseDate(int idx)

@@ -411,6 +411,12 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     issueUnique = new QAction(tr("Issue Unique Asset"), this);
     reissue = new QAction(tr("Reissue Asset"), this);
     openURL = new QAction(tr("Open IPFS in Browser"), this);
+    // Hide assets one does not want to see, such as unsolicited ones (upstream #432): nothing is sent or burned
+    hideAction = new QAction(tr("Hide Asset"), this);
+    hideAction->setObjectName("Hide");
+    showHiddenAction = new QAction(tr("Show Hidden Assets"), this);
+    showHiddenAction->setObjectName("ShowHidden");
+    showHiddenAction->setCheckable(true);
 
     sendAction->setObjectName("Send");
     issueSub->setObjectName("Sub");
@@ -433,6 +439,9 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     contextMenu->addSeparator();
     contextMenu->addAction(copyNameAction);
     contextMenu->addAction(copyAmountAction);
+    contextMenu->addSeparator();
+    contextMenu->addAction(hideAction);
+    contextMenu->addAction(showHiddenAction);
 
     applyChrome();
 }
@@ -509,6 +518,12 @@ void OverviewPage::handleAssetRightClicked(const QModelIndex &index)
 
         }
 
+        const QString fullName = index.data(AssetTableModel::AssetNameRole).toString();
+        const bool fHidden = AssetFilterProxy::loadHiddenNames().contains(fullName);
+        hideAction->setText(fHidden ? tr("Show Asset Again") : tr("Hide Asset"));
+        hideAction->setEnabled(index.isValid());
+        showHiddenAction->setChecked(assetFilter->isShowingHidden());
+
         QAction* action = contextMenu->exec(QCursor::pos());
 
         if (action) {
@@ -526,6 +541,10 @@ void OverviewPage::handleAssetRightClicked(const QModelIndex &index)
                 GUIUtil::setClipboard(index.data(AssetTableModel::FormattedAmountRole).toString());
             else if (action->objectName() == "Copy Hash")
                 GUIUtil::setClipboard(ipfshash);
+            else if (action->objectName() == "Hide")
+                assetFilter->setHiddenNames(AssetFilterProxy::setNameHidden(fullName, !fHidden));
+            else if (action->objectName() == "ShowHidden")
+                assetFilter->setShowHidden(showHiddenAction->isChecked());
             else if (action->objectName() == "Browse") {
                 QDesktopServices::openUrl(QUrl::fromUserInput(ipfsbrowser.replace("%s", ipfshash)));
             }
@@ -616,6 +635,7 @@ void OverviewPage::setWalletModel(WalletModel *model)
         assetFilter->setDynamicSortFilter(true);
         assetFilter->setSortRole(AssetTableModel::AssetNameRole);
         assetFilter->sort(AssetTableModel::Name, Qt::AscendingOrder);
+        assetFilter->setHiddenNames(AssetFilterProxy::loadHiddenNames());
         ui->listAssets->setModel(assetFilter.get());
         ui->listAssets->setAutoFillBackground(false);
         connect(assetFilter.get(), SIGNAL(rowsInserted(QModelIndex,int,int)), this, SLOT(updateAssetEmpty()));

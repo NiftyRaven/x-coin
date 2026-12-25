@@ -76,6 +76,10 @@ public:
         RawDecorationRole,
         /** RVN or name of an asset */
         AssetNameRole,
+        /** Whether it is the name of an asset that moved in this row */
+        IsAssetRole,
+        /** Decimals of the asset that moved in this row (8 for coins) */
+        AssetUnitsRole,
     };
 
     int rowCount(const QModelIndex &parent) const;

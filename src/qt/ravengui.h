@@ -56,6 +56,11 @@ class RavenGUI : public QMainWindow
 
 public:
     static const QString DEFAULT_WALLET;
+    /** Title and text of the notification of a new transaction; false if there is none to show (a received asset
+        whose name is in hiddenAssets, the names hidden in the asset list). assetName is XFER (or empty) for coins. */
+    static bool incomingNotification(const QString& date, int unit, const CAmount& amount, const QString& type,
+                                     const QString& address, const QString& label, const QString& assetName,
+                                     const QStringList& hiddenAssets, QString& title, QString& text);
     static const std::string DEFAULT_UIPLATFORM;
 
     explicit RavenGUI(const PlatformStyle *platformStyle, const NetworkStyle *networkStyle, QWidget *parent = 0);

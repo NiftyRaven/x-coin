@@ -720,6 +720,11 @@ QVariant TransactionTableModel::data(const QModelIndex &index, int role) const
                assetName.append(QString(RavenUnits::name(walletModel->getOptionsModel()->getDisplayUnit())));
             return assetName;
         }
+    case IsAssetRole:
+        // as the amount and name columns tell them apart
+        return rec->assetName != "RVN" && rec->assetName != "XFER";
+    case AssetUnitsRole:
+        return (int)rec->units;
     case StatusRole:
         return rec->status.status;
     }
