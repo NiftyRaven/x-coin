@@ -193,6 +193,11 @@ class RewardsTest(RavenTestFramework):
         assert_equal(n1.getreceivedbyaddress(shareholder_addr3, 0), 500)
         assert_equal(n0.getreceivedbyaddress(shareholder_addr4, 0), 600)
 
+        self.log.info("Purging the snapshot")
+        assert_equal(n2.purgesnapshot("STOCK1", tgt_block_height), {"name": "STOCK1", "height": tgt_block_height})
+        assert_equal(n2.getsnapshot("STOCK1", tgt_block_height), None)
+        assert_equal(n0.getsnapshot("STOCK1", tgt_block_height)["name"], "STOCK1")
+
     # Basic functionality test - ASSET reward
     # - create the main owner address
     # - mine blocks to have enough RVN for the reward fees, plus purchasing the asset
@@ -264,7 +269,7 @@ class RewardsTest(RavenTestFramework):
         self.log.info("Requesting snapshot of STOCK2 ownership in 100 blocks")
         n0.requestsnapshot(asset_name="STOCK2", block_height=tgt_block_height)
 
-        # Mine 60 blocks to make sure the -minrewardsheight is met
+        # Mine 60 blocks to make sure the -minrewardheight is met
         n0.generate(61)
 
         self.log.info("Retrieving snapshot request")
@@ -453,7 +458,7 @@ class RewardsTest(RavenTestFramework):
         self.log.info(
             "Initiating failing reward payout because we are only 15 block ahead of the snapshot instead of 60")
         assert_raises_rpc_error(-32600,
-                                "For security of the rewards payout, it is recommended to wait until chain is 60 blocks ahead of the snapshot height. You can modify this by using the -minrewardsheight.",
+                                "For security of the rewards payout, it is recommended to wait until chain is 60 blocks ahead of the snapshot height. You can change this with the -minrewardheight option.",
                                 n0.distributereward, "STOCK6", tgt_block_height, "RVN", 2000, owner_addr0)
 
     # Attempts a payout using a custom rewards height of 15, and they have low rvn balance
@@ -500,6 +505,11 @@ class RewardsTest(RavenTestFramework):
         self.sync_all()
 
         assert_equal(n1.getdistributestatus("STOCK7", tgt_block_height, "RVN", 2000, owner_addr0)['Status'], 3)
+        for height_name in ["snapshot_height", "block_height"]:  # block_height is the old name
+            status = n1.cli.getdistributestatus(**{"asset_name": "STOCK7", height_name: tgt_block_height, "distribution_asset_name": "RVN",
+                                                   "gross_distribution_amount": 2000, "exception_addresses": owner_addr0})
+            assert_equal(status['Status'], 3)
+        assert_equal(n1.cli.listaddressesbyasset(asset_name="STOCK7", onlytotal="true"), n1.listaddressesbyasset("STOCK7", True))
 
         n0.sendtoaddress(n1.getnewaddress(), 3000)
         n0.generate(5)

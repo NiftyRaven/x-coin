@@ -10,6 +10,7 @@
 #include "chainparams.h"
 #include "rpcnestedtests.h"
 #include "util.h"
+#include "unitstests.h"
 #include "uritests.h"
 #include "compattests.h"
 #include "shortcuttests.h"
@@ -72,6 +73,11 @@ int main(int argc, char *argv[])
             return 1;
         LotteryChartsTests lotteryChartsTests;
         if (QTest::qExec(&lotteryChartsTests) != 0)
+            return 1;
+    }
+    {
+        UnitsTests unitsTests;
+        if (QTest::qExec(&unitsTests) != 0)
             return 1;
     }
 

@@ -19,6 +19,13 @@ class WalletEncryptionTest(RavenTestFramework):
         passphrase = "WalletPassphrase"
         passphrase2 = "SecondWalletPassphrase"
 
+        # The help must not depend on the state of the wallet
+        commands = ["encryptwallet", "walletpassphrase", "walletpassphrasechange", "walletlock"]
+        for command in commands:
+            assert self.nodes[0].help(command).startswith(command)
+        assert_raises_rpc_error(-15, "unencrypted wallet", self.nodes[0].walletpassphrase, passphrase, 10)
+        assert_raises_rpc_error(-15, "unencrypted wallet", self.nodes[0].walletlock)
+
         # Make sure the wallet isn't encrypted first
         address = self.nodes[0].getnewaddress()
         privkey = self.nodes[0].dumpprivkey(address)
@@ -28,6 +35,9 @@ class WalletEncryptionTest(RavenTestFramework):
         # Encrypt the wallet
         self.nodes[0].node_encrypt_wallet(passphrase)
         self.start_node(0)
+
+        for command in commands:
+            assert self.nodes[0].help(command).startswith(command)
 
         # Test that the wallet is encrypted
         assert_raises_rpc_error(-13, "Please enter the wallet passphrase with walletpassphrase first", self.nodes[0].dumpprivkey, address)

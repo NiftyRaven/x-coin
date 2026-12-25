@@ -26,7 +26,10 @@
 #endif
 #include "warnings.h"
 
+#include <algorithm>
+#include <limits>
 #include <stdint.h>
+#include <tuple>
 #ifdef HAVE_MALLOC_INFO
 #include <malloc.h>
 #endif
@@ -699,9 +702,45 @@ bool getAddressesFromParams(const UniValue& params, std::vector<std::pair<uint16
     return true;
 }
 
-bool heightSort(std::pair<CAddressUnspentKey, CAddressUnspentValue> a,
-                std::pair<CAddressUnspentKey, CAddressUnspentValue> b) {
-    return a.second.blockHeight < b.second.blockHeight;
+bool heightSort(const std::pair<CAddressUnspentKey, CAddressUnspentValue>& a,
+                const std::pair<CAddressUnspentKey, CAddressUnspentValue>& b) {
+    return std::tie(a.second.blockHeight, a.first.txhash, a.first.index, a.first.asset) <
+           std::tie(b.second.blockHeight, b.first.txhash, b.first.index, b.first.asset);
+}
+
+bool deltaSort(const std::pair<CAddressIndexKey, CAmount>& a, const std::pair<CAddressIndexKey, CAmount>& b) {
+    return std::tie(a.first.blockHeight, a.first.txindex, a.first.txhash, a.first.index, a.first.spending, a.first.asset) <
+           std::tie(b.first.blockHeight, b.first.txindex, b.first.txhash, b.first.index, b.first.spending, b.first.asset);
+}
+
+/** Reads the "limit" of a paged address index call, 0 if there is none */
+static size_t GetPageLimit(const UniValue& param)
+{
+    const UniValue& limit = find_value(param, "limit");
+    if (limit.isNull())
+        return 0;
+    if (!limit.isNum() || limit.get_int() < 1)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "limit must be a positive number");
+    return limit.get_int();
+}
+
+/** Reads the fields of "after", the last entry of the previous page. Returns false if there is none. */
+static bool GetPageStart(const UniValue& param, int& height, uint256& txid, size_t& index, std::string& asset, const std::string& indexName)
+{
+    const UniValue& after = find_value(param, "after");
+    if (after.isNull())
+        return false;
+    if (!after.isObject())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "after must be the last entry of the previous page");
+    const UniValue& n = find_value(after, indexName);
+    const UniValue& name = find_value(after, "assetName");
+    if (!find_value(after, "height").isNum() || !find_value(after, "txid").isStr() || !n.isNum() || n.get_int() < 0 || !name.isStr())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("after needs height, txid, %s and assetName of the last entry of the previous page", indexName));
+    height = find_value(after, "height").get_int();
+    txid = ParseHashV(find_value(after, "txid"), "after.txid");
+    index = n.get_int();
+    asset = name.get_str();
+    return true;
 }
 
 bool timestampSort(std::pair<CMempoolAddressDeltaKey, CMempoolAddressDelta> a,
@@ -815,6 +854,8 @@ UniValue getaddressutxos(const JSONRPCRequest& request)
             "    ],\n"
             "  \"chainInfo\",  (boolean, optional, default false) Include chain info with results\n"
             "  \"assetName\"   (string, optional) Get UTXOs for a particular asset instead of XFER ('*' for all assets).\n"
+            "  \"limit\"       (number, optional) Return at most this many UTXOs, oldest first\n"
+            "  \"after\"       (object, optional) Continue after this UTXO, the last one of the previous page as it was returned\n"
             "}\n"
             "\nResult\n"
             "[\n"
@@ -837,7 +878,12 @@ UniValue getaddressutxos(const JSONRPCRequest& request)
 
     bool includeChainInfo = false;
     std::string assetName = RVN;
+    size_t limit = 0;
+    bool fAfter = false;
+    std::pair<CAddressUnspentKey, CAddressUnspentValue> after;
     if (request.params[0].isObject()) {
+        limit = GetPageLimit(request.params[0]);
+        fAfter = GetPageStart(request.params[0], after.second.blockHeight, after.first.txhash, after.first.index, after.first.asset, "outputIndex");
         UniValue chainInfo = find_value(request.params[0].get_obj(), "chainInfo");
         if (chainInfo.isBool()) {
             includeChainInfo = chainInfo.get_bool();
@@ -874,7 +920,8 @@ UniValue getaddressutxos(const JSONRPCRequest& request)
 
     UniValue utxos(UniValue::VARR);
 
-    for (std::vector<std::pair<CAddressUnspentKey, CAddressUnspentValue> >::const_iterator it=unspentOutputs.begin(); it!=unspentOutputs.end(); it++) {
+    auto it = fAfter ? std::upper_bound(unspentOutputs.begin(), unspentOutputs.end(), after, heightSort) : unspentOutputs.begin();
+    for (; it!=unspentOutputs.end() && (limit == 0 || utxos.size() < limit); it++) {
         UniValue output(UniValue::VOBJ);
         std::string address;
         if (!getAddressFromIndex(it->first.type, it->first.hashBytes, address)) {
@@ -929,6 +976,8 @@ UniValue getaddressdeltas(const JSONRPCRequest& request)
             "  \"end\" (number) The end block height\n"
             "  \"chainInfo\" (boolean) Include chain info in results, only applies if start and end specified\n"
             "  \"assetName\"   (string, optional) Get deltas for a particular asset instead of XFER.\n"
+            "  \"limit\"       (number, optional) Return at most this many deltas, oldest first\n"
+            "  \"after\"       (object, optional) Continue after this delta, the last one of the previous page as it was returned\n"
             "}\n"
             "\nResult:\n"
             "[\n"
@@ -937,6 +986,7 @@ UniValue getaddressdeltas(const JSONRPCRequest& request)
             "    \"satoshis\"  (number) The difference of satoshis\n"
             "    \"txid\"  (string) The related txid\n"
             "    \"index\"  (number) The related input or output index\n"
+            "    \"blockindex\"  (number) The position of the transaction in the block\n"
             "    \"height\"  (number) The block height\n"
             "    \"address\"  (string) The base58check encoded address\n"
             "  }\n"
@@ -980,6 +1030,22 @@ UniValue getaddressdeltas(const JSONRPCRequest& request)
         }
     }
 
+    const size_t limit = GetPageLimit(request.params[0]);
+    std::pair<CAddressIndexKey, CAmount> after;
+    const bool fAfter = GetPageStart(request.params[0], after.first.blockHeight, after.first.txhash, after.first.index, after.first.asset, "index");
+    if (fAfter) {
+        const UniValue& blockindex = find_value(find_value(request.params[0], "after"), "blockindex");
+        const UniValue& satoshis = find_value(find_value(request.params[0], "after"), "satoshis");
+        if (!blockindex.isNum() || !satoshis.isNum())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "after needs blockindex and satoshis of the last entry of the previous page");
+        after.first.txindex = blockindex.get_int();
+        after.first.spending = satoshis.get_int64() < 0;
+    }
+
+    // No need to read what comes before
+    const int readStart = fAfter ? std::max(start, after.first.blockHeight) : start;
+    const int readEnd = fAfter && end == 0 ? std::numeric_limits<int>::max() : end;
+
     std::vector<std::pair<uint160, int> > addresses;
 
     if (!getAddressesFromParams(request.params, addresses)) {
@@ -989,8 +1055,8 @@ UniValue getaddressdeltas(const JSONRPCRequest& request)
     std::vector<std::pair<CAddressIndexKey, CAmount> > addressIndex;
 
     for (std::vector<std::pair<uint160, int> >::iterator it = addresses.begin(); it != addresses.end(); it++) {
-        if (start > 0 && end > 0) {
-            if (!GetAddressIndex((*it).first, (*it).second, assetName, addressIndex, start, end)) {
+        if (readStart > 0 && readEnd > 0) {
+            if (!GetAddressIndex((*it).first, (*it).second, assetName, addressIndex, readStart, readEnd)) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "No information available for address");
             }
         } else {
@@ -1002,7 +1068,10 @@ UniValue getaddressdeltas(const JSONRPCRequest& request)
 
     UniValue deltas(UniValue::VARR);
 
-    for (std::vector<std::pair<CAddressIndexKey, CAmount> >::const_iterator it=addressIndex.begin(); it!=addressIndex.end(); it++) {
+    if (limit > 0 || fAfter)
+        std::sort(addressIndex.begin(), addressIndex.end(), deltaSort);
+    auto it = fAfter ? std::upper_bound(addressIndex.begin(), addressIndex.end(), after, deltaSort) : addressIndex.begin();
+    for (; it!=addressIndex.end() && (limit == 0 || deltas.size() < limit); it++) {
         std::string address;
         if (!getAddressFromIndex(it->first.type, it->first.hashBytes, address)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Unknown address type");
@@ -1321,11 +1390,57 @@ UniValue getspentinfo(const JSONRPCRequest& request)
     return obj;
 }
 
+UniValue getindexinfo(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 1)
+        throw std::runtime_error(
+            "getindexinfo ( \"index_name\" )\n"
+            "\nReturns the status of the indexes that are enabled in the node.\n"
+            "All of them are written together with the chain state, so none of them lags behind the tip.\n"
+            "\nArguments:\n"
+            "1. \"index_name\"     (string, optional) Return only this index, or nothing if it is not enabled\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"name\": {                    (json object) txindex, addressindex, assetindex, spentindex or timestampindex\n"
+            "    \"synced\": true|false,      (boolean) Whether the index has reached the best header the node knows\n"
+            "    \"best_block_height\": xxx   (numeric) The height of the last block in the index\n"
+            "  }, ...\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getindexinfo", "")
+            + HelpExampleRpc("getindexinfo", "")
+            + HelpExampleCli("getindexinfo", "txindex")
+            + HelpExampleRpc("getindexinfo", "\"txindex\"")
+        );
+
+    const std::string wanted = request.params[0].isNull() ? "" : request.params[0].get_str();
+    const std::pair<const char*, bool> indexes[] = {
+        {"txindex", fTxIndex},
+        {"addressindex", fAddressIndex},
+        {"assetindex", fAssetIndex},
+        {"spentindex", fSpentIndex},
+        {"timestampindex", fTimestampIndex},
+    };
+
+    LOCK(cs_main);
+    UniValue result(UniValue::VOBJ);
+    for (const auto& index : indexes) {
+        if (!index.second || (!wanted.empty() && wanted != index.first))
+            continue;
+        UniValue entry(UniValue::VOBJ);
+        entry.push_back(Pair("synced", !fReindex && !fImporting && pindexBestHeader != nullptr && chainActive.Height() >= pindexBestHeader->nHeight));
+        entry.push_back(Pair("best_block_height", chainActive.Height()));
+        result.push_back(Pair(index.first, entry));
+    }
+    return result;
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
     { "control",            "getinfo",                &getinfo,                {} }, /* uses wallet if enabled */
     { "control",            "getmemoryinfo",          &getmemoryinfo,          {"mode"} },
+    { "util",               "getindexinfo",           &getindexinfo,           {"index_name"} },
     { "util",               "validateaddress",        &validateaddress,        {"address"} }, /* uses wallet if enabled */
     { "util",               "createmultisig",         &createmultisig,         {"nrequired","keys"} },
     { "util",               "verifymessage",          &verifymessage,          {"address","signature","message"} },
@@ -1339,7 +1454,7 @@ static const CRPCCommand commands[] =
     { "addressindex",       "getaddressbalance",      &getaddressbalance,      {"addresses","includeAssets"} },
 
     /* Blockchain */
-    { "blockchain",         "getspentinfo",           &getspentinfo,           {} },
+    { "blockchain",         "getspentinfo",           &getspentinfo,           {"txid_index"} },
 
     /* Not shown in help */
     { "hidden",             "setmocktime",            &setmocktime,            {"timestamp"}},

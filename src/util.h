@@ -190,6 +190,10 @@ fs::path GetDefaultDataDir();
 
 const fs::path &GetDataDir(bool fNetSpecific = true);
 
+//! Where the blk*.dat and rev*.dat files are. With fNetSpecific false, the directory given with -blocksdir.
+//! Empty if that does not exist.
+const fs::path &GetBlocksDir(bool fNetSpecific = true);
+
 void ClearDatadirCache();
 
 fs::path GetConfigFile(const std::string &confPath);

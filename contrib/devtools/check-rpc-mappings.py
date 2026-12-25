@@ -12,6 +12,9 @@ import sys
 
 # Source files (relative to root) to scan for dispatch tables
 SOURCES = [
+    "src/rpc/assets.cpp",
+    "src/rpc/messages.cpp",
+    "src/rpc/rewards.cpp",
     "src/rpc/server.cpp",
     "src/rpc/blockchain.cpp",
     "src/rpc/mining.cpp",
@@ -49,13 +52,14 @@ def process_commands(fname):
         for line in f:
             line = line.rstrip()
             if not in_rpcs:
-                if re.match("static const CRPCCommand .*\[\] =", line):
+                if re.match(r"static const CRPCCommand .*\[\] =", line):
                     in_rpcs = True
             else:
-                if line.startswith('};'):
+                # The last entry of a table may have no comma
+                if line.strip().startswith('};'):
                     in_rpcs = False
-                elif '{' in line and '"' in line:
-                    m = re.search('{ *("[^"]*"), *("[^"]*"), *&([^,]*), *{([^}]*)} *},', line)
+                elif '{' in line and '"' in line and not line.strip().startswith('//'):
+                    m = re.search('{ *("[^"]*"), *("[^"]*"), *&([^,]*), *{([^}]*)} *},?', line)
                     assert m, 'No match to table expression: %s' % line
                     name = parse_string(m.group(2))
                     args_str = m.group(4).strip()
@@ -80,7 +84,7 @@ def process_mapping(fname):
             else:
                 if line.startswith('};'):
                     in_rpcs = False
-                elif '{' in line and '"' in line:
+                elif '{' in line and '"' in line and not line.strip().startswith('//'):
                     m = re.search('{ *("[^"]*"), *([0-9]+) *, *("[^"]*") *},', line)
                     assert m, 'No match to table expression: %s' % line
                     name = parse_string(m.group(1))
@@ -111,6 +115,10 @@ def main():
     # Check mapping consistency
     errors = 0
     for (cmdname, argidx, argname) in mapping:
+        if cmdname not in cmds_by_name:
+            print('ERROR: %s in vRPCConvertParams is in no dispatch table' % cmdname)
+            errors += 1
+            continue
         try:
             rargnames = cmds_by_name[cmdname].args[argidx].names
         except IndexError:

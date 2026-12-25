@@ -578,6 +578,8 @@ fs::path GetDefaultDataDir()
 
 static fs::path pathCached;
 static fs::path pathCachedNetSpecific;
+static fs::path blocksPathCached;
+static fs::path blocksPathCachedNetSpecific;
 static CCriticalSection csPathCached;
 
 const fs::path &GetDataDir(bool fNetSpecific)
@@ -612,12 +614,44 @@ const fs::path &GetDataDir(bool fNetSpecific)
     return path;
 }
 
+const fs::path &GetBlocksDir(bool fNetSpecific)
+{
+
+    LOCK(csPathCached);
+
+    fs::path &path = fNetSpecific ? blocksPathCachedNetSpecific : blocksPathCached;
+
+    // This can be called during exceptions by LogPrintf(), so we cache the
+    // value so we don't have to do memory allocations after that.
+    if (!path.empty())
+        return path;
+
+    if (gArgs.IsArgSet("-blocksdir")) {
+        path = fs::system_complete(gArgs.GetArg("-blocksdir", ""));
+        if (!fs::is_directory(path)) {
+            path = "";
+            return path;
+        }
+    } else {
+        path = GetDataDir(false);
+    }
+    if (fNetSpecific) {
+        path /= BaseParams().DataDir();
+        path /= "blocks";
+        fs::create_directories(path);
+    }
+
+    return path;
+}
+
 void ClearDatadirCache()
 {
     LOCK(csPathCached);
 
     pathCached = fs::path();
     pathCachedNetSpecific = fs::path();
+    blocksPathCached = fs::path();
+    blocksPathCachedNetSpecific = fs::path();
 }
 
 fs::path GetConfigFile(const std::string &confPath)
