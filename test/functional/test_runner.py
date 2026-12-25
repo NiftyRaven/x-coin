@@ -174,6 +174,7 @@ BASE_SCRIPTS= [
     'p2p_orphan_processing.py',
     'rpc_named_arguments.py',
     'rpc_uptime.py',
+    'feature_nulldummy.py',
     'rpc_assettransfer.py',
     'feature_loadblock.py',
     'p2p_leak_tx.py'
@@ -187,7 +188,6 @@ SKIPPED_TESTS = [
     'feature_assumevalid.py',
     'feature_cltv.py',              #TODO - fix mininode rehash methods to use X16R
     'feature_dersig.py',            #TODO - fix mininode rehash methods to use X16R
-    'feature_nulldummy.py',         #TODO - fix mininode rehash methods to use X16R
     'feature_pruning.py',
     'feature_rbf.py',
     'feature_segwit.py',            #TODO - fix mininode rehash methods to use X16R
@@ -379,6 +379,10 @@ def run_tests(test_list, src_dir, build_dir, exeext, tmpdir, use_term_control, j
     cache_dir = "%s/test/cache" % build_dir
     if os.path.isdir(cache_dir):
         print("%sWARNING!%s There is a cache directory here: %s. If tests fail unexpectedly, try deleting the cache directory." % (BOLD[1], BOLD[0], cache_dir))
+
+    # Many tests make blocks: without this program they would fail in their network threads, after a timeout
+    if not os.path.isfile(build_dir + '/src/test/test_raven_hash' + exeext):
+        print("%sWARNING!%s src/test/test_raven_hash is missing, tests that make blocks will fail" % (BOLD[1], BOLD[0]))
 
     #Set env vars
     if "XCOIND" not in os.environ:
