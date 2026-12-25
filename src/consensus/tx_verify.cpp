@@ -26,6 +26,38 @@
 #include "txmempool.h"
 #include "utilmoneystr.h"
 
+namespace {
+
+/** True when a new-asset name is already issued or already claimed in the mempool. */
+bool NewAssetNameAlreadyClaimed(CAssetsCache* assetCache, const std::string& assetName, bool fCheckMempool)
+{
+    if (assetCache && assetCache->CheckIfAssetExists(assetName, true))
+        return true;
+    if (fCheckMempool) {
+        LOCK(mempool.cs);
+        if (mempool.mapAssetToHash.count(assetName))
+            return true;
+    }
+    return false;
+}
+
+bool UniqueAssetNameAlreadyClaimed(CAssetsCache* assetCache, const CTransaction& tx, bool fCheckMempool)
+{
+    for (const auto& out : tx.vout) {
+        if (!IsScriptNewUniqueAsset(out.scriptPubKey))
+            continue;
+        CNewAsset asset;
+        std::string address;
+        if (!AssetFromScript(out.scriptPubKey, asset, address))
+            continue;
+        if (NewAssetNameAlreadyClaimed(assetCache, asset.strName, fCheckMempool))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
 bool IsFinalTx(const CTransaction &tx, int nBlockHeight, int64_t nBlockTime)
 {
     if (tx.nLockTime == 0)
@@ -818,21 +850,27 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             AssetType assetType;
             IsAssetNameValid(asset.strName, assetType);
 
-            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool))
+            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool)) {
+                if (fCheckMempool && NewAssetNameAlreadyClaimed(assetCache, asset.strName, true))
+                    return state.DoS(0, false, REJECT_DUPLICATE, strError);
                 return state.DoS(100, false, REJECT_INVALID, strError);
+            }
 
             if (assetType == AssetType::ROOT) {
                 std::string xid;
                 if (!ParseXAccountAssignment(tx, xid))
                     return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-root-missing-xaccount", false, "", tx.GetHash());
                 std::string existing;
-                if (CheckIfXAccountAssigned(xid, &existing) && existing != asset.strName)
+                if (CheckIfXAccountAssigned(xid, &existing) && existing != asset.strName) {
+                    if (fCheckMempool)
+                        return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-xaccount-already-assigned", false, "", tx.GetHash());
                     return state.DoS(100, false, REJECT_INVALID, "bad-txns-xaccount-already-assigned", false, "", tx.GetHash());
+                }
                 if (fCheckMempool) {
                     LOCK(mempool.cs);
                     auto it = mempool.mapXAccountToHash.find(xid);
                     if (it != mempool.mapXAccountToHash.end() && it->second != tx.GetHash())
-                        return state.DoS(100, false, REJECT_INVALID, "bad-txns-xaccount-already-in-mempool", false, "", tx.GetHash());
+                        return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-xaccount-already-in-mempool", false, "", tx.GetHash());
                 }
             }
 
@@ -846,8 +884,11 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (!ContextualCheckReissueAsset(assetCache, reissue_asset, strError, tx))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-reissue-contextual-" + strError, false, "", tx.GetHash());
         } else if (tx.IsNewUniqueAsset()) {
-            if (!ContextualCheckUniqueAssetTx(assetCache, strError, tx))
+            if (!ContextualCheckUniqueAssetTx(assetCache, strError, tx)) {
+                if (fCheckMempool && UniqueAssetNameAlreadyClaimed(assetCache, tx, true))
+                    return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-issue-unique-contextual-" + strError, false, "", tx.GetHash());
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-unique-contextual-" + strError, false, "", tx.GetHash());
+            }
         } else if (tx.IsNewMsgChannelAsset()) {
             if (!AreMessagesDeployed())
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-msgchannel-before-messaging-is-active", false, "", tx.GetHash());
@@ -857,9 +898,12 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (!MsgChannelAssetFromTransaction(tx, asset, strAddress))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-msgchannel-serialzation-failed", false, "", tx.GetHash());
 
-            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool))
+            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool)) {
+                if (fCheckMempool && NewAssetNameAlreadyClaimed(assetCache, asset.strName, true))
+                    return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-issue-msgchannel-contextual-" + strError);
                 return state.DoS(100, error("%s: %s", __func__, strError), REJECT_INVALID,
                                  "bad-txns-issue-msgchannel-contextual-" + strError);
+            }
         } else if (tx.IsNewQualifierAsset()) {
             if (!AreRestrictedAssetsDeployed())
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-restricted-assets-removed", false, "", tx.GetHash());
@@ -869,8 +913,11 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (!QualifierAssetFromTransaction(tx, asset, strAddress))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-qualifier-serialzation-failed", false, "", tx.GetHash());
 
-            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool))
+            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool)) {
+                if (fCheckMempool && NewAssetNameAlreadyClaimed(assetCache, asset.strName, true))
+                    return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-issue-qualfier-contextual" + strError, false, "", tx.GetHash());
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-qualfier-contextual" + strError, false, "", tx.GetHash());
+            }
 
         } else if (tx.IsNewRestrictedAsset()) {
             if (!AreRestrictedAssetsDeployed())
@@ -882,8 +929,11 @@ bool Consensus::CheckTxAssets(const CTransaction& tx, CValidationState& state, c
             if (!RestrictedAssetFromTransaction(tx, asset, strAddress))
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-restricted-serialzation-failed", false, "", tx.GetHash());
 
-            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool))
+            if (!ContextualCheckNewAsset(assetCache, asset, strError, fCheckMempool)) {
+                if (fCheckMempool && NewAssetNameAlreadyClaimed(assetCache, asset.strName, true))
+                    return state.DoS(0, false, REJECT_DUPLICATE, "bad-txns-issue-restricted-contextual" + strError, false, "", tx.GetHash());
                 return state.DoS(100, false, REJECT_INVALID, "bad-txns-issue-restricted-contextual" + strError, false, "", tx.GetHash());
+            }
 
             // Get verifier string
             CNullAssetTxVerifierString verifier;
