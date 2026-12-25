@@ -10,6 +10,7 @@
 #include "consensus/validation.h"
 #include "core_io.h"
 #include "httpserver.h"
+#include <init.h> // ShutdownRequested (src/init.h, not wallet/init.h)
 #include "validation.h"
 #include "net.h"
 #include "policy/feerate.h"
@@ -3481,15 +3482,18 @@ UniValue rescanblockchain(const JSONRPCRequest& request)
     }
 
     CBlockIndex *stopBlock = pwallet->ScanForWalletTransactions(pindexStart, pindexStop, true);
+    if (pwallet->IsAbortingRescan()) {
+        throw JSONRPCError(RPC_MISC_ERROR, "Rescan aborted.");
+    }
     if (!stopBlock) {
-        if (pwallet->IsAbortingRescan()) {
-            throw JSONRPCError(RPC_MISC_ERROR, "Rescan aborted.");
-        }
         // if we got a nullptr returned, ScanForWalletTransactions did rescan up to the requested stopindex
         stopBlock = pindexStop ? pindexStop : chainActive.Tip();
     }
+    else if (ShutdownRequested()) {
+        throw JSONRPCError(RPC_MISC_ERROR, "Rescan stopped: the node is shutting down.");
+    }
     else {
-        throw JSONRPCError(RPC_MISC_ERROR, "Rescan failed. Potentially corrupted data files.");
+        throw JSONRPCError(RPC_MISC_ERROR, strprintf("Rescan failed at block %d. Potentially corrupted data files.", stopBlock->nHeight));
     }
 
     UniValue response(UniValue::VOBJ);

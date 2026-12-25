@@ -71,6 +71,7 @@ EXTENDED_SCRIPTS = [
 BASE_SCRIPTS= [
     # Scripts that are run by the build process.
     # Longest test should go first, to favor running tests in parallel
+    'wallet_asset_change_fee_retry.py',  # about 6 minutes: a 6,000-block regtest chain
     # vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv Tests less than 2m vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
     'wallet_backup.py',
     'wallet_hd.py',
@@ -90,11 +91,13 @@ BASE_SCRIPTS= [
     'mempool_limit.py',
     'feature_assets.py',
     'feature_messaging.py',
+    'feature_messaging_init.py',
     'feature_assets_reorg.py',
     'feature_assets_mempool.py',
     'feature_restricted_assets.py',
     'feature_raw_restricted_assets.py',
-    'wallet_bip44.py',    
+    'wallet_bip44.py',
+    'wallet_interrupted_first_start.py',    
     'wallet_bip44_multilanguage.py',
     'mining_prioritisetransaction.py',
     'feature_maxreorgdepth.py 4 --height=60 --tip_age=0 --should_reorg=0',      # Don't Reorg
@@ -112,6 +115,7 @@ BASE_SCRIPTS= [
     'interface_rest.py',
     'wallet_keypool_topup.py',
     'wallet_import_rescan.py',
+    'wallet_rescan_unreadable_block.py',
     'wallet_abandonconflict.py',
     'wallet_groups.py',
     'rpc_blockchain.py',

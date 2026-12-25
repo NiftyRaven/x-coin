@@ -14,6 +14,7 @@
 #include "consensus/validation.h"
 #include "fs.h"
 #include "init.h"
+#include <init.h> // ShutdownRequested: "init.h" here is wallet/init.h
 #include "key.h"
 #include "keystore.h"
 #include "validation.h"
@@ -199,6 +200,9 @@ void CWallet::DeriveNewChildKey(CWalletDB &walletdb, CKeyMetadata& metadata, CKe
             throw std::runtime_error(std::string(__func__) + ": seed not found");
         masterKey.SetSeed(seed.begin(), seed.size());
     } else {
+        // A BIP44 wallet derives everything from its BIP39 seed; without it there's nothing safe to derive from.
+        if (g_vchSeed.empty())
+            throw std::runtime_error(std::string(__func__) + ": BIP39 seed not loaded");
         masterKey.SetSeed(g_vchSeed.data(), g_vchSeed.size());
     }
 
@@ -503,8 +507,11 @@ bool CWallet::ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase,
 
 void CWallet::SetBestChain(const CBlockLocator& loc)
 {
+    LOCK(cs_wallet);
     CWalletDB walletdb(*dbw);
-    walletdb.WriteBestBlock(loc);
+    // After a rescan that stopped, the flushes of the chain state must not move the best block past the block the
+    // wallet has not scanned, or the next start would take the wallet as up to date (#1082)
+    walletdb.WriteBestBlock(nRescanStoppedHeight >= 0 ? locatorRescanStopped : loc);
 }
 
 bool CWallet::SetMinVersion(enum WalletFeature nVersion, CWalletDB* pwalletdbIn, bool fExplicit)
@@ -667,6 +674,18 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
 {
     if (IsCrypted())
         return false;
+
+    // The BIP39 seed is encrypted along with the keys. Without it, encrypting would stop half-way with some keys
+    // encrypted and others not, so refuse before anything changes.
+    if (hdChain.IsBip44()) {
+        uint256 hash;
+        std::vector<unsigned char> vchWords, vchPassphrase, vchSeed;
+        GetBip39Data(hash, vchWords, vchPassphrase, vchSeed);
+        if (vchSeed.empty()) {
+            LogPrintf("%s: the wallet has no BIP39 seed; not encrypting it\n", __func__);
+            return false;
+        }
+    }
 
     CKeyingMaterial _vMasterKey;
 
@@ -1570,6 +1589,71 @@ CPubKey CWallet::GenerateNewSeed()
 
 }
 
+bool CWallet::WriteBip39Data()
+{
+    LOCK(cs_wallet);
+    CWalletDB walletdb(*dbw);
+
+    std::string strWords(hdChain.vchMnemonic.begin(), hdChain.vchMnemonic.end());
+    std::vector<unsigned char> vchWords(hdChain.vchMnemonic.begin(), hdChain.vchMnemonic.end());
+    auto hash = Hash(strWords.begin(), strWords.end());
+    if (!walletdb.WriteBip39Words(hash, vchWords, false))
+        return false;
+    LoadWords(hash, vchWords);
+
+    std::vector<unsigned char> vchSeed(hdChain.vchSeed.begin(), hdChain.vchSeed.end());
+    if (!walletdb.WriteBip39VchSeed(vchSeed, false))
+        return false;
+    LoadVchSeed(vchSeed);
+
+    if (!hdChain.vchMnemonicPassphrase.empty()) {
+        std::vector<unsigned char> vchPassphrase(hdChain.vchMnemonicPassphrase.begin(), hdChain.vchMnemonicPassphrase.end());
+        if (!walletdb.WriteBip39Passphrase(vchPassphrase, false))
+            return false;
+        LoadPassphrase(vchPassphrase);
+    }
+    return true;
+}
+
+bool CWallet::CompleteBip39Data(bool& fNewWords)
+{
+    fNewWords = false;
+    LOCK(cs_wallet);
+    if (!hdChain.IsBip44() || IsCrypted())
+        return true;
+
+    uint256 hash;
+    std::vector<unsigned char> vchWords, vchPassphrase, vchSeed;
+    GetBip39Data(hash, vchWords, vchPassphrase, vchSeed);
+    if (!vchSeed.empty())
+        return true;
+
+    if (!vchWords.empty()) {
+        // The words were saved, the seed wasn't: compute it from them.
+        SecureString ssWords(vchWords.begin(), vchWords.end());
+        SecureString ssPassphrase(vchPassphrase.begin(), vchPassphrase.end());
+        SecureVector vchNewSeed;
+        CMnemonic::ToSeed(ssWords, ssPassphrase, vchNewSeed);
+        std::vector<unsigned char> vchSeedOut(vchNewSeed.begin(), vchNewSeed.end());
+        if (!CWalletDB(*dbw).WriteBip39VchSeed(vchSeedOut, false))
+            return false;
+        LoadVchSeed(vchSeedOut);
+        LogPrintf("%s: the BIP39 seed was missing; computed it from the saved words\n", __func__);
+    } else {
+        // Neither words nor seed were saved: they are gone. Make new ones; the keys in the wallet stay.
+        GenerateNewSeed();
+        if (!WriteBip39Data())
+            return false;
+        fNewWords = true;
+        LogPrintf("%s: the BIP39 words and seed were missing; made new ones\n", __func__);
+    }
+
+    // Keys in the pool may not come from the seed now in the wallet; don't hand them out.
+    if (!NewKeyPool())
+        return false;
+    return true;
+}
+
 CPubKey CWallet::DeriveNewSeed(const CKey& key)
 {
     int64_t nCreationTime = GetTime();
@@ -1780,7 +1864,7 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, CBlock
         ShowProgress(_("Rescanning..."), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
         double dProgressStart = GuessVerificationProgress(chainParams.TxData(), pindex);
         double dProgressTip = GuessVerificationProgress(chainParams.TxData(), chainActive.Tip());
-        while (pindex && !fAbortRescan)
+        while (pindex && !fAbortRescan && !ShutdownRequested())
         {
             if (pindex->nHeight % 100 == 0 && dProgressTip - dProgressStart > 0.0)
                 ShowProgress(_("Rescanning..."), std::max(1, std::min(99, (int)((GuessVerificationProgress(chainParams.TxData(), pindex) - dProgressStart) / (dProgressTip - dProgressStart) * 100))));
@@ -1804,8 +1888,16 @@ CBlockIndex* CWallet::ScanForWalletTransactions(CBlockIndex* pindexStart, CBlock
         }
         if (pindex && fAbortRescan) {
             LogPrintf("Rescan aborted at block %d. Progress=%f\n", pindex->nHeight, GuessVerificationProgress(chainParams.TxData(), pindex));
+            ret = pindex; // not scanned: a caller that keeps a best block must not move it past here
+        } else if (pindex && ShutdownRequested()) {
+            LogPrintf("Rescan interrupted by a shutdown at block %d. Progress=%f\n", pindex->nHeight, GuessVerificationProgress(chainParams.TxData(), pindex));
+            ret = pindex;
         }
         ShowProgress(_("Rescanning..."), 100); // hide progress dialog in GUI
+        if (!ret && nRescanStoppedHeight >= 0 && pindexStart->nHeight <= nRescanStoppedHeight &&
+            (!pindexStop || pindexStop->nHeight >= nRescanStoppedHeight)) {
+            nRescanStoppedHeight = -1; // this scan got through the block the earlier one stopped at
+        }
 
         fScanningWallet = false;
     }
@@ -3486,9 +3578,11 @@ bool CWallet::CreateTransactionAll(const std::vector<CRecipient>& vecSend, CWall
             CAmount nValueIn = 0;
 
             // Start with no fee and loop until there is enough fee
+            // The asset amounts of the selected asset inputs. They belong to the selection, so they are kept for a
+            // pass that keeps the inputs (pick_new_inputs false) and still owes their change.
+            std::map<std::string, CAmount> mapAssetsIn;
             while (true)
             {
-                std::map<std::string, CAmount> mapAssetsIn;
                 nChangePosInOut = nChangePosRequest;
                 txNew.vin.clear();
                 txNew.vout.clear();
@@ -4867,9 +4961,15 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
                 uiInterface.ShowMnemonic(CClientUIInterface::MODAL);
         }
 
-        // generate a new seed
-        if (walletInstance->hdChain.IsBip44())
+        // generate a new seed, and save its words and seed before any key is derived from it
+        if (walletInstance->hdChain.IsBip44()) {
             walletInstance->GenerateNewSeed();
+            if (!walletInstance->WriteBip39Data()) {
+                InitError(_("Error writing bip 39 words to database"));
+                return nullptr;
+            }
+            LogPrintf("Wallet: BIP39 words and seed saved\n");
+        }
 
         // Top up the keypool
         if (!walletInstance->TopUpKeyPool()) {
@@ -4891,45 +4991,25 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
         }
     }
 
+    // A wallet whose first start was interrupted before its BIP39 data was saved (by versions that saved it last).
+    if (!fFirstRun) {
+        bool fNewWords = false;
+        if (!walletInstance->CompleteBip39Data(fNewWords)) {
+            InitError(_("Error writing bip 39 words to database"));
+            return nullptr;
+        }
+        if (fNewWords) {
+            InitWarning(_("The wallet's recovery words were never saved: its first start was interrupted. New recovery words "
+                          "were made. Write them down (getmywords), make a new backup, and move the funds to new addresses."));
+        }
+    }
+
     LogPrintf(" wallet      %15dms\n", GetTimeMillis() - nStart);
 
     RegisterValidationInterface(walletInstance);
 
     // Try to top up keypool. No-op if the wallet is locked.
     walletInstance->TopUpKeyPool();
-
-    if (walletInstance->hdChain.IsBip44() && fFirstRun) {
-        CWalletDB walletdb(walletInstance->GetDBHandle());
-
-        std::string strWords(walletInstance->hdChain.vchMnemonic.begin(), walletInstance->hdChain.vchMnemonic.end());
-        std::vector<unsigned char> vchWords(walletInstance->hdChain.vchMnemonic.begin(), walletInstance->hdChain.vchMnemonic.end());
-
-        auto hash = Hash(strWords.begin(), strWords.end());
-        if (!walletdb.WriteBip39Words(hash, vchWords, false)) {
-            InitError(_("Error writing bip 39 words to database"));
-            return nullptr;
-        }
-
-        walletInstance->LoadWords(hash, vchWords);
-
-        std::vector<unsigned char> vchSeed(walletInstance->hdChain.vchSeed.begin(), walletInstance->hdChain.vchSeed.end());
-        if (!walletdb.WriteBip39VchSeed(vchSeed, false)) {
-            InitError(_("Error writing bip 39 vchseed to database"));
-            return nullptr;
-        }
-
-        walletInstance->LoadVchSeed(vchSeed);
-
-        if (!walletInstance->hdChain.vchMnemonicPassphrase.empty()) {
-            std::vector<unsigned char> vchPassphrase(walletInstance->hdChain.vchMnemonicPassphrase.begin(), walletInstance->hdChain.vchMnemonicPassphrase.end());
-            if (!walletdb.WriteBip39Passphrase(vchPassphrase, false)) {
-                InitError(_("Error writing bip 39 passphrase to database"));
-                return nullptr;
-            }
-
-            walletInstance->LoadPassphrase(vchPassphrase);
-        }
-    }
 
     CBlockIndex *pindexRescan = chainActive.Genesis();
     if (!gArgs.GetBoolArg("-rescan", false))
@@ -4966,9 +5046,25 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
         }
 
         nStart = GetTimeMillis();
-        walletInstance->ScanForWalletTransactions(pindexRescan, nullptr, true);
+        const CBlockIndex* pindexStopped = walletInstance->ScanForWalletTransactions(pindexRescan, nullptr, true);
         LogPrintf(" rescan      %15dms\n", GetTimeMillis() - nStart);
-        walletInstance->SetBestChain(chainActive.GetLocator());
+        if (pindexStopped) {
+            // The scan did not get through (a block it could not read, or a shutdown): the best block stays before
+            // that block, so the next start scans from there again instead of taking the wallet as up to date (#1082)
+            {
+                LOCK(walletInstance->cs_wallet);
+                walletInstance->nRescanStoppedHeight = pindexStopped->nHeight;
+                walletInstance->locatorRescanStopped = pindexStopped->pprev ? chainActive.GetLocator(pindexStopped->pprev) : CBlockLocator();
+            }
+            walletInstance->SetBestChain(walletInstance->locatorRescanStopped);
+            if (!ShutdownRequested()) {
+                InitWarning(strprintf(_("The wallet rescan could not read block %d. Balances and transactions after it may be "
+                                        "missing; the next start scans from there again. Restarting with -reindex repairs the "
+                                        "block files."), pindexStopped->nHeight));
+            }
+        } else {
+            walletInstance->SetBestChain(chainActive.GetLocator());
+        }
         walletInstance->dbw->IncrementUpdateCounter();
 
         // Restore wallet transaction metadata after -zapwallettxes=1
