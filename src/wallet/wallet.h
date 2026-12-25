@@ -45,6 +45,7 @@ extern bool fWalletRbf;
 
 extern std::string my_words;
 extern std::string my_passphrase;
+extern bool my_mnemonic_import;
 
 static const unsigned int DEFAULT_KEYPOOL_SIZE = 1000;
 //! -paytxfee default
@@ -734,6 +735,9 @@ private:
 
     /* the HD chain data model (external chain counters) */
     CHDChain hdChain;
+
+    /* the seed of this wallet was entered by the user during this run, so its keys may be older than the wallet */
+    bool fMnemonicImport = false;
 
     /* HD derive new child key (on internal or external chain) */
     void DeriveNewChildKey(CWalletDB &walletdb, CKeyMetadata& metadata, CKey& secret, bool internal = false);

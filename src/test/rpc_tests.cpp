@@ -5,6 +5,7 @@
 
 #include "rpc/server.h"
 #include "rpc/client.h"
+#include "rpc/blockchain.h"
 
 #include "base58.h"
 #include "core_io.h"
@@ -43,6 +44,36 @@ UniValue CallRPC(std::string args)
 }
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, TestingSetup)
+
+    BOOST_AUTO_TEST_CASE(rpc_getblockstats_percentiles_test)
+    {
+        CAmount result[NUM_GETBLOCKSTATS_PERCENTILES] = {0};
+        std::vector<std::pair<CAmount, int64_t>> feerates;
+
+        // No transactions
+        CalculatePercentilesByWeight(result, feerates, 0);
+        for (const CAmount rate : result)
+            BOOST_CHECK_EQUAL(rate, 0);
+
+        // 200 transactions of the same weight, in reverse order
+        for (int i = 200; i > 0; i--)
+            feerates.emplace_back(i <= 100 ? 1 : 2, 1);
+        CalculatePercentilesByWeight(result, feerates, 200);
+        const CAmount half[] = {1, 1, 1, 2, 2};
+        BOOST_CHECK_EQUAL_COLLECTIONS(std::begin(result), std::end(result), std::begin(half), std::end(half));
+
+        // One transaction holds most of the weight
+        feerates = {{1, 9}, {2, 16}, {4, 50}, {5, 10}, {9, 15}};
+        CalculatePercentilesByWeight(result, feerates, 100);
+        const CAmount mixed[] = {2, 2, 4, 4, 9};
+        BOOST_CHECK_EQUAL_COLLECTIONS(std::begin(result), std::end(result), std::begin(mixed), std::end(mixed));
+
+        // The weights add up to less than the total
+        feerates = {{3, 1}};
+        CalculatePercentilesByWeight(result, feerates, 100);
+        for (const CAmount rate : result)
+            BOOST_CHECK_EQUAL(rate, 3);
+    }
 
     BOOST_AUTO_TEST_CASE(rpc_rawparams_test)
     {

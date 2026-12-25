@@ -206,10 +206,13 @@ bool IsAssetNameASubQualifier(const std::string& name)
 bool IsAssetNameValid(const std::string& name, AssetType& assetType, std::string& error)
 {
     // Do a max length check first to stop the possibility of a stack exhaustion.
-    if (name.length() > 48)
-        return false;
-
+    // We check for a value that is larger than the max asset name
     assetType = AssetType::INVALID;
+    if (name.length() > 48) {
+        error = "Name is greater than the max length of 48";
+        return false;
+    }
+
     if (std::regex_match(name, UNIQUE_INDICATOR))
     {
         bool ret = IsTypeCheckNameValid(AssetType::UNIQUE, name, error);
@@ -4477,12 +4480,18 @@ bool SendAssetTransaction(CWallet* pwallet, CWalletTx& transaction, CReserveKey&
 {
     CValidationState state;
     if (!pwallet->CommitTransaction(transaction, reserveKey, g_connman.get(), state)) {
-        error = std::make_pair(RPC_WALLET_ERROR, strprintf("Error: The transaction was rejected! Reason given: %s", state.GetRejectReason()));
+        error = std::make_pair(RPC_WALLET_ERROR, strprintf("Error: The transaction was rejected! Reason given: %s", GetAssetTransactionErrorMessage(state)));
         return false;
     }
 
     txid = transaction.GetHash().GetHex();
     return true;
+}
+
+std::string GetAssetTransactionErrorMessage(const CValidationState& state)
+{
+    const std::string rejectReason = state.GetRejectReason();
+    return rejectReason.empty() ? FormatStateMessage(state) : rejectReason;
 }
 
 bool VerifyWalletHasAsset(const std::string& asset_name, std::pair<int, std::string>& pairError)

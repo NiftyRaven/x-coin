@@ -6,6 +6,8 @@
 
 #include "txmempool.h"
 
+#include "assets/xaccount.h"
+
 #include "consensus/consensus.h"
 #include "consensus/tx_verify.h"
 #include "consensus/validation.h"
@@ -1119,7 +1121,8 @@ void CTxMemPool::check(const CCoinsViewCache *pcoins) const
                     parentSizes += it2->GetTxSize();
                     parentSigOpCost += it2->GetSigOpCost();
                 }
-            } else {
+            } else if (!IsXAccountDummyInput(tx, i)) {
+                // An identity-root claim's dummy prevout (XID1) is never a coin; every other input must be one.
                 assert(pcoins->HaveCoin(txin.prevout));
             }
             // Check whether its inputs are marked in mapNextTx.

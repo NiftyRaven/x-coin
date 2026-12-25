@@ -371,7 +371,14 @@ bool CBlockTreeDB::ReadAddressIndex(uint160 addressHash, int type, std::string a
         std::pair<char,CAddressIndexKey> key;
         if (pcursor->GetKey(key) && key.first == DB_ADDRESSINDEX && key.second.hashBytes == addressHash
                 && (assetName.empty() || key.second.asset == assetName)) {
-            if (end > 0 && key.second.blockHeight > end) {
+            const bool fBefore = start > 0 && end > 0 && key.second.blockHeight < start;
+            const bool fAfter = end > 0 && key.second.blockHeight > end;
+            if (assetName.empty() && (fBefore || fAfter)) {
+                // The entries are sorted by asset first, the next asset starts again at the lowest height
+                pcursor->Next();
+                continue;
+            }
+            if (fAfter) {
                 break;
             }
             CAmount nValue;

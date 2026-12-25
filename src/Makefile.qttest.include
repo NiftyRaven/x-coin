@@ -12,6 +12,7 @@ TEST_QT_MOC_CPP = \
   qt/test/moc_shortcuttests.cpp \
   qt/test/moc_themetests.cpp \
   qt/test/moc_lotterychartstests.cpp \
+  qt/test/moc_unitstests.cpp \
   qt/test/moc_uritests.cpp
 
 if ENABLE_WALLET
@@ -26,6 +27,7 @@ TEST_QT_H = \
   qt/test/shortcuttests.h \
   qt/test/themetests.h \
   qt/test/lotterychartstests.h \
+  qt/test/unitstests.h \
   qt/test/uritests.h \
   qt/test/paymentrequestdata.h \
   qt/test/paymentservertests.h \
@@ -47,6 +49,7 @@ qt_test_test_raven_qt_SOURCES = \
   qt/test/themetests.cpp \
   qt/test/lotterychartstests.cpp \
   qt/test/test_main.cpp \
+  qt/test/unitstests.cpp \
   qt/test/uritests.cpp \
   $(TEST_QT_H) \
   $(TEST_RAVEN_CPP) \

@@ -190,8 +190,6 @@ MyRestrictedAssetsTableModel::MyRestrictedAssetsTableModel(const PlatformStyle *
 
     priv->refreshWallet();
 
-    connect(walletModel->getOptionsModel(), SIGNAL(displayUnitChanged(int)), this, SLOT(updateDisplayUnit()));
-
     subscribeToCoreSignals();
 }
 

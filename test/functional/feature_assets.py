@@ -7,7 +7,7 @@
 """Testing asset use cases"""
 
 from test_framework.test_framework import RavenTestFramework
-from test_framework.util import assert_equal, assert_is_hash_string, assert_does_not_contain_key, assert_raises_rpc_error, JSONRPCException, Decimal
+from test_framework.util import assert_equal, assert_is_hash_string, assert_does_not_contain_key, assert_raises_rpc_error, JSONRPCException, Decimal, sync_blocks
 
 import string
 
@@ -27,6 +27,12 @@ class AssetTest(RavenTestFramework):
         n0.generate(431)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+
+    def help_text_regression(self):
+        self.log.info("Checking issue RPC help wording...")
+        help_text = self.nodes[0].help("issue")
+        assert "root asset owner" in help_text
+        assert "original issuer" not in help_text
 
     def big_test(self):
         self.log.info("Running big test!")
@@ -351,14 +357,65 @@ class AssetTest(RavenTestFramework):
         n0.generate(1)
         assert_equal(Decimal('11.11111111'), n0.listassets("*", True)[asset_name]["amount"])
 
+    def burn_addresses(self):
+        self.log.info("Checking getburnaddresses()...")
+        n0 = self.nodes[0]
+        burn = n0.getburnaddresses()
+        for address in burn.values():
+            assert n0.validateaddress(address)["isvalid"]
+            assert not n0.validateaddress(address)["ismine"]
+
+        def paid_to(txid):
+            tx = n0.getrawtransaction(txid, True)
+            return [a for out in tx["vout"] for a in out["scriptPubKey"].get("addresses", [])]
+
+        assert burn["issue_asset"] in paid_to(n0.issue("BURN_ADDR")[0])
+        n0.generate(1)
+        assert burn["issue_sub_asset"] in paid_to(n0.issue("BURN_ADDR/SUB")[0])
+        assert burn["issue_unique_asset"] in paid_to(n0.issue("BURN_ADDR#1")[0])
+        assert burn["issue_msg_channel_asset"] in paid_to(n0.issue("BURN_ADDR~MSG")[0])
+        assert burn["reissue_or_remint_asset"] in paid_to(n0.reissue("BURN_ADDR", 1, n0.getnewaddress())[0])
+        n0.generate(1)
+
+    def check_names(self):
+        self.log.info("Checking checkassetname()...")
+        n0, n1 = self.nodes[0], self.nodes[1]
+
+        def check(node, name, asset_type, issued, pending):
+            assert_equal(node.checkassetname(name), {"name": name, "valid": True, "type": asset_type, "issued": issued, "pending": pending})
+
+        for name, reason in [("AB", "at least"), ("lower", "invalid characters"), ("A" * 33, "max length"), ("A" * 49, "max length of 48")]:
+            result = n0.checkassetname(name)
+            assert_equal(result["valid"], False)
+            assert "issued" not in result
+            assert reason in result["error"].lower(), result["error"]
+
+        check(n0, "NAME_CHECK", "ROOT", False, False)
+        check(n0, "#NAME_CHECK", "QUALIFIER", False, False)
+        check(n0, "$NAME_CHECK", "RESTRICTED", False, False)
+        n0.issue("NAME_CHECK")
+        check(n0, "NAME_CHECK", "ROOT", False, True)
+        check(n0, "NAME_CHECK!", "OWNER", False, True)
+        n0.generate(1)
+        sync_blocks([n0, n1])
+        for node in [n0, n1]:
+            check(node, "NAME_CHECK", "ROOT", True, False)
+            check(node, "NAME_CHECK!", "OWNER", True, False)
+            check(node, "NAME_CHECK/SUB", "SUB", False, False)
+            check(node, "NAME_CHECK#1", "UNIQUE", False, False)
+            check(node, "NAME_CHECK~MSG", "MSGCHANNEL", False, False)
+
     def run_test(self):
         self.activate_assets()
+        self.help_text_regression()
         self.big_test()
         self.issue_param_checks()
         self.chain_assets()
         self.ipfs_state()
         self.db_corruption_regression()
         self.reissue_prec_change()
+        self.burn_addresses()
+        self.check_names()
 
 
 if __name__ == '__main__':

@@ -56,6 +56,7 @@ const uint32_t BIP32_HARDENED_KEY_LIMIT = 0x80000000;
 
 std::string my_words;
 std::string my_passphrase;
+bool my_mnemonic_import = false;
 
 /**
  * Fees smaller than this (in satoshi) are considered zero fee (for transaction creation)
@@ -150,7 +151,9 @@ CPubKey CWallet::GenerateNewKey(CWalletDB &walletdb, bool internal)
     CKey secret;
 
     // Create new metadata
-    int64_t nCreationTime = GetTime();
+    // Keys of an imported mnemonic may have been used at any time in the past. Like importprivkey, record
+    // the earliest time, or every later rescan would skip the blocks from before the import.
+    int64_t nCreationTime = fMnemonicImport ? 1 : GetTime();
     CKeyMetadata metadata(nCreationTime);
 
     // use HD key derivation if HD was enabled during wallet creation
@@ -1565,6 +1568,7 @@ CPubKey CWallet::GenerateNewSeed()
 
 	my_passphrase.clear();
 	my_words.clear();
+	my_mnemonic_import = false;
 
 	return seed;
 
@@ -4862,9 +4866,19 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
         }
 
         // If this is the first run, show the bip44 gui to the user
-        if (walletInstance->hdChain.IsBip44()){
-            if (gArgs.GetArg("-mnemonic", "").empty() && gArgs.GetArg("-mnemonicpassphrase", "").empty())
+        if (walletInstance->hdChain.IsBip44()) {
+            if (gArgs.GetArg("-mnemonic", "").empty() && gArgs.GetArg("-mnemonicpassphrase", "").empty()) {
+                my_mnemonic_import = false;
                 uiInterface.ShowMnemonic(CClientUIInterface::MODAL);
+                walletInstance->fMnemonicImport = my_mnemonic_import;
+            } else {
+                walletInstance->fMnemonicImport = !gArgs.GetArg("-mnemonic", "").empty();
+            }
+        }
+
+        if (walletInstance->fMnemonicImport && fHavePruned) {
+            InitError(_("A mnemonic can't be imported on a pruned node: the blocks that may hold its transactions are gone. You need to -reindex (download the whole blockchain again in case of pruned node)"));
+            return nullptr;
         }
 
         // generate a new seed
@@ -4877,7 +4891,8 @@ CWallet* CWallet:: CreateWalletFromFile(const std::string walletFile)
             return nullptr;
         }
 
-        walletInstance->SetBestChain(chainActive.GetLocator());
+        if (!walletInstance->fMnemonicImport)
+            walletInstance->SetBestChain(chainActive.GetLocator());
     }
     else if (gArgs.IsArgSet("-usehd")) {
         bool useHD = gArgs.GetBoolArg("-usehd", true);

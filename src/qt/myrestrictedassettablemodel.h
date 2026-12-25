@@ -89,7 +89,6 @@ public Q_SLOTS:
     void updateMyRestrictedAssets(const QString &address, const QString& asset_name, const int type, const qint64 date);
             /* New transaction, or transaction changed status */
 
-    /** Updates the column title to "Amount (DisplayUnit)" and emits headerDataChanged() signal for table headers to react. */
     /* Needed to update fProcessingQueuedTransactions through a QueuedConnection */
     void setProcessingQueuedTransactions(bool value) { fProcessingQueuedTransactions = value; }
 
