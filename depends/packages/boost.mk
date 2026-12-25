@@ -1,9 +1,8 @@
 package=boost
-$(package)_version=1_71_0
-#$(package)_download_path=https://boostorg.jfrog.io/artifactory/main/release/$(subst _,.,$($(package)_version))/source/
-$(package)_download_path=https://archives.boost.io/release/1.71.0/source/
+$(package)_version=1_83_0
+$(package)_download_path=https://archives.boost.io/release/$(subst _,.,$($(package)_version))/source/
 $(package)_file_name=boost_$($(package)_version).tar.bz2
-$(package)_sha256_hash=d73a8da01e8bf8c7eda40b4c84915071a8c8a0df4a6734537ddde4a8580524ee
+$(package)_sha256_hash=6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e
 $(package)_dependencies=native_b2
 
 define $(package)_set_vars
@@ -29,7 +28,16 @@ $(package)_cxxflags_linux=-fPIC
 $(package)_cxxflags_android=-fPIC
 endef
 
+# mpl::integral_c derives prior/next as (value-1)/(value+1) cast back to the
+# enum. These three enums span 0..3, so -1 falls outside their value range and
+# clang 16+ rejects it as a non-constant expression (the escape hatch
+# -Wno-enum-constexpr-conversion no longer exists in clang 21). Giving each enum
+# a fixed underlying type widens the legal range to all of int without adding
+# enumerators or changing any value.
 define $(package)_preprocess_cmds
+  sed -i.bak 's/enum int_float_mixture_enum/enum int_float_mixture_enum : int/' boost/numeric/conversion/int_float_mixture_enum.hpp && \
+  sed -i.bak 's/enum sign_mixture_enum/enum sign_mixture_enum : int/' boost/numeric/conversion/sign_mixture_enum.hpp && \
+  sed -i.bak 's/enum udt_builtin_mixture_enum/enum udt_builtin_mixture_enum : int/' boost/numeric/conversion/udt_builtin_mixture_enum.hpp && \
   echo "using $($(package)_toolset_$(host_os)) : : $($(package)_cxx) : <cflags>\"$($(package)_cflags)\" <cxxflags>\"$($(package)_cxxflags)\" <compileflags>\"$($(package)_cppflags)\" <linkflags>\"$($(package)_ldflags)\" <archiver>\"$($(package)_ar)\" <striper>\"$(host_STRIP)\"  <ranlib>\"$(host_RANLIB)\" <rc>\"$(host_WINDRES)\" : ;" > user-config.jam
 endef
 

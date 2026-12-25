@@ -13,6 +13,9 @@ define $(package)_set_vars
   $(package)_config_opts_release=--disable-debug-mode
   $(package)_config_opts_linux=--with-pic
   $(package)_config_opts_android=--with-pic
+  # 32-bit Windows: time_t has 32 bits there, and libevent passes its address to
+  # _gmtime64_s, which then stops the process at the first HTTP reply.
+  $(package)_config_opts_i686_mingw32=ac_cv_func__gmtime64_s=no ac_cv_func__gmtime64=no
   $(package)_cppflags_mingw32=-D_WIN32_WINNT=0x0601
 endef
 

@@ -25,7 +25,7 @@ Common `host-platform-triplets` for cross compilation are:
 - `i686-pc-linux-gnu` for Linux 32 bit
 - `x86_64-pc-linux-gnu` for x86 Linux
 - `x86_64-w64-mingw32` for Win64
-- `x86_64-apple-darwin14` for macOS
+- `x86_64-apple-darwin` for macOS (Intel; also runs on Apple Silicon with Rosetta 2)
 - `arm-linux-gnueabihf` for Linux ARM 32 bit
 - `aarch64-linux-gnu` for Linux ARM 64 bit
 
@@ -35,7 +35,8 @@ No other options are needed, the paths are automatically configured.
 
 #### For macOS cross compilation
 
-    sudo apt-get install curl librsvg2-bin libtiff-tools bsdmainutils cmake imagemagick libcap-dev libz-dev libbz2-dev python3-setuptools
+    sudo apt-get install make automake cmake curl g++-multilib libtool pkg-config python3 python3-setuptools patch bison lbzip2 \
+        librsvg2-bin libtiff-tools bsdextrautils imagemagick libcap-dev zlib1g-dev libbz2-dev
 
 #### For Win32/Win64 cross compilation
 
@@ -45,7 +46,7 @@ No other options are needed, the paths are automatically configured.
 
 Common linux dependencies:
 
-    sudo apt-get install make automake cmake curl g++-multilib libtool binutils-gold bsdmainutils pkg-config python3 patch
+    sudo apt-get install make automake cmake curl g++-multilib libtool bsdextrautils pkg-config python3 patch bison lbzip2
 
 For linux ARM cross compilation:
 
@@ -82,3 +83,52 @@ options will be passed to X Coin's configure. In this case, `--disable-wallet`.
 - [description.md](description.md): General description of the depends system
 - [packages.md](packages.md): Steps for adding packages
 
+### Examples (Ubuntu 24.04 LTS and 26.04 LTS)
+
+The depends system builds static libraries, and so gives you binaries that can be released. To build against
+the libraries of your own system, use the instructions in the doc directory instead.
+
+Replace `-j$(nproc)` with a smaller number to leave processor cores free. All examples start in the root of
+the X Coin source directory, after the dependencies above are installed. The binaries end up in `src`,
+`src/qt` and `src/test`.
+
+#### Linux
+
+    make -C depends -j$(nproc)
+    ./autogen.sh
+    CONFIG_SITE=$PWD/depends/x86_64-pc-linux-gnu/share/config.site ./configure --prefix=/usr/local
+    make -j$(nproc)
+
+`sudo make install` copies the binaries to `/usr/local/bin`.
+
+#### Windows
+
+Install the cross compiler, and select the variant with `posix` in its name for both commands:
+
+    sudo apt-get install g++-mingw-w64-x86-64 mingw-w64-x86-64-dev nsis
+    sudo update-alternatives --config x86_64-w64-mingw32-g++
+    sudo update-alternatives --config x86_64-w64-mingw32-gcc
+
+Then build:
+
+    make -C depends HOST=x86_64-w64-mingw32 -j$(nproc)
+    ./autogen.sh
+    CONFIG_SITE=$PWD/depends/x86_64-w64-mingw32/share/config.site ./configure --prefix=/
+    make -j$(nproc)
+
+`make deploy` builds the installer.
+
+#### macOS
+
+Download the macOS SDK once (about 50 MB). The script checks its hash and extracts it to `depends/SDKs`:
+
+    contrib/fetch_darwin_sdk.sh
+
+Then build:
+
+    make -C depends HOST=x86_64-apple-darwin -j$(nproc)
+    ./autogen.sh
+    CONFIG_SITE=$PWD/depends/x86_64-apple-darwin/share/config.site ./configure --prefix=/
+    make -j$(nproc)
+
+`make deploy` builds the disk image `Raven-Core.dmg`.

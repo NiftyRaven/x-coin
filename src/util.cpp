@@ -139,8 +139,12 @@ public:
         // that the config appears to have been loaded and there are no modules/engines available.
         OPENSSL_no_config();
 
-#ifdef WIN32
-        // Seed OpenSSL PRNG with current contents of the screen
+#if defined(WIN32) && OPENSSL_VERSION_NUMBER < 0x10100000L
+        // Seed OpenSSL PRNG with current contents of the screen.
+        // RAND_screen() was removed in OpenSSL 1.1.0; from that version on the
+        // PRNG seeds itself from the OS entropy source (RtlGenRandom on
+        // Windows), so this call is both unavailable and unnecessary.
+        // RandAddSeed() below still contributes the performance counter.
         RAND_screen();
 #endif
 
@@ -623,7 +627,7 @@ void ClearDatadirCache()
 fs::path GetConfigFile(const std::string &confPath)
 {
     fs::path pathConfigFile(confPath);
-    if (!pathConfigFile.is_complete())
+    if (!pathConfigFile.is_absolute())
         pathConfigFile = GetDataDir(false) / pathConfigFile;
 
     return pathConfigFile;
@@ -755,7 +759,7 @@ void ArgsManager::ReadConfigFile(const std::string &confPath)
 fs::path GetPidFile()
 {
     fs::path pathPidFile(gArgs.GetArg("-pid", RAVEN_PID_FILENAME));
-    if (!pathPidFile.is_complete()) pathPidFile = GetDataDir() / pathPidFile;
+    if (!pathPidFile.is_absolute()) pathPidFile = GetDataDir() / pathPidFile;
     return pathPidFile;
 }
 

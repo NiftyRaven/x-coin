@@ -43,12 +43,19 @@ $(package)_config_opts_aarch64_linux=linux-generic64
 $(package)_config_opts_mipsel_linux=linux-generic32
 $(package)_config_opts_mips_linux=linux-generic32
 $(package)_config_opts_powerpc_linux=linux-generic32
-$(package)_config_opts_x86_64_darwin=AR=$(host_prefix)/native/bin/x86_64-apple-darwin14-ar
-$(package)_config_opts_x86_64_darwin+=RANLIB=$(host_prefix)/native/bin/x86_64-apple-darwin14-ranlib
-$(package)_config_opts_x86_64_darwin+=darwin64-x86_64-cc
+$(package)_config_opts_powerpc64le_linux=linux-ppc64le
+$(package)_config_opts_riscv64_linux=linux-generic64
+$(package)_config_opts_s390x_linux=linux64-s390x
+$(package)_config_opts_x86_64_darwin=darwin64-x86_64-cc
+
+# Apple Silicon native build. The toolchain comes from xcrun via
+# builders/darwin.mk, so no cctools paths are needed here.
+$(package)_config_opts_aarch64_darwin=darwin64-arm64-cc
 
 $(package)_config_opts_x86_64_mingw32=mingw64
-$(package)_config_opts_i686_mingw32=mingw32
+$(package)_config_opts_i686_mingw32=mingw
+# Windows on Arm (llvm-mingw): OpenSSL 1.1.1 has no target, so use mingw64 without its x86 asm and -m64
+$(package)_config_opts_aarch64_mingw32=mingw64 no-asm
 
 ifneq (,$(findstring clang,$($(package)_cxx)))
 $(package)_toolset_$(host_os)=clang
@@ -58,10 +65,16 @@ endif
 endef
 
 define $(package)_preprocess_cmds
+  if [ "$(host_arch)_$(host_os)" = aarch64_mingw32 ]; then sed -i '/"mingw64" => {/,/^    },/s/cflags           => "-m64",/cflags           => "",/' Configurations/10-main.conf; fi
 endef
 
+# AR/RANLIB must be passed explicitly. Without them OpenSSL falls back to the
+# build machine's ar, and on macOS that is BSD ar, which silently refuses the
+# mingw COFF objects ("not a mach-o file") and emits a 96-byte empty archive.
 define $(package)_config_cmds
   CC="$($(package)_cc)" \
+  AR="$($(package)_ar)" \
+  RANLIB="$($(package)_ranlib)" \
   CXXFLAGS="$($(package)_ccflags)" \
   ./Configure $($(package)_config_opts)
 endef

@@ -6,6 +6,8 @@ $(package)_sha256_hash=2f9b6a580b94577b150a7d5617ad4643a4301a6616ff459307df3e225
 
 define $(package)_set_vars
 $(package)_config_opts=--disable-static
+# musl hosts link the GUI fully static, so they need the archive instead of the shared library
+$(package)_config_opts_linux+=$(if $(findstring musl,$(host)),--enable-static --disable-shared)
 endef
 
 define $(package)_config_cmds

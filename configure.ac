@@ -350,6 +350,7 @@ case $host in
      AC_CHECK_LIB([shlwapi],      [main],, AC_MSG_ERROR(lib missing))
      AC_CHECK_LIB([iphlpapi],      [main],, AC_MSG_ERROR(lib missing))
      AC_CHECK_LIB([crypt32],      [main],, AC_MSG_ERROR(lib missing))
+     AC_CHECK_LIB([bcrypt],      [main],, AC_MSG_ERROR(lib missing))
 
      # -static is interpreted by libtool, where it has a different meaning.
      # In libtool-speak, it's -all-static.
@@ -593,7 +594,12 @@ if test x$use_hardening != xno; then
 
   case $host in
     *mingw*)
-       AC_CHECK_LIB([ssp],      [main],, AC_MSG_ERROR(lib missing))
+       dnl Modern mingw-w64 (GCC 12+) provides the stack protector runtime in the
+       dnl CRT itself. Adding -lssp on top makes the link pull in both libssp.a
+       dnl and libssp.dll.a, which collide on __stack_chk_fail. Only link it when
+       dnl the symbol is not already available, so hardening stays enabled either way.
+       AC_CHECK_FUNC([__stack_chk_fail],,
+         [AC_CHECK_LIB([ssp], [main],, AC_MSG_ERROR(lib missing))])
     ;;
   esac
 fi
@@ -733,14 +739,14 @@ if test x$use_upnp != xno; then
     [AC_CHECK_LIB([miniupnpc], [upnpDiscover], [MINIUPNPC_LIBS=-lminiupnpc], [have_miniupnpc=no])],
     [have_miniupnpc=no]
   )
-dnl The minimum supported miniUPnPc API version is set to 10. This keeps compatibility
-dnl with Ubuntu 16.04 LTS and Debian 8 libminiupnpc-dev packages.
+dnl The minimum supported miniUPnPc API version is set to 17, the version in
+dnl Ubuntu 20.04 to 24.04. Version 18 and later are supported too.
 if test x$have_miniupnpc != xno; then
   AC_MSG_CHECKING([whether miniUPnPc API version is supported])
   AC_PREPROC_IFELSE([AC_LANG_PROGRAM([[
       @%:@include <miniupnpc/miniupnpc.h>
     ]], [[
-      #if MINIUPNPC_API_VERSION >= 10
+      #if MINIUPNPC_API_VERSION >= 17
       // Everything is okay
       #else
       #  error miniUPnPc API version is too old
@@ -749,7 +755,7 @@ if test x$have_miniupnpc != xno; then
       AC_MSG_RESULT(yes)
     ],[
     AC_MSG_RESULT(no)
-    AC_MSG_WARN([miniUPnPc API version < 10 is unsupported, disabling UPnP support.])
+    AC_MSG_WARN([miniUPnPc API version < 17 is unsupported, disabling UPnP support.])
     have_miniupnpc=no
   ])
 fi
@@ -769,7 +775,8 @@ fi
 if test x$use_boost = xyes; then
 
 dnl Minimum required Boost version
-define(MINIMUM_REQUIRED_BOOST, 1.47.0)
+dnl (1.74.0 is the first version with boost::filesystem::copy_options)
+define(MINIMUM_REQUIRED_BOOST, 1.74.0)
 
 dnl Check for boost libs
 AX_BOOST_BASE([MINIMUM_REQUIRED_BOOST])
@@ -1304,7 +1311,7 @@ if test x$need_bundled_univalue = xyes; then
   AC_CONFIG_SUBDIRS([src/univalue])
 fi
 
-ac_configure_args="${ac_configure_args} --disable-shared --with-pic --enable-benchmark=no --with-bignum=no --enable-module-recovery"
+ac_configure_args="${ac_configure_args} --disable-shared --with-pic --enable-benchmark=no --with-bignum=no --enable-module-recovery --disable-openssl-tests"
 AC_CONFIG_SUBDIRS([src/secp256k1])
 
 AC_OUTPUT

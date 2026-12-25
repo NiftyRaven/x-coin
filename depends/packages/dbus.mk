@@ -7,6 +7,8 @@ $(package)_dependencies=expat
 
 define $(package)_set_vars
   $(package)_config_opts=--disable-tests --disable-doxygen-docs --disable-xml-docs --disable-static --without-x
+# musl hosts link the GUI fully static, so they need the archive instead of the shared library
+$(package)_config_opts_linux+=$(if $(findstring musl,$(host)),--enable-static --disable-shared)
 endef
 
 define $(package)_config_cmds

@@ -1,8 +1,19 @@
+# arm64 macOS only exists from 11.0 onwards; 10.14 makes clang warn and clamp
+# on every single compile. Keep 10.14 for x86_64 hosts. The arm64 cross build also
+# needs the macOS 11 SDK and a newer linker.
+ifeq ($(host_arch),aarch64)
+OSX_MIN_VERSION=11.0
+OSX_SDK_VERSION=11.0
+XCODE_VERSION=12.2
+XCODE_BUILD_ID=12B45b
+LD64_VERSION=609
+else
 OSX_MIN_VERSION=10.14
 OSX_SDK_VERSION=10.15.1
 XCODE_VERSION=11.3.1
 XCODE_BUILD_ID=11C505
 LD64_VERSION=530
+endif
 
 OSX_SDK=$(SDK_PATH)/Xcode-$(XCODE_VERSION)-$(XCODE_BUILD_ID)-extracted-SDK-with-libcxx-headers
 
