@@ -213,6 +213,12 @@ public:
 
     bool WriteCScript(const uint160& hash, const CScript& redeemScript);
 
+    /** RVN START - asset offers and HTLCs (records of wallet/offerwallet.h) */
+    bool WriteOfferRecord(const COutPoint& outpoint, const std::string& record);
+    bool EraseOfferRecord(const COutPoint& outpoint);
+    bool WriteHTLCRecord(const uint160& id, const std::string& record);
+    /** RVN END */
+
     bool WriteWatchOnly(const CScript &script, const CKeyMetadata &keymeta);
     bool EraseWatchOnly(const CScript &script);
 

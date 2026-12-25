@@ -17,7 +17,9 @@ JSON_TEST_FILES = \
   test/data/base58_keys_invalid.json \
   test/data/tx_invalid.json \
   test/data/tx_valid.json \
-  test/data/sighash.json
+  test/data/sighash.json \
+  test/data/psbt_vectors.json \
+  test/data/htlc_vectors.json
 
 RAW_TEST_FILES =
 
@@ -78,6 +80,8 @@ RAVEN_TESTS =\
   test/policyestimator_tests.cpp \
   test/pow_tests.cpp \
   test/prevector_tests.cpp \
+  test/psbt_tests.cpp \
+  test/offers_tests.cpp \
   test/kawpow_tests.cpp \
   test/raii_event_tests.cpp \
   test/random_tests.cpp \
