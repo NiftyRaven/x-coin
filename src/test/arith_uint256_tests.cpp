@@ -420,6 +420,54 @@ BOOST_FIXTURE_TEST_SUITE(arith_uint256_tests, BasicTestingSetup)
     }
 
 
+    // The bitwise long division operator/= used for every divisor before the one-limb fast path.
+    arith_uint256 ReferenceDivide(const arith_uint256& numerator, const arith_uint256& divisor)
+    {
+        arith_uint256 num = numerator, div = divisor, quotient = 0;
+        const int num_bits = num.bits(), div_bits = div.bits();
+        if (div_bits > num_bits) return quotient;
+        int shift = num_bits - div_bits;
+        div <<= shift;
+        while (shift >= 0) {
+            if (num >= div) {
+                num -= div;
+                quotient |= (arith_uint256(1) << shift);
+            }
+            div >>= 1;
+            shift--;
+        }
+        return quotient;
+    }
+
+    BOOST_AUTO_TEST_CASE(divide_small_divisor_matches_long_division)
+    {
+        std::vector<uint32_t> divisors = {1, 2, 3, 7, 10, 180, 181, 255, 256, 65535, 65536, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff};
+        for (int i = 0; i < 64; ++i) divisors.push_back(InsecureRand32() | 1);
+        std::vector<arith_uint256> numerators = {ZeroL, OneL, MaxL, R1L, R2L, HalfL, arith_uint256(0xffffffffULL), arith_uint256(0x100000000ULL)};
+        for (int i = 0; i < 64; ++i) {
+            arith_uint256 n = UintToArith256(InsecureRand256());
+            numerators.push_back(n >> (InsecureRand32() % 256)); // all magnitudes
+        }
+        // A DarkGravityWave-shaped running average: (avg * k + target) / (k + 1)
+        arith_uint256 avg = arith_uint256().SetCompact(0x1b01ffff);
+        for (uint32_t k = 1; k <= 180; ++k) {
+            const arith_uint256 target = arith_uint256().SetCompact(0x1b000000 | (InsecureRand32() & 0x00ffffff));
+            const arith_uint256 sum = avg * k + target;
+            BOOST_CHECK(sum / (k + 1) == ReferenceDivide(sum, arith_uint256(k + 1)));
+            avg = sum / (k + 1);
+        }
+        for (const arith_uint256& n : numerators) {
+            for (uint32_t d : divisors) {
+                BOOST_CHECK(n / d == ReferenceDivide(n, arith_uint256(d)));
+                arith_uint256 q = n;
+                q /= arith_uint256(d);
+                BOOST_CHECK(q == ReferenceDivide(n, arith_uint256(d)));
+            }
+            // Divisors just above one limb still take the bitwise path.
+            BOOST_CHECK(n / arith_uint256(0x100000001ULL) == ReferenceDivide(n, arith_uint256(0x100000001ULL)));
+        }
+    }
+
     bool almostEqual(double d1, double d2)
     {
         return fabs(d1 - d2) <= 4 * fabs(d1) * std::numeric_limits<double>::epsilon();

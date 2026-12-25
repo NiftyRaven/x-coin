@@ -109,6 +109,7 @@ bool fRequireStandard = true;
 bool fCheckBlockIndex = false;
 bool fCheckpointsEnabled = DEFAULT_CHECKPOINTS_ENABLED;
 size_t nCoinCacheUsage = 5000 * 300;
+size_t nCoinCacheIBDExtra = 0;
 uint64_t nPruneTarget = 0;
 int64_t nMaxTipAge = DEFAULT_MAX_TIP_AGE;
 bool fEnableReplacement = DEFAULT_ENABLE_REPLACEMENT;
@@ -2263,8 +2264,10 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
 
                     } else if (prevout.scriptPubKey.IsPayToPublicKey()) {
                         uint160 hashBytes(Hash160(prevout.scriptPubKey.begin()+1, prevout.scriptPubKey.end()-1));
-                        addressIndex.push_back(std::make_pair(CAddressIndexKey(1, hashBytes, pindex->nHeight, i, hash, j, false), prevout.nValue));
-                        addressUnspentIndex.push_back(std::make_pair(CAddressUnspentKey(1, hashBytes, hash, j), CAddressUnspentValue()));
+                        // undo spending activity and restore the unspent entry, as for P2PKH: ConnectBlock wrote the
+                        // spending key with the spent outpoint's unspent entry erased
+                        addressIndex.push_back(std::make_pair(CAddressIndexKey(1, hashBytes, pindex->nHeight, i, hash, j, true), prevout.nValue * -1));
+                        addressUnspentIndex.push_back(std::make_pair(CAddressUnspentKey(1, hashBytes, input.prevout.hash, input.prevout.n), CAddressUnspentValue(prevout.nValue, prevout.scriptPubKey, undo.nHeight)));
                     } else {
                         /** XCOIN START */
                         if (AreAssetsDeployed()) {
@@ -2311,6 +2314,12 @@ static DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* 
             error("Failed to write address unspent index");
             return DISCONNECT_FAILED;
         }
+    }
+
+    // The spent index entries built above are null, which erases them: these coins are unspent again
+    if (!ignoreAddressIndex && fSpentIndex && !pblocktree->UpdateSpentIndex(spentIndex)) {
+        error("Failed to update spent index");
+        return DISCONNECT_FAILED;
     }
 
     return fClean ? DISCONNECT_OK : DISCONNECT_UNCLEAN;
@@ -3012,7 +3021,10 @@ bool static FlushStateToDisk(const CChainParams& chainparams, CValidationState &
 
         int64_t nMempoolSizeMax = gArgs.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
         int64_t cacheSize = pcoinsTip->DynamicMemoryUsage() + assetDynamicSize + assetDirtyCacheSize + messageCacheSize;
-        int64_t nTotalSpace = nCoinCacheUsage + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
+        // While catching up the UTXO cache may use the extra budget set at startup (-dbcache not given);
+        // the first check after initial sync ends flushes it back under the normal limit.
+        const int64_t nCoinCacheLimit = nCoinCacheUsage + (nCoinCacheIBDExtra && IsInitialBlockDownload() ? nCoinCacheIBDExtra : 0);
+        int64_t nTotalSpace = nCoinCacheLimit + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
         // The cache is large and we're within 10% and 10 MiB of the limit, but we have time now (not in the middle of a block processing).
         bool fCacheLarge = mode == FLUSH_STATE_PERIODIC && cacheSize > std::max((9 * nTotalSpace) / 10, nTotalSpace - MAX_BLOCK_COINSDB_USAGE * 1024 * 1024);
         // The cache is over the limit, we have to write now.
@@ -3061,7 +3073,9 @@ bool static FlushStateToDisk(const CChainParams& chainparams, CValidationState &
             nLastWrite = nNow;
         }
         // Flush best chain related state. This can only be done if the blocks / block index write was also done.
-        if (fDoFullFlush) {
+        // Before the genesis block is connected there is no chain state to write, and the coins database refuses a
+        // null best block: a reindex whose block files lack a usable genesis copy flushes its block index here.
+        if (fDoFullFlush && !pcoinsTip->GetBestBlock().IsNull()) {
 
 
             // Typical Coin structures on disk are around 48 bytes in size.
@@ -3109,7 +3123,7 @@ bool static FlushStateToDisk(const CChainParams& chainparams, CValidationState &
             nLastFlush = nNow;
         }
     }
-    if (fDoFullFlush || ((mode == FLUSH_STATE_ALWAYS || mode == FLUSH_STATE_PERIODIC) && nNow > nLastSetChain + (int64_t)DATABASE_WRITE_INTERVAL * 1000000)) {
+    if (chainActive.Tip() && (fDoFullFlush || ((mode == FLUSH_STATE_ALWAYS || mode == FLUSH_STATE_PERIODIC) && nNow > nLastSetChain + (int64_t)DATABASE_WRITE_INTERVAL * 1000000))) {
         // Update best block in wallet (so we can detect restored wallets).
         GetMainSignals().SetBestChain(chainActive.GetLocator());
         nLastSetChain = nNow;
@@ -3120,10 +3134,10 @@ bool static FlushStateToDisk(const CChainParams& chainparams, CValidationState &
     return true;
 }
 
-void FlushStateToDisk() {
+bool FlushStateToDisk() {
     CValidationState state;
     const CChainParams& chainparams = GetParams();
-    FlushStateToDisk(chainparams, state, FLUSH_STATE_ALWAYS);
+    return FlushStateToDisk(chainparams, state, FLUSH_STATE_ALWAYS);
 }
 
 void PruneAndFlush() {
@@ -5457,8 +5471,18 @@ bool LoadGenesisBlock(const CChainParams& chainparams)
     // mapBlockIndex. Note that we can't use chainActive here, since it is
     // set based on the coins db, not the block index db, which is the only
     // thing loaded at this point.
-    if (mapBlockIndex.count(chainparams.GenesisBlock().GetHash()))
-        return true;
+    // An entry that never had block data does not count (nTx stays set when a block is pruned):
+    // -reindex leaves one behind when the copy of the genesis block in the block files could not
+    // be accepted, and nothing would ever connect then.
+    BlockMap::iterator mi = mapBlockIndex.find(chainparams.GenesisBlock().GetHash());
+    if (mi != mapBlockIndex.end()) {
+        if ((mi->second->nStatus & BLOCK_HAVE_DATA) || mi->second->nTx != 0)
+            return true;
+        if (mi->second->nStatus & BLOCK_FAILED_MASK) {
+            mi->second->nStatus &= ~BLOCK_FAILED_MASK;
+            setDirtyBlockIndex.insert(mi->second);
+        }
+    }
 
     try {
         CBlock &block = const_cast<CBlock&>(chainparams.GenesisBlock());

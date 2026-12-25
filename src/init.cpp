@@ -377,6 +377,21 @@ void Shutdown()
  * The execution context the handler is invoked in is not guaranteed,
  * so we restrict handler operations to just touching variables:
  */
+/** Physical memory in MiB, or 0 if unknown. */
+static int64_t GetPhysicalMemoryMiB()
+{
+#ifdef WIN32
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) return (int64_t)(status.ullTotalPhys >> 20);
+#elif defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && page_size > 0) return (int64_t)(((uint64_t)pages * (uint64_t)page_size) >> 20);
+#endif
+    return 0;
+}
+
 static void HandleSIGTERM(int)
 {
     fRequestShutdown = true;
@@ -450,7 +465,7 @@ std::string HelpMessage(HelpMessageMode mode)
     if (showDebug) {
         strUsage += HelpMessageOpt("-dbbatchsize", strprintf("Maximum database write batch size in bytes (default: %u)", nDefaultDbBatchSize));
     }
-    strUsage += HelpMessageOpt("-dbcache=<n>", strprintf(_("Set database cache size in megabytes (%d to %d, default: %d)"), nMinDbCache, nMaxDbCache, nDefaultDbCache));
+    strUsage += HelpMessageOpt("-dbcache=<n>", strprintf(_("Set database cache size in megabytes (%d to %d, default: %d; when not set, the UTXO cache may grow to 1/8 of physical memory, at most 4096, during initial sync)"), nMinDbCache, nMaxDbCache, nDefaultDbCache));
     strUsage += HelpMessageOpt("-disablemessaging", strprintf(_("Turn off the databasing the messages sent with assets (default: %u)"), false));
     if (showDebug)
         strUsage += HelpMessageOpt("-feefilter", strprintf("Tell other nodes to filter invs to us by our mempool min fee (default: %u)", DEFAULT_FEEFILTER));
@@ -772,9 +787,15 @@ void ThreadImport(std::vector<fs::path> vImportFiles)
             LoadExternalBlockFile(chainparams, file, &pos);
             nFile++;
         }
-        pblocktree->WriteReindexing(false);
-        fReindex = false;
-        LogPrintf("Reindexing finished\n");
+        // The rebuilt index is only in memory until this flush. Clearing the
+        // flag first lets a kill after "Reindexing finished" load a wiped
+        // index, often genesis alone, and stay at height 0.
+        if (!FlushStateToDisk() || !pblocktree->WriteReindexing(false) || !pblocktree->Sync()) {
+            LogPrintf("ERROR: reindex could not commit the block index; the reindex flag stays set\n");
+        } else {
+            fReindex = false;
+            LogPrintf("Reindexing finished\n");
+        }
         // To avoid ending up in a situation without genesis block, re-try initializing (no-op if reindexing worked):
         LoadGenesisBlock(chainparams);
     }
@@ -1566,11 +1587,19 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
     nCoinDBCache = std::min(nCoinDBCache, nMaxCoinsDBCache << 20); // cap total coins db cache
     nTotalCache -= nCoinDBCache;
     nCoinCacheUsage = nTotalCache; // the rest goes to in-memory cache
+    // Without -dbcache, let the UTXO cache use up to 1/8 of physical memory (at most 4 GiB in all)
+    // while catching up; it is flushed back to the normal size once initial sync is over.
+    nCoinCacheIBDExtra = 0;
+    if (!gArgs.IsArgSet("-dbcache")) {
+        const int64_t nIBDTotal = std::min<int64_t>(std::min<int64_t>(GetPhysicalMemoryMiB() / 8, 4096), nMaxDbCache) << 20;
+        nCoinCacheIBDExtra = (size_t)std::max<int64_t>(0, nIBDTotal - (nDefaultDbCache << 20));
+    }
     int64_t nMempoolSizeMax = gArgs.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
     LogPrintf("Cache configuration:\n");
     LogPrintf("* Using %.1fMiB for block index database\n", nBlockTreeDBCache * (1.0 / 1024 / 1024));
     LogPrintf("* Using %.1fMiB for chain state database\n", nCoinDBCache * (1.0 / 1024 / 1024));
     LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
+    if (nCoinCacheIBDExtra) LogPrintf("* Plus up to %.1fMiB for the in-memory UTXO set during initial sync\n", nCoinCacheIBDExtra * (1.0 / 1024 / 1024));
 
     bool fLoaded = false;
     bool fRetryWithChainStateRebuild = false;
@@ -1673,7 +1702,13 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                 /** XCOIN END */
 
                 if (fReset) {
-                    pblocktree->WriteReindexing(true);
+                    // The wipe already destroyed the old index. The flag has to
+                    // reach disk before any further work, or a kill leaves an
+                    // empty index and nothing that says to rebuild it.
+                    if (!pblocktree->WriteReindexing(true) || !pblocktree->Sync()) {
+                        strLoadError = _("Failed to record that reindexing is in progress");
+                        break;
+                    }
                     //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
                     if (fPruneMode)
                         CleanupBlockRevFiles();
@@ -1921,11 +1956,16 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
     // Wait for genesis block to be processed
     {
         boost::unique_lock<boost::mutex> lock(cs_GenesisWait);
-        while (!fHaveGenesis) {
-            condvar_GenesisWait.wait(lock);
+        // Wake up regularly: a shutdown request must end the wait even if no block ever connects.
+        while (!fHaveGenesis && !ShutdownRequested()) {
+            condvar_GenesisWait.wait_for(lock, boost::chrono::milliseconds(500));
         }
         if (genesis_conn.connected())
             genesis_conn.disconnect();
+    }
+
+    if (ShutdownRequested()) {
+        return false;
     }
 
     // ********************************************************* Step 11: start node
