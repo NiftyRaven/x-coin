@@ -39,6 +39,9 @@ MY_SUBVERSION = b"/python-mininode-tester:0.0.3/"
 MY_RELAY = 1  # from version 70001 onwards, fRelay should be appended to version messages (BIP37)
 
 MAX_INV_SZ = 50000
+# Blocks before this time have the X16R hash, later ones X16RV2 (primitives/block.cpp)
+REGTEST_X16RV2_ACTIVATION_TIME = 1569931200
+
 MAX_BLOCK_BASE_SIZE = 1000000
 
 COIN = 100000000  # 1 rvn in Corbies
@@ -684,7 +687,7 @@ class CBlockHeader:
             r += struct.pack("<I", self.nTime)
             r += struct.pack("<I", self.nBits)
             r += struct.pack("<I", self.nNonce)
-            self.hash = x16_hash_block(encode(r, 'hex_codec').decode('ascii'), "2")
+            self.hash = x16_hash_block(encode(r, 'hex_codec').decode('ascii'), "2" if self.nTime >= REGTEST_X16RV2_ACTIVATION_TIME else "1")
             self.x16r = int(self.hash, 16)
 
     def rehash(self):
@@ -998,7 +1001,7 @@ class HeaderAndShortIDs:
         [k0, k1] = self.get_siphash_keys()
         for i in range(len(block.vtx)):
             if i not in prefill_list:
-                tx_hash = block.vtx[i].sha256
+                tx_hash = block.vtx[i].x16r
                 if use_witness:
                     tx_hash = block.vtx[i].calc_x16r(with_witness=True)
                 self.shortids.append(calculate_shortid(k0, k1, tx_hash))

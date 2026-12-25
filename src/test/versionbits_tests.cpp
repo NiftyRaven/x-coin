@@ -284,7 +284,15 @@ BOOST_FIXTURE_TEST_SUITE(versionbits_tests, TestingSetup)
         // Check that ComputeBlockVersion will set the appropriate bit correctly
         // on mainnet.
         const auto chainParams = CreateChainParams(CBaseChainParams::MAIN);
-        const Consensus::Params &mainnetParams = chainParams->GetConsensus();
+        // Assets are deployed from genesis here, so every block version carries VERSIONBITS_TOP_BITS_ASSETS, which
+        // includes bit 28, the main-net TESTDUMMY bit. Test a copy of the main-net parameters whose TESTDUMMY uses a
+        // bit outside the top bits, so the bit set by ComputeBlockVersion is the deployment's own.
+        Consensus::Params mainnetParams = chainParams->GetConsensus();
+        if (VERSIONBITS_TOP_BITS_ASSETS & (1 << mainnetParams.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit))
+            mainnetParams.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 27;
+        for (int i = 0; i < (int)Consensus::MAX_VERSION_BITS_DEPLOYMENTS; i++)
+            if (i != Consensus::DEPLOYMENT_TESTDUMMY)
+                assert(mainnetParams.vDeployments[i].bit != mainnetParams.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit);
 
         // Use the TESTDUMMY deployment for testing purposes.
         int64_t bit = mainnetParams.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit;
