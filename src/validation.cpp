@@ -525,6 +525,30 @@ static bool CheckInputsFromMempoolAndCache(const CTransaction& tx, CValidationSt
     return CheckInputs(tx, state, view, true, flags, cacheSigStore, true, txdata);
 }
 
+std::map<std::string, std::string> GetMempoolAssetSlots(const CTransaction& tx)
+{
+    std::map<std::string, std::string> slots;
+    for (const CTxOut& out : tx.vout) {
+        const CScript& script = out.scriptPubKey;
+        CAssetOutputEntry data;
+        if (script.IsAssetScript() && GetAssetData(script, data)) {
+            if (data.type == TX_NEW_ASSET && !IsAssetNameAnOwner(data.assetName)) {
+                slots["name " + data.assetName] = "issue";
+            } else if (data.type == TX_REISSUE_ASSET) {
+                slots["asset " + data.assetName] = "reissue";
+            }
+            continue;
+        }
+        CNullAssetTxData nullData;
+        std::string strAddress;
+        if (script.IsNullAssetTxDataScript() && AssetNullDataFromScript(script, nullData, strAddress))
+            slots["address " + nullData.asset_name + " " + strAddress] = nullData.flag ? "add or freeze" : "remove or unfreeze";
+        else if (script.IsNullGlobalRestrictionAssetTxDataScript() && GlobalAssetNullDataFromScript(script, nullData))
+            slots["global " + nullData.asset_name] = nullData.flag ? "freeze" : "unfreeze";
+    }
+    return slots;
+}
+
 static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool& pool, CValidationState& state, const CTransactionRef& ptx,
                               bool* pfMissingInputs, int64_t nAcceptTime, std::list<CTransactionRef>* plTxnReplaced,
                               bool bypass_limits, const CAmount& nAbsurdFee, std::vector<COutPoint>& coins_to_uncache, bool test_accept)
@@ -571,6 +595,11 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
 
     // Check for conflicts with in-memory transactions
     std::set<uint256> setConflicts;
+    // What the transactions a replacement evicts hold in the mempool's asset maps doesn't count against it (BIP 125)
+    struct ReplacementScope {
+        CTxMemPool& pool;
+        ~ReplacementScope() { pool.setBeingReplaced.clear(); }
+    } replacementScope{pool};
     {
     LOCK(pool.cs); // protect pool.mapNextTx
     for (const CTxIn &txin : tx.vin)
@@ -610,6 +639,61 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
                 }
 
                 setConflicts.insert(ptxConflicting->GetHash());
+            }
+        }
+    }
+    pool.setBeingReplaced.clear();
+    for (const uint256& hashConflicting : setConflicts) {
+        CTxMemPool::txiter it = pool.mapTx.find(hashConflicting);
+        if (it == pool.mapTx.end())
+            continue;
+        CTxMemPool::setEntries setEvicted;
+        pool.CalculateDescendants(it, setEvicted);
+        for (CTxMemPool::txiter itEvicted : setEvicted)
+            pool.setBeingReplaced.insert(itEvicted->GetTx().GetHash());
+    }
+    // A replacement may take the slot of a one-per-mempool asset operation of a transaction it evicts only with the
+    // same operation on the same asset, name or address (docs/proposals/rbf.md)
+    if (!pool.setBeingReplaced.empty()) {
+        std::map<std::string, std::string> mapEvictedSlots;
+        for (const uint256& hashEvicted : pool.setBeingReplaced) {
+            CTxMemPool::txiter it = pool.mapTx.find(hashEvicted);
+            if (it != pool.mapTx.end())
+                for (const auto& slot : GetMempoolAssetSlots(it->GetTx()))
+                    mapEvictedSlots.insert(slot);
+        }
+        for (const auto& slot : GetMempoolAssetSlots(tx)) {
+            auto it = mapEvictedSlots.find(slot.first);
+            if (it != mapEvictedSlots.end() && it->second != slot.second)
+                return state.DoS(0, false, REJECT_NONSTANDARD, "replacement-changes-asset-operation", false,
+                                 strprintf("%s: %s in the transaction replaced, %s in the replacement", slot.first, it->second, slot.second));
+        }
+    }
+    // One tag change per (address, qualifier) and one global freeze or unfreeze per asset in the mempool. These are
+    // checked again when the transaction is added, but by then a replacement has already evicted what it replaces:
+    // refuse here, while the transactions it would replace are still in the mempool
+    if (AreAssetsDeployed()) {
+        auto fHeldByOther = [&pool](const std::set<uint256>& setHolders) {
+            for (const uint256& hashHolder : setHolders)
+                if (!pool.IsBeingReplaced(hashHolder))
+                    return true;
+            return false;
+        };
+        for (const CTxOut& out : tx.vout) {
+            CNullAssetTxData nullData;
+            std::string strAddress;
+            if (out.scriptPubKey.IsNullGlobalRestrictionAssetTxDataScript() && GlobalAssetNullDataFromScript(out.scriptPubKey, nullData)) {
+                const auto& mapHolders = nullData.flag == 1 ? pool.mapGlobalFreezingAssetTransactions : pool.mapGlobalUnFreezingAssetTransactions;
+                const auto itHolders = mapHolders.find(nullData.asset_name);
+                if (itHolders != mapHolders.end() && fHeldByOther(itHolders->second))
+                    return state.DoS(0, false, REJECT_INVALID, nullData.flag == 1 ? "bad-txns-global-freeze-already-in-mempool" : "bad-txns-global-unfreeze-already-in-mempool");
+            } else if (out.scriptPubKey.IsNullAssetTxDataScript() && AssetNullDataFromScript(out.scriptPubKey, nullData, strAddress) &&
+                       IsAssetNameAQualifier(nullData.asset_name)) {
+                const bool fAdd = nullData.flag == (int) QualifierType::ADD_QUALIFIER;
+                const auto& mapHolders = fAdd ? pool.mapAddressAddedTag : pool.mapAddressRemoveTag;
+                const auto itHolders = mapHolders.find(std::make_pair(strAddress, nullData.asset_name));
+                if (itHolders != mapHolders.end() && fHeldByOther(itHolders->second))
+                    return state.DoS(0, false, REJECT_INVALID, fAdd ? "bad-txns-adding-tag-already-in-mempool" : "bad-txns-remove-tag-already-in-mempool");
             }
         }
     }

@@ -5477,7 +5477,8 @@ bool ContextualCheckNewAsset(CAssetsCache* assetCache, const CNewAsset& asset, s
 
     // Check the mempool
     if (fCheckMempool) {
-        if (mempool.mapAssetToHash.count(asset.strName)) {
+        const auto itName = mempool.mapAssetToHash.find(asset.strName);
+        if (itName != mempool.mapAssetToHash.end() && !mempool.IsBeingReplaced(itName->second)) {
             strError = _("Asset with this name is already in the mempool");
             return false;
         }

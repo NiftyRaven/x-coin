@@ -63,6 +63,37 @@ frequently tested on them.
 Notable changes
 ===============
 
+Opt-in fee bumping (BIP 125 replace-by-fee)
+-------------------------------------------
+
+A transaction can now be marked as replaceable, so that it can later be replaced by a version paying a higher fee
+while it is unconfirmed (BIP 125). This is policy only: no consensus change and no activation. Nodes that keep the
+first transaction they saw (older releases, or `-mempoolreplacement=0`) accept the same blocks.
+
+- The wallet does **not** mark its transactions as replaceable unless asked: `-walletrbf` stays `0` by default. Per
+  transaction, a new last argument `replaceable` on `sendtoaddress`, `sendfromaddress`, `sendmany`, `transfer`,
+  `transferfromaddress`, `transferfromaddresses` and `createrawtransaction`, and the option `replaceable` of
+  `fundrawtransaction`, mark one transaction. Every other wallet call (issue, reissue, tags, freezes, messages and so
+  on) follows `-walletrbf`.
+- Mempools accept replacements of transactions that signal (`-mempoolreplacement`, default now `1`; `0` keeps the
+  first transaction seen, as before). A replacement
+  pays a higher absolute fee than everything it evicts, a higher fee rate, and its own relay on top.
+- Assets: the mempool holds one transaction per asset name being issued, per asset being reissued, per (qualifier,
+  address) tag change and per global freeze of a restricted asset. A replacement may take such a place only with the
+  same operation on the same asset, name or address (otherwise `replacement-changes-asset-operation`); it may also
+  drop the operation (cancel it).
+- `bumpfee "txid" ( options )` is back. It pays the higher fee from the transaction's RVN change only; asset outputs
+  (asset change included), burns, tags, freezes and messages stay exactly as they are. A transaction without RVN change
+  is refused ("Transaction has no RVN change output to pay the higher fee from").
+- `gettransaction`, `listtransactions` and `listsinceblock` report `bip125-replaceable` (`yes`, `no`, `unknown`).
+- Raven-Qt: an "Allow fee increase" check box on the Send and Transfer Assets screens (default from `-walletrbf`) and
+  "Increase fee" in the transaction list's context menu for unconfirmed replaceable transactions, which shows the old
+  and the new fee and asks for confirmation.
+- Fixed: `sendtoaddress`, `sendmany` and `sendfromaddress` read `conf_target` and `estimate_mode` from the wrong
+  argument positions.
+- A mempool refusal of a duplicate tag change or global freeze no longer happens after the transaction was added (it
+  could leave the transaction half-recorded); it is checked before anything is evicted.
+
 Miner block size limiting deprecated
 ------------------------------------
 

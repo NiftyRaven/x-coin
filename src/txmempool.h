@@ -472,6 +472,11 @@ public:
     std::map<uint256, std::string> mapHashToAsset;
     std::map<std::string, uint256> mapXAccountToHash;
     std::map<uint256, std::string> mapHashToXAccount;
+    /** BIP 125: while AcceptToMemoryPool checks a replacement, the transactions it would evict (its conflicts and their
+     *  descendants, under cs_main). What they hold in the maps of this pool (a new name, an update, a registration, a
+     *  reissue) doesn't count against the replacement: it takes their place, or they go without it. Empty otherwise. */
+    std::set<uint256> setBeingReplaced;
+    bool IsBeingReplaced(const uint256& hash) const { return setBeingReplaced.count(hash) > 0; }
 
     /** Restricted assets maps */
     // Helper maps for when addresses are marked as frozen
