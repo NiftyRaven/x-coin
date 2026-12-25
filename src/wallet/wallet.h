@@ -9,6 +9,7 @@
 
 #include "amount.h"
 #include "policy/feerate.h"
+#include "primitives/block.h"
 #include "streams.h"
 #include "tinyformat.h"
 #include "ui_interface.h"
@@ -692,6 +693,11 @@ private:
     std::atomic<bool> fAbortRescan;
     std::atomic<bool> fScanningWallet;
 
+    /** A start-up rescan stopped at nRescanStoppedHeight (a block it could not read): the stored best block stays at
+     *  locatorRescanStopped, before that block, until a scan gets through it (#1082). -1 when no rescan stopped. */
+    int nRescanStoppedHeight = -1;
+    CBlockLocator locatorRescanStopped;
+
     /**
      * Select a set of coins such that nValueRet >= nTargetValue and at least
      * all coins from coinControl are selected; Never select unconfirmed coins
@@ -1214,6 +1220,10 @@ public:
 
     /* Generates a new HD seed (will not be activated) */
     CPubKey GenerateNewSeed();
+    /** Write the BIP39 words, seed and passphrase of hdChain to the database (unencrypted wallets). */
+    bool WriteBip39Data();
+    /** For an unencrypted BIP44 wallet without its BIP39 seed: compute it from the saved words, or make new words. */
+    bool CompleteBip39Data(bool& fNewWords);
     
     /* Derives a new HD seed (will not be activated) */
     CPubKey DeriveNewSeed(const CKey& key);

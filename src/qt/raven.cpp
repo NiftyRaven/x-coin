@@ -521,8 +521,9 @@ void RavenApplication::requestShutdown()
 void RavenApplication::initializeResult(bool success)
 {
     qDebug() << __func__ << ": Initialization result: " << success;
-    // Set exit result.
-    returnValue = success ? EXIT_SUCCESS : EXIT_FAILURE;
+    // Set exit result. Start-up that ends because the node was asked to stop (stop call or signal) is not a failure
+    const bool fStopped = !success && ShutdownRequested();
+    returnValue = (success || fStopped) ? EXIT_SUCCESS : EXIT_FAILURE;
     if(success)
     {
         // Log this only after AppInitMain finishes, as then logging setup is guaranteed complete
@@ -573,9 +574,11 @@ void RavenApplication::initializeResult(bool success)
                          window, SLOT(message(QString,QString,unsigned int)));
         QTimer::singleShot(100, paymentServer, SLOT(uiReady()));
 #endif
-    } else {
+    } else if (!shutdownWindow) {
         quit(); // Exit main loop
     }
+    // Otherwise the shutdown has begun (the stop was seen before start-up returned): shutdownResult ends the loop,
+    // so that the program does not leave while the node is still shutting down
 }
 
 void RavenApplication::shutdownResult(bool success)

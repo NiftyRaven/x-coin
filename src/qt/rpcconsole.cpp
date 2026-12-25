@@ -726,10 +726,13 @@ void RPCConsole::setFontSize(int newSize)
 }
 
 #ifdef ENABLE_WALLET
-/** Restart wallet with "-rescan" */
+/** Rescan in place with rescanblockchain, in the console's thread. A restart with
+    -rescan raced with the start-up and often left the wallet as it was (upstream #1082); the call does not. */
 void RPCConsole::walletRescan()
 {
-    buildParameterlist(RESCAN);
+    setTabFocus(TAB_CONSOLE);
+    message(CMD_REQUEST, "rescanblockchain");
+    Q_EMIT cmdRequest("rescanblockchain");
 }
 
 /** Restart wallet with "-zapwallettxes=1" */

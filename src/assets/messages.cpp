@@ -8,6 +8,7 @@
 #include <script/ismine.h>
 #include <base58.h>
 #include "messages.h"
+#include "init.h"
 #include "myassetsdb.h"
 #include <primitives/block.h>
 
@@ -201,6 +202,10 @@ bool ScanForMessageChannels(std::string& strError)
     CBlockIndex* blockIndex = chainActive[GetParams().GetAssetActivationHeight()];
 
     while (blockIndex) {
+        if (ShutdownRequested()) {
+            strError = "Stopped by a shutdown request";
+            return false;
+        }
         CBlock block;
         if (!ReadBlockFromDisk(block, blockIndex, GetParams().GetConsensus())) {
             strError = "Block not found on disk";

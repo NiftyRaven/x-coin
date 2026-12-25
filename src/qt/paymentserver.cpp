@@ -314,6 +314,14 @@ PaymentServer::PaymentServer(QObject* parent, bool startLocalServer) :
     // compatible with the version of the headers we compiled against.
     GOOGLE_PROTOBUF_VERIFY_VERSION;
 
+    // The library is shut down once, when the program leaves. Shutting it down in the destructor freed the default
+    // values of the messages (protobuf 2.6), so a second PaymentServer in the same process parsed with freed strings.
+    static bool fShutdownRegistered = false;
+    if (!fShutdownRegistered) {
+        fShutdownRegistered = true;
+        std::atexit(google::protobuf::ShutdownProtobufLibrary);
+    }
+
     // Install global event filter to catch QFileOpenEvents
     // on Mac: sent when you click raven: links
     // other OSes: helpful when dealing with payment request files
@@ -343,7 +351,6 @@ PaymentServer::PaymentServer(QObject* parent, bool startLocalServer) :
 
 PaymentServer::~PaymentServer()
 {
-    google::protobuf::ShutdownProtobufLibrary();
 }
 
 //
