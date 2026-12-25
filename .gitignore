@@ -12,7 +12,7 @@ src/xcoin-cli
 src/xcoin-tx
 src/test/test_raven
 src/test/test_raven_fuzzy
-src/test/test_raven_hash
+src/test/test_xcoin_hash
 src/qt/test/test_raven-qt
 .vscode
 output.txt
