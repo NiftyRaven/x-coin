@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <signal.h>
 #include <future>
+#include <mutex>
 
 #include <event2/thread.h>
 #include <event2/buffer.h>
@@ -177,6 +178,11 @@ static WorkQueue<HTTPClosure>* workQueue = nullptr;
 std::vector<HTTPPathHandler> pathHandlers;
 //! Bound listening sockets
 std::vector<evhttp_bound_socket *> boundSockets;
+//! PayJoin receiver endpoint (-payjoinport): its own listener on loopback, nothing but POST /pj/<id>
+static struct evhttp* eventHTTPPayjoin = nullptr;
+static std::vector<evhttp_bound_socket *> boundPayjoinSockets;
+static std::mutex cs_payjoinHandler;
+static HTTPRequestHandler payjoinHandler;
 
 /** Check if a network address is allowed to access the HTTP server */
 static bool ClientAllowed(const CNetAddr& netaddr)
@@ -288,6 +294,56 @@ static void http_request_cb(struct evhttp_request* req, void* arg)
     } else {
         hreq->WriteReply(HTTP_NOTFOUND);
     }
+}
+
+/** PayJoin endpoint callback: only POST /pj/<id> from loopback peers (a reverse proxy of the user's own) */
+static void payjoin_request_cb(struct evhttp_request* req, void* arg)
+{
+    std::unique_ptr<HTTPRequest> hreq(new HTTPRequest(req));
+    LogPrint(BCLog::HTTP, "Received a PayJoin %s request for %s from %s\n",
+             RequestMethodString(hreq->GetRequestMethod()), hreq->GetURI(), hreq->GetPeer().ToString());
+    hreq->WriteHeader("Access-Control-Allow-Origin", "*");
+    if (!hreq->GetPeer().IsLocal()) {
+        hreq->WriteReply(HTTP_FORBIDDEN);
+        return;
+    }
+    if (hreq->GetRequestMethod() != HTTPRequest::POST) {
+        hreq->WriteReply(HTTP_BADMETHOD);
+        return;
+    }
+    std::string strURI = hreq->GetURI();
+    if (strURI.compare(0, 4, "/pj/") != 0) {
+        hreq->WriteReply(HTTP_NOTFOUND);
+        return;
+    }
+    HTTPRequestHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(cs_payjoinHandler);
+        handler = payjoinHandler;
+    }
+    if (!handler) {
+        hreq->WriteHeader("Content-Type", "application/json");
+        hreq->WriteReply(HTTP_SERVICE_UNAVAILABLE, "{\"errorCode\":\"unavailable\",\"message\":\"The payjoin endpoint is not available for now.\"}");
+        return;
+    }
+    std::unique_ptr<HTTPWorkItem> item(new HTTPWorkItem(std::move(hreq), strURI.substr(4), handler));
+    assert(workQueue);
+    if (workQueue->Enqueue(item.get()))
+        item.release();
+    else
+        item->req->WriteReply(HTTP_INTERNAL, "Work queue depth exceeded");
+}
+
+void RegisterPayjoinHTTPHandler(const HTTPRequestHandler& handler)
+{
+    std::lock_guard<std::mutex> lock(cs_payjoinHandler);
+    payjoinHandler = handler;
+}
+
+void UnregisterPayjoinHTTPHandler()
+{
+    std::lock_guard<std::mutex> lock(cs_payjoinHandler);
+    payjoinHandler = nullptr;
 }
 
 /** Callback to reject HTTP requests after shutdown. */
@@ -413,6 +469,31 @@ bool InitHTTPServer()
         return false;
     }
 
+    const int nPayjoinPort = gArgs.GetArg("-payjoinport", 0);
+    if (nPayjoinPort > 0) {
+        eventHTTPPayjoin = evhttp_new(base_ctr.get());
+        if (!eventHTTPPayjoin) {
+            LogPrintf("couldn't create the PayJoin evhttp. Exiting.\n");
+            return false;
+        }
+        evhttp_set_timeout(eventHTTPPayjoin, gArgs.GetArg("-rpcservertimeout", DEFAULT_HTTP_SERVER_TIMEOUT));
+        evhttp_set_max_headers_size(eventHTTPPayjoin, MAX_HEADERS_SIZE);
+        evhttp_set_max_body_size(eventHTTPPayjoin, 200000);
+        evhttp_set_gencb(eventHTTPPayjoin, payjoin_request_cb, nullptr);
+        for (const char* addr : {"::1", "127.0.0.1"}) {
+            evhttp_bound_socket* bind_handle = evhttp_bind_socket_with_handle(eventHTTPPayjoin, addr, nPayjoinPort);
+            if (bind_handle)
+                boundPayjoinSockets.push_back(bind_handle);
+            else
+                LogPrintf("Binding the PayJoin endpoint on address %s port %i failed.\n", addr, nPayjoinPort);
+        }
+        if (boundPayjoinSockets.empty()) {
+            LogPrintf("Unable to bind the PayJoin endpoint on port %i\n", nPayjoinPort);
+            return false;
+        }
+        LogPrintf("PayJoin endpoint on 127.0.0.1/::1 port %i\n", nPayjoinPort);
+    }
+
     LogPrint(BCLog::HTTP, "Initialized HTTP server\n");
     int workQueueDepth = std::max((long)gArgs.GetArg("-rpcworkqueue", DEFAULT_HTTP_WORKQUEUE), 1L);
     LogPrintf("HTTP: creating work queue of depth %d\n", workQueueDepth);
@@ -468,6 +549,13 @@ void InterruptHTTPServer()
         // Reject requests on current connections
         evhttp_set_gencb(eventHTTP, http_reject_request_cb, nullptr);
     }
+    if (eventHTTPPayjoin) {
+        for (evhttp_bound_socket *socket : boundPayjoinSockets) {
+            evhttp_del_accept_socket(eventHTTPPayjoin, socket);
+        }
+        boundPayjoinSockets.clear();
+        evhttp_set_gencb(eventHTTPPayjoin, http_reject_request_cb, nullptr);
+    }
     if (workQueue)
         workQueue->Interrupt();
 }
@@ -494,6 +582,10 @@ void StopHTTPServer()
             event_base_loopbreak(eventBase);
         }
         threadHTTP.join();
+    }
+    if (eventHTTPPayjoin) {
+        evhttp_free(eventHTTPPayjoin);
+        eventHTTPPayjoin = nullptr;
     }
     if (eventHTTP) {
         evhttp_free(eventHTTP);

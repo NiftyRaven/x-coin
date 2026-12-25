@@ -287,6 +287,21 @@ bool parseRavenURI(const QUrl &uri, SendCoinsRecipient *out)
             fShouldReturnFalse = true;
         }
 
+        if (i->first == "pj")
+        {
+            // the endpoint is percent-encoded inside the URI
+#if QT_VERSION < 0x050000
+            rv.payjoinEndpoint = QUrl::fromPercentEncoding(i->second.toUtf8());
+#else
+            rv.payjoinEndpoint = uriQuery.queryItemValue("pj", QUrl::FullyDecoded);
+#endif
+            fShouldReturnFalse = false;
+        }
+        if (i->first == "pjos")
+        {
+            rv.fPayjoinOutputSubstitution = i->second != "0";
+            fShouldReturnFalse = false;
+        }
         if (i->first == "label")
         {
             rv.label = i->second;
@@ -360,6 +375,15 @@ QString formatRavenURI(const SendCoinsRecipient &info)
         QString msg(QUrl::toPercentEncoding(info.message));
         ret += QString("%1message=%2").arg(paramCount == 0 ? "?" : "&").arg(msg);
         paramCount++;
+    }
+
+    if (!info.payjoinEndpoint.isEmpty())
+    {
+        QString pj(QUrl::toPercentEncoding(info.payjoinEndpoint));
+        ret += QString("%1pj=%2").arg(paramCount == 0 ? "?" : "&").arg(pj);
+        paramCount++;
+        if (!info.fPayjoinOutputSubstitution)
+            ret += "&pjos=0";
     }
 
     return ret;

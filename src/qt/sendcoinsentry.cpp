@@ -15,8 +15,11 @@
 #include "guiconstants.h"
 #include "darkstyle.h"
 
+#include "payjoin.h"
+
 #include <QGraphicsDropShadowEffect>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 
 SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *parent) :
@@ -45,6 +48,16 @@ SendCoinsEntry::SendCoinsEntry(const PlatformStyle *_platformStyle, QWidget *par
     GUIUtil::setupAddressWidget(ui->payTo, this);
     // just a label for displaying X Coin address(es)
     ui->payTo_is->setFont(GUIUtil::getSubLabelFont());
+
+    // PayJoin (BIP 78): only for a URI with an endpoint; coins only
+    payjoinCheck = new QCheckBox(tr("PayJoin"), this);
+    payjoinCheck->setObjectName("payjoinCheck");
+    payjoinCheck->setAccessibleName(tr("Pay with PayJoin"));
+    payjoinCheck->setToolTip(tr("The receiver adds a coin of its own to this payment, so the transaction no longer shows that all its inputs are yours. If the receiver does not answer or its answer fails a check, the payment is sent normally."));
+    payjoinCheck->setStyleSheet(QString(".QCheckBox{ %1; }").arg(STRING_LABEL_COLOR));
+    ui->horizontalLayoutAmount->addWidget(payjoinCheck);
+    payjoinCheck->setChecked(true);
+    payjoinCheck->hide();
 
     // Connect signals
     connect(ui->payAmount, SIGNAL(valueChanged()), this, SIGNAL(payAmountChanged()));
@@ -103,6 +116,30 @@ void SendCoinsEntry::on_addressBookButton_clicked()
 void SendCoinsEntry::on_payTo_textChanged(const QString &address)
 {
     updateLabel(address);
+    // the endpoint belongs to the URI's address only
+    if (!recipient.payjoinEndpoint.isEmpty() && address != recipient.address)
+        recipient.payjoinEndpoint.clear();
+    updatePayjoin();
+}
+
+void SendCoinsEntry::updatePayjoin()
+{
+    const bool fShow = !recipient.payjoinEndpoint.isEmpty() && !recipient.paymentRequest.IsInitialized();
+    payjoinCheck->setVisible(fShow);
+    if (!fShow)
+        return;
+    // This node's sender reaches loopback endpoints only (http://127.0.0.1, ::1 or localhost; decision P-T1): an https://
+    // or remote endpoint is for a wallet with HTTPS, so the box stays off and the payment goes out normally
+    PayjoinEndpoint endpoint;
+    std::string error;
+    const bool fReachable = ParsePayjoinEndpoint(recipient.payjoinEndpoint.toStdString(), endpoint, error) && endpoint.fLoopback;
+    payjoinCheck->setEnabled(fReachable);
+    if (!fReachable)
+        payjoinCheck->setChecked(false);
+    payjoinCheck->setToolTip((fReachable ?
+        tr("The receiver adds a coin of its own to this payment, so the transaction no longer shows that all its inputs are yours. If the receiver does not answer within 60 seconds or its answer fails a check, the payment is sent normally.") :
+        tr("This wallet can make a PayJoin only with an endpoint on this computer (a loopback address). This one is not, so the payment is sent normally; a wallet with HTTPS (Electrum, Sisyphus) can pay it as a PayJoin.")) +
+        "\n" + tr("Endpoint: %1").arg(recipient.payjoinEndpoint));
 }
 
 void SendCoinsEntry::setModel(WalletModel *_model)
@@ -122,6 +159,9 @@ void SendCoinsEntry::clear()
     ui->addAsLabel->clear();
     ui->payAmount->clear();
     ui->checkboxSubtractFeeFromAmount->setCheckState(Qt::Unchecked);
+    recipient.payjoinEndpoint.clear();
+    payjoinCheck->setChecked(true);
+    payjoinCheck->hide();
     ui->messageTextLabel->clear();
     ui->messageTextLabel->hide();
     ui->messageLabel->hide();
@@ -194,6 +234,7 @@ SendCoinsRecipient SendCoinsEntry::getValue()
     recipient.amount = ui->payAmount->value();
     recipient.message = ui->messageTextLabel->text();
     recipient.fSubtractFeeFromAmount = (ui->checkboxSubtractFeeFromAmount->checkState() == Qt::Checked);
+    recipient.fUsePayjoin = !recipient.payjoinEndpoint.isEmpty() && payjoinCheck->isChecked();
 
     return recipient;
 }
@@ -246,6 +287,7 @@ void SendCoinsEntry::setValue(const SendCoinsRecipient &value)
             ui->addAsLabel->setText(recipient.label);
         ui->payAmount->setValue(recipient.amount);
     }
+    updatePayjoin();
 }
 
 void SendCoinsEntry::setAddress(const QString &address)

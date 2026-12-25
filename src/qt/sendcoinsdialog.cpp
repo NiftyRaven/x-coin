@@ -26,7 +26,13 @@
 #include "txmempool.h"
 #include "policy/fees.h"
 #include "wallet/fees.h"
+#include "rpc/server.h"
+#include "utilmoneystr.h"
+#include "wallet/wallet.h"
 
+#include <univalue.h>
+
+#include <QApplication>
 #include <QGraphicsDropShadowEffect>
 #include <QFontMetrics>
 #include <QMessageBox>
@@ -355,6 +361,14 @@ void SendCoinsDialog::on_sendButton_clicked()
         return;
     }
 
+    // PayJoin (BIP 78): one recipient whose URI has an endpoint, and the box is ticked
+    if (recipients.size() == 1 && recipients[0].fUsePayjoin && !recipients[0].payjoinEndpoint.isEmpty()) {
+        if (sendPayjoin(recipients[0]))
+            accept();
+        fNewRecipientAllowed = true;
+        return;
+    }
+
     // prepare transaction for getting txFee earlier
     WalletModelTransaction currentTransaction(recipients);
     WalletModel::SendCoinsReturn prepareStatus;
@@ -487,6 +501,63 @@ void SendCoinsDialog::on_sendButton_clicked()
         }
     }
     fNewRecipientAllowed = true;
+}
+
+bool SendCoinsDialog::sendPayjoin(const SendCoinsRecipient& rcp)
+{
+    const QString amount = RavenUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), rcp.amount);
+    QMessageBox::StandardButton retval = QMessageBox::question(this, tr("Confirm PayJoin"),
+        tr("Pay %1 to %2 as a PayJoin?").arg(amount, GUIUtil::HtmlEscape(rcp.address)) + "<br><br>" +
+        tr("The receiver adds a coin of its own and signs it; your wallet checks its answer before signing. If that fails, or the receiver does not answer within 60 seconds, the payment is sent normally.") +
+        "<br><br>" + tr("Endpoint: %1").arg(GUIUtil::HtmlEscape(rcp.payjoinEndpoint)),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (retval != QMessageBox::Yes)
+        return false;
+
+    // The URI as the wallet RPC takes it: the address, the amount on screen and the endpoint
+    std::string uri = "raven:" + rcp.address.toStdString() + "?amount=" + FormatMoney(rcp.amount) +
+                      "&pj=" + QUrl::toPercentEncoding(rcp.payjoinEndpoint).toStdString();
+    if (!rcp.fPayjoinOutputSubstitution)
+        uri += "&pjos=0";
+    JSONRPCRequest req;
+    req.strMethod = "payjoinsend";
+    req.params = UniValue(UniValue::VARR);
+    req.params.push_back(uri);
+    if (!vpwallets.empty()) {
+        // Qt uses the first wallet, as the console does
+        QByteArray encodedName = QUrl::toPercentEncoding(QString::fromStdString(vpwallets[0]->GetName()));
+        req.URI = "/wallet/" + std::string(encodedName.constData(), encodedName.length());
+    }
+    UniValue result;
+    // the call waits for the receiver, up to 60 seconds (payjoinsend's timeout); then the payment goes out normally
+    struct WaitCursor {
+        WaitCursor() { QApplication::setOverrideCursor(Qt::WaitCursor); }
+        ~WaitCursor() { QApplication::restoreOverrideCursor(); }
+    } waitCursor;
+    try {
+        result = tableRPC.execute(req);
+    } catch (const UniValue& objError) {
+        const UniValue& msg = find_value(objError, "message");
+        QMessageBox::critical(this, tr("PayJoin"), tr("Nothing was sent: %1").arg(QString::fromStdString(msg.isStr() ? msg.get_str() : objError.write())));
+        return false;
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("PayJoin"), tr("Nothing was sent: %1").arg(QString::fromStdString(e.what())));
+        return false;
+    }
+    const UniValue& txid = find_value(result, "txid");
+    if (find_value(result, "payjoin").isTrue()) {
+        QMessageBox::information(this, tr("PayJoin"), tr("Sent as a PayJoin.") + "\n" + tr("Transaction: %1").arg(QString::fromStdString(txid.get_str())));
+        return true;
+    }
+    const UniValue& why = find_value(result, "message");
+    QString reason = QString::fromStdString(why.isStr() ? why.get_str() : "");
+    if (txid.isStr()) {
+        QMessageBox::warning(this, tr("PayJoin"), tr("A PayJoin was not possible (%1). The payment was sent normally.").arg(reason) +
+                             "\n" + tr("Transaction: %1").arg(QString::fromStdString(txid.get_str())));
+        return true;
+    }
+    QMessageBox::critical(this, tr("PayJoin"), tr("A PayJoin was not possible (%1). Nothing was sent.").arg(reason));
+    return false;
 }
 
 void SendCoinsDialog::clear()

@@ -63,6 +63,10 @@ public:
     QString authenticatedMerchant;
 
     bool fSubtractFeeFromAmount; // memory only
+    // PayJoin (BIP 78) endpoint of a URI (pj=) and whether the receiver may change its output (pjos); memory only
+    QString payjoinEndpoint;
+    bool fPayjoinOutputSubstitution = true;
+    bool fUsePayjoin = false;
 
     static const int CURRENT_VERSION = 1;
     int nVersion;

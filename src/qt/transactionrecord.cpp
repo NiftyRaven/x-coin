@@ -89,6 +89,17 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const CWallet *
                 parts.append(sub);
             }
         }
+        // The wallet spent coins of its own in a transaction that pays it more (the receiver of a PayJoin adds a coin
+        // and gets it back in its payment output): show what it gained, not the whole outputs
+        CAmount nOwnIn = wtx.IsCoinBase() ? 0 : nDebit;
+        for (int i = 0; i < parts.size() && nOwnIn > 0; i++) {
+            const CAmount nTake = std::min(parts[i].credit, nOwnIn);
+            parts[i].credit -= nTake;
+            nOwnIn -= nTake;
+        }
+        for (int i = parts.size() - 1; i >= 0 && nDebit > 0 && !wtx.IsCoinBase(); i--)
+            if (parts[i].credit == 0 && parts.size() > 1)
+                parts.removeAt(i);
     }
     else
     {
