@@ -112,9 +112,15 @@ CFeeBumper::CFeeBumper(const CWallet *pWallet, const uint256 txidIn, const CCoin
 
     // figure out which output was change
     // if there was no change output or multiple change outputs, fail
+    // Only RVN change pays the higher fee: an asset output (asset change too), a burn, an asset data output (tag,
+    // freeze, verifier) or an OP_RETURN stays exactly as it is, so the replacement is the same asset operation with
+    // a higher fee.
     int nOutput = -1;
     for (size_t i = 0; i < wtx.tx->vout.size(); ++i) {
-        if (pWallet->IsChange(wtx.tx->vout[i])) {
+        const CTxOut& txout = wtx.tx->vout[i];
+        if (txout.scriptPubKey.IsAssetScript() || txout.scriptPubKey.IsNullAsset() || txout.scriptPubKey.IsUnspendable() || txout.nValue <= 0)
+            continue;
+        if (pWallet->IsChange(txout)) {
             if (nOutput != -1) {
                 vErrors.push_back("Transaction has multiple change outputs");
                 currentResult = BumpFeeResult::WALLET_ERROR;
@@ -124,7 +130,30 @@ CFeeBumper::CFeeBumper(const CWallet *pWallet, const uint256 txidIn, const CCoin
         }
     }
     if (nOutput == -1) {
-        vErrors.push_back("Transaction does not have a change output");
+        // sendfromaddress and friends send the coin change back to the address the coins came from: that output pays
+        std::set<CScript> setInputScripts;
+        for (const CTxIn& txin : wtx.tx->vin) {
+            const auto mi = pWallet->mapWallet.find(txin.prevout.hash);
+            if (mi != pWallet->mapWallet.end() && txin.prevout.n < mi->second.tx->vout.size()) {
+                const CTxOut& prev = mi->second.tx->vout[txin.prevout.n];
+                if (!prev.scriptPubKey.IsAssetScript() && pWallet->IsMine(prev) == ISMINE_SPENDABLE)
+                    setInputScripts.insert(prev.scriptPubKey);
+            }
+        }
+        for (size_t i = 0; i < wtx.tx->vout.size(); ++i) {
+            const CTxOut& txout = wtx.tx->vout[i];
+            if (txout.nValue > 0 && !txout.scriptPubKey.IsAssetScript() && setInputScripts.count(txout.scriptPubKey)) {
+                if (nOutput != -1) {
+                    vErrors.push_back("Transaction has multiple change outputs");
+                    currentResult = BumpFeeResult::WALLET_ERROR;
+                    return;
+                }
+                nOutput = i;
+            }
+        }
+    }
+    if (nOutput == -1) {
+        vErrors.push_back("Transaction has no RVN change output to pay the higher fee from (asset outputs are never reduced)");
         currentResult = BumpFeeResult::WALLET_ERROR;
         return;
     }
@@ -254,6 +283,21 @@ bool CFeeBumper::commit(CWallet *pWallet)
     // make sure the transaction still has no descendants and hasn't been mined in the meantime
     if (!preconditionChecks(pWallet, oldWtx)) {
         return false;
+    }
+
+    // The replacement must pass every rule of the mempool, the asset rules included (a name still free, a
+    // reissue or a tag change still the only one), before the wallet keeps it and marks the original replaced:
+    // one that can never get in would only stand in the wallet for the original
+    {
+        LOCK(cs_main);
+        CValidationState stateTest;
+        bool fMissingInputs = false;
+        if (!AcceptToMemoryPool(mempool, stateTest, MakeTransactionRef(mtx), &fMissingInputs, nullptr, false, maxTxFee, true)) {
+            vErrors.push_back(strprintf("Error: The replacement would be rejected: %s",
+                fMissingInputs ? std::string("missing inputs") : FormatStateMessage(stateTest)));
+            currentResult = BumpFeeResult::WALLET_ERROR;
+            return false;
+        }
     }
 
     CWalletTx wtxBumped(pWallet, MakeTransactionRef(std::move(mtx)));

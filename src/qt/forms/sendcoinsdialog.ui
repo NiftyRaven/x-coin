@@ -1128,10 +1128,10 @@
              <item>
               <widget class="QCheckBox" name="optInRBF">
                <property name="toolTip">
-                <string>Indicates that the sender may wish to replace this transaction with a new one paying higher fees (prior to being confirmed).</string>
+                <string>Mark the transaction as replaceable (BIP 125), so that its fee can be increased later from the transaction list while it is unconfirmed. Default from -walletrbf.</string>
                </property>
                <property name="text">
-                <string>Request Replace-By-Fee</string>
+                <string>Allow fee increase</string>
                </property>
               </widget>
              </item>

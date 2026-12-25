@@ -1,6 +1,7 @@
 #include "wallettests.h"
 
 #include "qt/ravenamountfield.h"
+#include "qt/assetsdialog.h"
 #include "qt/callback.h"
 #include "qt/optionsmodel.h"
 #include "qt/platformstyle.h"
@@ -11,6 +12,7 @@
 #include "qt/transactionview.h"
 #include "qt/walletmodel.h"
 #include "test/test_raven.h"
+#include "txmempool.h"
 #include "validation.h"
 #include "wallet/wallet.h"
 #include "qt/overviewpage.h"
@@ -22,6 +24,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QFrame>
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -132,6 +135,11 @@ void BumpFee(TransactionView& view, const uint256& txid, bool expectDisabled, st
     }
     action->trigger();
     QVERIFY(text.indexOf(QString::fromStdString(expectError)) != -1);
+    if (expectError.empty()) {
+        // the confirmation shows the old and the new fee
+        QVERIFY(text.indexOf("Current fee:") != -1);
+        QVERIFY(text.indexOf("New fee:") != -1);
+    }
 }
 
 //! Simple qt wallet tests.
@@ -151,6 +159,9 @@ void TestGUI()
 {
     // Set up wallet and chain with 105 blocks (5 mature blocks for spending).
     TestChain100Setup test;
+    // The fee bump below needs replacement in the mempool, whatever the default of -mempoolreplacement is
+    const bool fEnableReplacementBefore = fEnableReplacement;
+    fEnableReplacement = true;
     for (int i = 0; i < 5; ++i) {
         test.CreateAndProcessBlock({}, GetScriptForRawPubKey(test.coinbaseKey.GetPubKey()));
     }
@@ -176,6 +187,24 @@ void TestGUI()
     sendCoinsDialog.setModel(&walletModel);
     transactionView.setModel(&walletModel);
 
+    // The "Allow fee increase" check box follows -walletrbf (default off)
+    QCheckBox* optInRBF = sendCoinsDialog.findChild<QCheckBox*>("optInRBF");
+    QVERIFY(optInRBF);
+    QVERIFY(!optInRBF->isHidden());
+    QCOMPARE(optInRBF->isChecked(), walletModel.getDefaultWalletRbf());
+    QCOMPARE(walletModel.getDefaultWalletRbf(), false);
+
+    // Transfer Assets shows the box too while its fee section is hidden (custom fees off, the default)
+    optionsModel.setData(optionsModel.index(OptionsModel::CustomFeeFeatures, 0), false);
+    AssetsDialog assetsDialog(platformStyle.get());
+    assetsDialog.setModel(&walletModel);
+    QCheckBox* assetRBF = assetsDialog.findChild<QCheckBox*>("optInRBF");
+    QVERIFY(assetRBF);
+    QFrame* assetFeeFrame = assetsDialog.findChild<QFrame*>("frameFee");
+    QVERIFY(assetFeeFrame && !assetFeeFrame->isVisibleTo(&assetsDialog));
+    QVERIFY(assetRBF->isVisibleTo(&assetsDialog));
+    QCOMPARE(assetRBF->isChecked(), walletModel.getDefaultWalletRbf());
+
     // Send two transactions, and verify they are added to transaction list.
     TransactionTableModel* transactionTableModel = walletModel.getTransactionTableModel();
     QCOMPARE(transactionTableModel->rowCount({}), 105);
@@ -190,6 +219,16 @@ void TestGUI()
     BumpFee(transactionView, txid2, false /* expect disabled */, {} /* expected error */, true /* cancel */);
     BumpFee(transactionView, txid2, false /* expect disabled */, {} /* expected error */, false /* cancel */);
     BumpFee(transactionView, txid2, true /* expect disabled */, "already bumped" /* expected error */, false /* cancel */);
+    // the replacement took the original's place in the mempool
+    {
+        LOCK2(cs_main, wallet.cs_wallet);
+        const CWalletTx* wtx2 = wallet.GetWalletTx(txid2);
+        QVERIFY(wtx2 && wtx2->mapValue.count("replaced_by_txid"));
+        uint256 txid3 = uint256S(wtx2->mapValue.at("replaced_by_txid"));
+        QVERIFY(mempool.exists(txid3));
+        QVERIFY(!mempool.exists(txid2));
+        QVERIFY(walletModel.transactionCanBeBumped(txid3));
+    }
 
     // Check current balance on OverviewPage
     OverviewPage overviewPage(platformStyle.get());
@@ -255,6 +294,7 @@ void TestGUI()
 
     bitdb.Flush(true);
     bitdb.Reset();
+    fEnableReplacement = fEnableReplacementBefore;
 }
 
 }
