@@ -209,6 +209,12 @@ void PaymentServer::LoadRootCAs(X509_STORE* _store)
 //
 void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
 {
+    // A chain picked with -testnet or -regtest (command line or config file)
+    // wins over the chain guessed from a URI or payment request: regtest and
+    // testnet addresses share their prefixes, so a regtest URI would
+    // otherwise switch the node to testnet.
+    const bool chainChosen = gArgs.IsArgSet("-testnet") || gArgs.IsArgSet("-regtest");
+
     for (int i = 1; i < argc; i++)
     {
         QString arg(argv[i]);
@@ -224,7 +230,7 @@ void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
             savedPaymentRequests.append(arg);
 
             SendCoinsRecipient r;
-            if (GUIUtil::parseRavenURI(arg, &r) && !r.address.isEmpty())
+            if (!chainChosen && GUIUtil::parseRavenURI(arg, &r) && !r.address.isEmpty())
             {
                 auto tempChainParams = CreateChainParams(CBaseChainParams::MAIN);
 
@@ -243,7 +249,7 @@ void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
             savedPaymentRequests.append(arg);
 
             PaymentRequestPlus request;
-            if (readPaymentRequestFromFile(arg, request))
+            if (!chainChosen && readPaymentRequestFromFile(arg, request))
             {
                 if (request.getDetails().network() == "main")
                 {
