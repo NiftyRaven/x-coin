@@ -1520,7 +1520,7 @@
         </rect>
        </property>
        <property name="text">
-        <string>-rescan: Rescan the blockchain files on disk for missing wallet transactions. (Short process)</string>
+        <string>rescanblockchain: Rescan the blockchain files on disk for missing wallet transactions, without a restart. (Short process; the console shows the result)</string>
        </property>
       </widget>
       <widget class="QLabel" name="label_repair_zap1">

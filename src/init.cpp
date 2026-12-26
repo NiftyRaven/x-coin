@@ -559,6 +559,7 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT));
         strUsage += HelpMessageOpt("-stopatheight", strprintf("Stop running after reaching the given height in the main chain (default: %u)", DEFAULT_STOPATHEIGHT));
 
+        strUsage += HelpMessageOpt("-messagescandelay=<n>", "Wait <n> milliseconds before the first scan for message channels (regtest only, for tests)");
         strUsage += HelpMessageOpt("-limitancestorcount=<n>", strprintf("Do not accept transactions if number of in-mempool ancestors is <n> or more (default: %u)", DEFAULT_ANCESTOR_LIMIT));
         strUsage += HelpMessageOpt("-limitancestorsize=<n>", strprintf("Do not accept transactions whose size with all in-mempool ancestors exceeds <n> kilobytes (default: %u)", DEFAULT_ANCESTOR_SIZE_LIMIT));
         strUsage += HelpMessageOpt("-limitdescendantcount=<n>", strprintf("Do not accept transactions if any ancestor would have <n> or more in-mempool descendants (default: %u)", DEFAULT_DESCENDANT_LIMIT));
@@ -2017,8 +2018,6 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 
 
 
-    SetRPCWarmupFinished();
-
 #ifdef ENABLE_WALLET
     StartWallets(scheduler);
 
@@ -2028,6 +2027,11 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         bool found;
         if (!pmessagechanneldb->ReadFlag("init", found)) {
             uiInterface.InitMessage(_("Init Message Channels - Scanning Asset Transactions"));
+            // Regtest only: hold the scan open, so that tests can call the node while it runs
+            if (GetParams().MineBlocksOnDemand()) {
+                for (int64_t nWait = gArgs.GetArg("-messagescandelay", 0); nWait > 0 && !ShutdownRequested(); nWait -= 100)
+                    MilliSleep(std::min<int64_t>(nWait, 100));
+            }
             std::string strLoadError;
             if (!ScanForMessageChannels(strLoadError)) {
                 LogPrintf("%s : Failed to scan for message channels, %s\n", __func__, strLoadError);
@@ -2039,6 +2043,8 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 #endif
 
     // ********************************************************* Step 13: finished
+    // Not before the message channels are known: until then the messaging calls would answer as if none were subscribed
+    SetRPCWarmupFinished();
     uiInterface.InitMessage(_("Done Loading"));
 
     return !fRequestShutdown;
