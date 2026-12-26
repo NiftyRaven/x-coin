@@ -171,6 +171,9 @@ public Q_SLOTS:
 
     /** XCOIN END */
 
+    /** The PSBT dialog for this wallet */
+    void showPsbtDialog(const QString& psbt = QString());
+
 Q_SIGNALS:
     /** Signal that we want to show the main window */
     void showNormalIfMinimized();

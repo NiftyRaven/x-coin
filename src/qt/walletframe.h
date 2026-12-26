@@ -110,6 +110,7 @@ public Q_SLOTS:
     void gotoMyNodePage();
     void gotoSwapPage();
     /** XCOIN END */
+    void showPsbtDialog();
 };
 
 #endif // RAVEN_QT_WALLETFRAME_H

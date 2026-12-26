@@ -6,7 +6,11 @@
 #define RAVEN_QT_XSEND_H
 
 #include <QWidget>
+#include <QList>
 #include <QString>
+
+struct PsbtFunding;
+struct PsbtRecipient;
 
 class PlatformStyle;
 class WalletModel;
@@ -40,6 +44,12 @@ private Q_SLOTS:
     void onSendAll();
     void onConsolidate();
     void onResolveToggled(bool checked);
+    /** The payment as a PSBT that is not signed, for an offline wallet or other signers */
+    void onCreateUnsigned();
+
+public:
+    /** What Create unsigned asks the wallet for, from the form; false with the reason when the form is not complete */
+    bool unsignedRequest(QList<PsbtRecipient>& recipients, PsbtFunding& funding, QString& error) const;
 
 private:
     void applyTheme();
