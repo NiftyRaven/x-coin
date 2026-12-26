@@ -1897,6 +1897,8 @@ class SegWitTest(RavenTestFramework):
         p2wsh_scripts = []
 
         assert (len(self.utxo))
+        # The outputs of test_signature_version_1 have random values: start from the largest one, the fees need 0.05
+        self.utxo.sort(key=lambda u: u.nValue, reverse=True)
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.utxo[0].x16r, self.utxo[0].n), b""))
 

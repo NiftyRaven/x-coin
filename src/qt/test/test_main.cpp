@@ -53,8 +53,7 @@ extern void noui_connect();
 // This is all you need to run all the tests
 int main(int argc, char *argv[])
 {
-    // Desktop-shortcut checks do not need the wallet harness. The rest of
-    // this suite is still skipped below until it is adapted to the new UI.
+    // Desktop-shortcut, theme and lottery chart checks do not need the wallet harness.
     {
 #if defined(WIN32)
         _putenv_s("QT_QPA_PLATFORM", "minimal");
@@ -74,8 +73,6 @@ int main(int argc, char *argv[])
         if (QTest::qExec(&lotteryChartsTests) != 0)
             return 1;
     }
-
-    return 0; //~~ The QT UI has had major changes made to it.  This test suite needs to be re-written/adapted to the new changes.  Until then, just return true so that make check passes for auto-build-testing.
     SetupEnvironment();
     SetupNetworking();
     SelectParams(CBaseChainParams::MAIN);
