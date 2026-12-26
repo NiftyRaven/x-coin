@@ -288,6 +288,76 @@ UniValue importaddress(const JSONRPCRequest& request)
     return NullUniValue;
 }
 
+UniValue removewatchonly(const JSONRPCRequest& request)
+{
+    CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
+    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+        return NullUniValue;
+    }
+
+    if (request.fHelp || request.params.size() != 1)
+        throw std::runtime_error(
+            "removewatchonly \"address\"\n"
+            "\nStops watching an address or script that was added with importaddress, importpubkey or importmulti.\n"
+            "The public key and the redeem script of the address are no longer watched either, and the label the\n"
+            "import gave the address is removed. Transactions that were found stay in the wallet.\n"
+            "\nArguments:\n"
+            "1. \"script\"           (string, required) The address (or hex-encoded script) to stop watching\n"
+            "\nExamples:\n"
+            + HelpExampleCli("removewatchonly", "\"myaddress\"") +
+            "\nAs a JSON-RPC call\n"
+            + HelpExampleRpc("removewatchonly", "\"myaddress\"")
+        );
+
+    LOCK2(cs_main, pwallet->cs_wallet);
+
+    CScript script;
+    CTxDestination dest = DecodeDestination(request.params[0].get_str());
+    if (IsValidDestination(dest)) {
+        script = GetScriptForDestination(dest);
+    } else if (IsHex(request.params[0].get_str())) {
+        std::vector<unsigned char> data(ParseHex(request.params[0].get_str()));
+        script = CScript(data.begin(), data.end());
+        ExtractDestination(script, dest);
+    } else {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Raven address or script");
+    }
+
+    // The imports add more than one script for the same address
+    std::vector<CScript> related{script};
+    if (const CKeyID* keyID = boost::get<CKeyID>(&dest)) {
+        CPubKey pubKey;
+        if (pwallet->GetPubKey(*keyID, pubKey))
+            related.push_back(GetScriptForRawPubKey(pubKey));
+        related.push_back(GetScriptForDestination(dest));
+    } else if (const CScriptID* scriptID = boost::get<CScriptID>(&dest)) {
+        CScript redeemScript;
+        if (pwallet->GetCScript(*scriptID, redeemScript))
+            related.push_back(redeemScript);
+    }
+
+    bool removed = false;
+    for (const CScript& item : related) {
+        if (!pwallet->HaveWatchOnly(item))
+            continue;
+        if (!pwallet->RemoveWatchOnly(item))
+            throw JSONRPCError(RPC_WALLET_ERROR, "Error removing watch-only address from wallet");
+        removed = true;
+    }
+    if (!removed)
+        throw JSONRPCError(RPC_WALLET_ERROR, "Address is not watch-only");
+
+    pwallet->MarkDirty();
+
+    if (IsValidDestination(dest) && !IsMine(*pwallet, dest)) {
+        auto it = pwallet->mapAddressBook.find(dest);
+        if (it != pwallet->mapAddressBook.end() && it->second.purpose == "receive")
+            pwallet->DelAddressBook(dest);
+    }
+
+    return NullUniValue;
+}
+
 UniValue importprunedfunds(const JSONRPCRequest& request)
 {
     CWallet * const pwallet = GetWalletForJSONRPCRequest(request);
