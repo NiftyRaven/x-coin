@@ -10,6 +10,7 @@
 #include "crypto/sha256.h"
 #include "fs.h"
 #include "key.h"
+#include "lottery.h"
 #include "validation.h"
 #include "miner.h"
 #include "net_processing.h"
@@ -131,6 +132,9 @@ CBlock
 TestChain100Setup::CreateAndProcessBlock(const std::vector<CMutableTransaction> &txns, const CScript &scriptPubKey)
 {
     const CChainParams &chainparams = GetParams();
+    // X Coin: a block's coinbase pays the lottery winners and commits to the active set, so the payee has to be a
+    // live, verified entry when the block is assembled. The test chain's payee is the only entry.
+    lottery::GetRegistry().Heartbeat(scriptPubKey, GetTime(), "testchain", 0, true);
     std::unique_ptr<CBlockTemplate> pblocktemplate = BlockAssembler(chainparams).CreateNewBlock(scriptPubKey);
     CBlock &block = pblocktemplate->block;
 
@@ -155,6 +159,7 @@ TestChain100Setup::CreateAndProcessBlock(const std::vector<CMutableTransaction> 
 
 TestChain100Setup::~TestChain100Setup()
 {
+    lottery::GetRegistry().Reset();
 }
 
 

@@ -282,3 +282,10 @@ void WalletFrame::gotoSwapPage()
     for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
         i.value()->gotoSwapPage();
 }
+
+void WalletFrame::gotoMessagingPage()
+{
+    QMap<QString, WalletView*>::const_iterator i;
+    for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
+        i.value()->gotoMessagingPage();
+}

@@ -8,11 +8,15 @@
 
 from .mininode import (CBlock, uint256_from_str, ser_uint256, hash256, CTxInWitness, CTxOut, CTxIn,
                        CTransaction, COutPoint, ser_string, COIN)
-from .script import CScript, OP_TRUE, OP_CHECKSIG, OP_RETURN
+from .script import CScript, OP_TRUE, OP_CHECKSIG, OP_RETURN, CScriptOp, CScriptNum, OP_1
 
 # Create a block (with regtest difficulty)
+# The lowest block version once assets are active (VERSIONBITS_TOP_BITS_ASSETS)
+BLOCK_VERSION = 0x30000000
+
 def create_block(hash_prev, coinbase, n_time=None):
     block = CBlock()
+    block.nVersion = BLOCK_VERSION
     if n_time is None:
         import time
         block.nTime = int(time.time()+600)
@@ -71,13 +75,25 @@ def serialize_script_num(value):
         r[-1] |= 0x80
     return r
 
+def script_BIP34_coinbase_height(height):
+    if height <= 16:
+        res = CScriptOp.encode_op_n(height)
+        # Append dummy to increase scriptSig size above 2
+        # (see bad-cb-length consensus rule)
+        return CScript([res, OP_1])
+    return CScript([CScriptNum(height)])
+
+
+# Create a coinbase transaction, assuming no miner fees.
+# If pubkey is passed in, the coinbase output will be a P2PK output;
+# otherwise an anyone-can-spend output.
 # Create a coinbase transaction, assuming no miner fees.
 # If pubkey is passed in, the coinbase output will be a P2PK output;
 # otherwise an anyone-can-spend output.
 def create_coinbase(height, pubkey = None):
     coinbase = CTransaction()
     coinbase.vin.append(CTxIn(COutPoint(0, 0xffffffff), 
-                ser_string(serialize_script_num(height)), 0xffffffff))
+                script_BIP34_coinbase_height(height), 0xffffffff))
     coin_base_output = CTxOut()
     coin_base_output.nValue = 5000 * COIN
     halvings = int(height/150) # regtest
@@ -95,7 +111,7 @@ def create_coinbase(height, pubkey = None):
 def create_transaction(prev_tx, n, sig, value, script_pub_key=CScript()):
     tx = CTransaction()
     assert(n < len(prev_tx.vout))
-    tx.vin.append(CTxIn(COutPoint(prev_tx.sha256, n), sig, 0xffffffff))
+    tx.vin.append(CTxIn(COutPoint(prev_tx.x16r, n), sig, 0xffffffff))
     tx.vout.append(CTxOut(value, script_pub_key))
     tx.calc_x16r()
     return tx

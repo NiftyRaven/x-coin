@@ -390,7 +390,6 @@ BOOST_FIXTURE_TEST_SUITE(miner_tests, TestingSetup)
 //	}
 
 
-        return;
         //Just to make sure we can still make simple blocks
         BOOST_CHECK(pblocktemplate = AssemblerForTest(chainparams).CreateNewBlock(scriptPubKey));
 

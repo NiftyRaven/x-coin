@@ -109,6 +109,9 @@ public Q_SLOTS:
     void gotoAssetDividendPage();
     void gotoMyNodePage();
     void gotoSwapPage();
+
+    /** Switch to the messages and channels page */
+    void gotoMessagingPage();
     /** XCOIN END */
 };
 

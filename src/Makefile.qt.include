@@ -154,6 +154,11 @@ QT_MOC_CPP = \
   qt/moc_optionsmodel.cpp \
   qt/moc_assettablemodel.cpp \
   qt/moc_overviewpage.cpp \
+  qt/moc_messagingbackend.cpp \
+  qt/moc_coremessagingbackend.cpp \
+  qt/moc_messagetablemodel.cpp \
+  qt/moc_channeltablemodel.cpp \
+  qt/moc_messagingpage.cpp \
   qt/moc_myrestrictedassettablemodel.cpp \
   qt/moc_peertablemodel.cpp \
   qt/moc_paymentserver.cpp \
@@ -187,6 +192,9 @@ QT_MOC_CPP = \
   qt/moc_xrewarddividend.cpp \
   qt/moc_xnodepage.cpp \
   qt/moc_xswap.cpp \
+  qt/moc_assetpage.cpp \
+  qt/moc_assetlistmodel.cpp \
+  qt/moc_assetworker.cpp \
   qt/moc_assetsdialog.cpp \
   qt/moc_createassetdialog.cpp \
   qt/moc_reissueassetdialog.cpp \
@@ -246,6 +254,11 @@ RAVEN_QT_H = \
   qt/macdockiconhandler.h \
   qt/macnotificationhandler.h \
   qt/modaloverlay.h \
+  qt/messagingbackend.h \
+  qt/coremessagingbackend.h \
+  qt/messagetablemodel.h \
+  qt/channeltablemodel.h \
+  qt/messagingpage.h \
   qt/myrestrictedassettablemodel.h \
   qt/myrestrictedassetrecord.h \
   qt/networkstyle.h \
@@ -299,7 +312,13 @@ RAVEN_QT_H = \
   qt/xrewarddividend.h \
   qt/xnodepage.h \
   qt/xtheme.h \
-  qt/xswap.h
+  qt/xswap.h \
+  qt/assetpage.h \
+  qt/assetlistmodel.h \
+  qt/assetworker.h \
+  qt/corecall.h \
+  qt/assetwidgets.h \
+  qt/assetamount.h
 
 RES_ICONS = \
   qt/res/icons/add.png \
@@ -363,6 +382,8 @@ RES_ICONS = \
   qt/res/icons/receive_selected.png \
   qt/res/icons/refresh.png \
   qt/res/icons/remove.png \
+  qt/res/icons/messaging.png \
+  qt/res/icons/messaging_selected.png \
   qt/res/icons/restricted_asset.png \
   qt/res/icons/restricted_asset_selected.png \
   qt/res/icons/send.png \
@@ -459,6 +480,10 @@ RAVEN_QT_WALLET_CPP = \
   qt/editaddressdialog.cpp \
   qt/openuridialog.cpp \
   qt/overviewpage.cpp \
+  qt/coremessagingbackend.cpp \
+  qt/messagetablemodel.cpp \
+  qt/channeltablemodel.cpp \
+  qt/messagingpage.cpp \
   qt/myrestrictedassettablemodel.cpp \
   qt/myrestrictedassetrecord.cpp \
   qt/paymentrequestplus.cpp \
@@ -497,7 +522,13 @@ RAVEN_QT_WALLET_CPP = \
   qt/xlotterycharts.cpp \
   qt/xrewarddividend.cpp \
   qt/xnodepage.cpp \
-  qt/xswap.cpp
+  qt/xswap.cpp \
+  qt/assetpage.cpp \
+  qt/assetlistmodel.cpp \
+  qt/assetworker.cpp \
+  qt/corecall.cpp \
+  qt/assetwidgets.cpp \
+  qt/assetamount.cpp
 
 RAVEN_QT_CPP = $(RAVEN_QT_BASE_CPP)
 if TARGET_WINDOWS
