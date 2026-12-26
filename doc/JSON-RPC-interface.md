@@ -127,3 +127,12 @@ However, the wallet may not be up-to-date with the current state of the mempool
 or the state of the mempool by an RPC that returned before this RPC. For
 example, a wallet transaction that was BIP-125-replaced in the mempool prior to
 this RPC may not yet be reflected as such in this RPC response.
+
+## Regtest-only test calls
+
+`getlotterycoinbase "hexdata" ( ["parent",...] height )` (hidden from `help`) returns, for a block built outside the node,
+the coinbase that pays X Coin's lottery draw for it, with the fees of the block's other transactions. The block builds on
+a block the node has stored (the tip, or a fork) or on the given unconnected parents (oldest first). With `height` (the
+height of the first unconnected block) the first may build on a block the node doesn't have, so a long chain built
+ahead passes only its last few blocks. Fees are priced from the tip's coins and the parents' outputs. It answers on
+regtest only and refuses on main and test networks. The functional tests use it through `blocktools.add_lottery_coinbase` and `build_lottery_chain`.

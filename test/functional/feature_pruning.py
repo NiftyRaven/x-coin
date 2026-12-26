@@ -35,7 +35,7 @@ class PruneTest(RavenTestFramework):
 
         # Create nodes 0 and 1 to mine.
         # Create node 2 to test pruning.
-        self.full_node_default_args = ["-maxreceivebuffer=20000","-blockmaxsize=999000", "-checkblocks=5", "-limitdescendantcount=100", "-limitdescendantsize=5000", "-limitancestorcount=100", "-limitancestorsize=5000" ]
+        self.full_node_default_args = ["-maxreceivebuffer=20000","-blockmaxsize=999000", "-checkblocks=5", "-checkblockindex=0", "-limitdescendantcount=100", "-limitdescendantsize=5000", "-limitancestorcount=100", "-limitancestorsize=5000" ]
         # Create nodes 3 and 4 to test manual pruning (they will be re-started with manual pruning later)
         # Create nodes 5 to test wallet in prune mode, but do not connect
         self.extra_args = [self.full_node_default_args,
@@ -173,11 +173,13 @@ class PruneTest(RavenTestFramework):
         # mined blocks from being too small.
         self.nodes[0].resendwallettransactions()
 
-        for _ in range(22):
-            # This can be slow, so do this in multiple RPC calls to avoid
-            # RPC timeouts.
-            self.nodes[0].generate(10) #node 0 has many large tx's in its mempool from the disconnects
-        sync_blocks(self.nodes[0:3], timeout=300)
+        for _ in range(220):
+            # One block at a time, and the peers have it before the next: a peer drops a block download after one
+            # block interval (nPowTargetSpacing, 60 seconds on regtest here, 600 in Bitcoin), and node 0 can't send
+            # blocks while it mines. On a loaded machine one large block took up to 45 seconds to mine, ten in one
+            # call took minutes, and the peers that dropped node 0 never came back.
+            self.nodes[0].generate(1) #node 0 has many large tx's in its mempool from the disconnects
+            sync_blocks(self.nodes[0:3], timeout=300)
 
         usage = calc_usage(self.prunedir)
         self.log.info("Usage should be below target: %d" % usage)

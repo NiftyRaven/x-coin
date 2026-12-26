@@ -8,6 +8,10 @@
 
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import connect_all_nodes_bi, assert_equal, assert_raises_rpc_error
+from test_framework.xcoin_assets import claim_identity_root
+
+ASSET = "TESTNODE0/TRANSFER_TEST"
+
 
 class AssetTransferTest(RavenTestFramework):
 
@@ -44,7 +48,11 @@ class AssetTransferTest(RavenTestFramework):
         self.log.info("Calling issue()...")
         address0 = n0.getnewaddress()
         ipfs_hash = "QmcvyefkqQX3PpjpY5L8B2yMd47XrVwAipr6cxUt2zvYU8"
-        n0.issue(asset_name="TRANSFER_TEST", qty=1000, to_address=address0, change_address="", units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
+        # X Coin: users issue under the identity root their X sign-in claims (one free root per account)
+        root = claim_identity_root(n0, "testnode0")
+        n0.generate(1)
+        self.sync_all()
+        n0.issue(asset_name=ASSET, qty=1000, to_address=address0, change_address="", units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
 
         n0.generate(1)
 
@@ -57,13 +65,13 @@ class AssetTransferTest(RavenTestFramework):
         n0_rvn_change = n0.getnewaddress()
         n0_asset_change = n0.getnewaddress()
 
-        n0.transfer(asset_name="TRANSFER_TEST", qty=200, to_address=n1_address, message='', expire_time=0, change_address=n0_rvn_change, asset_change_address=n0_asset_change)
+        n0.transfer(asset_name=ASSET, qty=200, to_address=n1_address, message='', expire_time=0, change_address=n0_rvn_change, asset_change_address=n0_asset_change)
 
         n0.generate(1)
         self.sync_all()
 
-        assert_equal(n0.listassetbalancesbyaddress(n1_address)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)["TRANSFER_TEST"], 800)
+        assert_equal(n0.listassetbalancesbyaddress(n1_address)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)[ASSET], 800)
 
         self.log.info("Testing transferfromaddress with dedicated asset change address...")
 
@@ -74,20 +82,20 @@ class AssetTransferTest(RavenTestFramework):
         n0_rvn_change = n0.getnewaddress()
         n0_asset_change = n0.getnewaddress()
 
-        n0.transferfromaddress(asset_name="TRANSFER_TEST", from_address=n0_from_address, qty=200, to_address=n1_address, message='', expire_time=0, rvn_change_address=n0_rvn_change, asset_change_address=n0_asset_change)
+        n0.transferfromaddress(asset_name=ASSET, from_address=n0_from_address, qty=200, to_address=n1_address, message='', expire_time=0, rvn_change_address=n0_rvn_change, asset_change_address=n0_asset_change)
 
         n0.generate(1)
         self.sync_all()
 
-        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n1_address)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)["TRANSFER_TEST"], 600)
+        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n1_address)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)[ASSET], 600)
 
         self.log.info("Testing transferfromaddresses with dedicated asset change address...")
 
         # transfer some assets into another address node0 controls
         n0_new_address = n0.getnewaddress()
-        n0.transfer(asset_name="TRANSFER_TEST", qty=200, to_address=n0_new_address, message='', expire_time=0, change_address=n0_rvn_change, asset_change_address=n0_asset_change)
+        n0.transfer(asset_name=ASSET, qty=200, to_address=n0_new_address, message='', expire_time=0, change_address=n0_rvn_change, asset_change_address=n0_asset_change)
 
         n0.generate(1)
         self.sync_all()
@@ -100,36 +108,36 @@ class AssetTransferTest(RavenTestFramework):
         n0_rvn_change = n0.getnewaddress()
         n0_asset_change = n0.getnewaddress()
 
-        n0.transferfromaddresses(asset_name="TRANSFER_TEST", from_addresses=n0_from_addresses, qty=450, to_address=n1_address, message='', expire_time=0, rvn_change_address=n0_rvn_change, asset_change_address=n0_asset_change)
+        n0.transferfromaddresses(asset_name=ASSET, from_addresses=n0_from_addresses, qty=450, to_address=n1_address, message='', expire_time=0, rvn_change_address=n0_rvn_change, asset_change_address=n0_asset_change)
 
         n0.generate(1)
         self.sync_all()
 
-        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address_2)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n1_address)["TRANSFER_TEST"], 450)
-        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)["TRANSFER_TEST"], 150)
+        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address_2)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n1_address)[ASSET], 450)
+        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)[ASSET], 150)
 
         self.log.info("Testing transferfromaddresses with not enough funds...")
 
         # Add the address the only contain 150 TRANSFER_TEST assets
         n0_from_addresses = [n0_asset_change]
 
-        assert_raises_rpc_error(-25, "Insufficient asset funds", n0.transferfromaddresses, "TRANSFER_TEST", n0_from_addresses, 450, n1_address, '', 0, n0_rvn_change, n0_asset_change)
+        assert_raises_rpc_error(-25, "Insufficient asset funds", n0.transferfromaddresses, ASSET, n0_from_addresses, 450, n1_address, '', 0, n0_rvn_change, n0_asset_change)
 
         # Verify that the failed transaction doesn't change the already mined address values on the wallet
-        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address_2)["TRANSFER_TEST"], 200)
-        assert_equal(n0.listassetbalancesbyaddress(n1_address)["TRANSFER_TEST"], 450)
-        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)["TRANSFER_TEST"], 150)
+        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n1_already_received_address_2)[ASSET], 200)
+        assert_equal(n0.listassetbalancesbyaddress(n1_address)[ASSET], 450)
+        assert_equal(n0.listassetbalancesbyaddress(n0_asset_change)[ASSET], 150)
 
 
 
         # Verify that node 1 has the same values
-        assert_equal(n1.listassetbalancesbyaddress(n1_already_received_address)["TRANSFER_TEST"], 200)
-        assert_equal(n1.listassetbalancesbyaddress(n1_already_received_address_2)["TRANSFER_TEST"], 200)
-        assert_equal(n1.listassetbalancesbyaddress(n1_address)["TRANSFER_TEST"], 450)
-        assert_equal(n1.listassetbalancesbyaddress(n0_asset_change)["TRANSFER_TEST"], 150)
+        assert_equal(n1.listassetbalancesbyaddress(n1_already_received_address)[ASSET], 200)
+        assert_equal(n1.listassetbalancesbyaddress(n1_already_received_address_2)[ASSET], 200)
+        assert_equal(n1.listassetbalancesbyaddress(n1_address)[ASSET], 450)
+        assert_equal(n1.listassetbalancesbyaddress(n0_asset_change)[ASSET], 150)
 
         self.log.info("All Tests Passed")
 

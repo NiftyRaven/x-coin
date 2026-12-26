@@ -8,10 +8,12 @@
 Test the rawtransaction RPCs for asset transactions.
 """
 
+import re
 import math
 from io import BytesIO
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error, assert_is_hash_string, assert_does_not_contain_key, assert_contains_key, assert_contains_pair
+from test_framework.xcoin_assets import ISSUE_ROOT_BURN, REISSUE_BURN, GLOBAL_BURN, ISSUE_UNIQUE_BURN, ISSUE_SUB_BURN, ISSUE_SUB_BURN_AMOUNT, claim_identity_root, spendable, balance_of, balance_without_payouts
 from test_framework.mininode import CTransaction, hex_str_to_bytes, bytes_to_hex_str, CScriptReissue, CScriptOwner, CScriptTransfer, CTxOut, CScriptIssue
 
 def truncate(number, digits=8):
@@ -30,13 +32,49 @@ def get_first_unspent(self: object, node: object, needed: float = 500.1) -> obje
     assert (float(unspent['amount']) < needed)
 
 
+# X Coin: users can't issue main assets. Node 0 claims its identity root and the "root" assets of this test are subs of
+# it.
+R = "TESTNODE0/"
+OWNER = "TESTNODE0!"
+BURN_ADDRESSES = (ISSUE_ROOT_BURN, REISSUE_BURN, GLOBAL_BURN, ISSUE_UNIQUE_BURN, ISSUE_SUB_BURN)
+
+
+def as_sub_issue(node, inputs, outputs):
+    """createrawtransaction refuses main-asset issues on X Coin, so a Ravencoin root issue (outputs paying the issue
+    burn) becomes an issue of a TESTNODE0 sub-asset: the sub-asset burn instead of the root burn (the difference goes
+    to the change), and the root owner token spent and handed back. The issue outputs stay last."""
+    if ISSUE_ROOT_BURN not in outputs or any(isinstance(v, dict) and 'transfer' in v for v in outputs.values()):
+        return inputs, outputs  # not a root issue (a sub-asset issue hands its parent's owner token back)
+    owner = node.listmyassets(OWNER, True)[OWNER]['outpoints'][0]
+    inputs = list(inputs) + [{k: owner[k] for k in ['txid', 'vout']}]
+    refund = outputs[ISSUE_ROOT_BURN] - ISSUE_SUB_BURN_AMOUNT
+    plain, issues = {}, {}
+    for address, value in outputs.items():
+        if address == ISSUE_ROOT_BURN:
+            plain[ISSUE_SUB_BURN] = ISSUE_SUB_BURN_AMOUNT
+        elif isinstance(value, dict) and 'issue' in value:
+            issues[address] = value
+        elif refund and not isinstance(value, dict) and address not in BURN_ADDRESSES:
+            plain[address] = truncate(value + refund)
+            refund = 0
+        else:
+            plain[address] = value
+    plain[node.getnewaddress()] = {'transfer': {OWNER: 1}}
+    plain.update(issues)
+    return inputs, plain
+
+
+def create_raw(node, inputs, outputs):
+    return node.createrawtransaction(*as_sub_issue(node, inputs, outputs))
+
+
 def get_tx_issue_hex(self, node, asset_name, asset_quantity, asset_units=0):
     to_address = node.getnewaddress()
     change_address = node.getnewaddress()
     unspent = get_first_unspent(self, node)
     inputs = [{k: unspent[k] for k in ['txid', 'vout']}]
     outputs = {
-        'n1issueAssetXXXXXXXXXXXXXXXXWdnemQ': 500,
+        ISSUE_ROOT_BURN: 500,
         change_address: truncate(float(unspent['amount']) - 500.1),
         to_address: {
             'issue': {
@@ -49,7 +87,7 @@ def get_tx_issue_hex(self, node, asset_name, asset_quantity, asset_units=0):
         }
     }
 
-    tx_issue = node.createrawtransaction(inputs, outputs)
+    tx_issue = create_raw(node, inputs, outputs)
     tx_issue_signed = node.signrawtransaction(tx_issue)
     tx_issue_hex = tx_issue_signed['hex']
     return tx_issue_hex
@@ -70,6 +108,29 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.generate(431)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+        claim_identity_root(n0, "testnode0")
+        n0.generate(1)
+        self.sync_all()
+
+    def help_burn_addresses_test(self):
+        self.log.info("Checking the burn addresses in the examples of createrawtransaction's help...")
+        n0 = self.nodes[0]
+        text, examples = n0.help("createrawtransaction").split("Examples:")
+        # the table at the start of the help: "issue    500 to <address>"
+        burns = {line.split()[0]: (int(line.split()[1]), line.split()[3]) for line in text.splitlines()
+                 if re.match(r"^ *(issue|issue_unique) +[0-9]+ to ", line)}
+        assert_equal(set(burns), {"issue", "issue_unique"})
+        used = re.findall(r'"{\\"(\w+)\\":(\d+),.*?{\\"(issue\w*)\\":', examples)
+        assert_equal(len(used), 2)
+        for address, amount, command in used:
+            assert n0.validateaddress(address)['isvalid']
+            # the example of issue_unique issues two assets
+            assert_equal((int(amount) // (2 if command == "issue_unique" else 1), address), burns[command])
+
+        # X Coin removed restricted assets, qualifiers, tags and freezes: the help no longer offers them
+        for removed in ("issue_restricted", "reissue_restricted", "issue_qualifier", "tag_addresses", "untag_addresses",
+                        "freeze_addresses", "unfreeze_addresses", "freeze_asset", "unfreeze_asset"):
+            assert removed not in text + examples, removed
 
     def reissue_tampering_test(self):
         self.log.info("Tampering with raw reissues...")
@@ -78,9 +139,9 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ########################################
         # issue a couple of assets
-        asset_name = 'REISSUE_TAMPERING'
+        asset_name = R + 'REISSUE_TAMPERING'
         owner_name = f"{asset_name}!"
-        alternate_asset_name = 'ANOTHER_ASSET'
+        alternate_asset_name = R + 'ANOTHER_ASSET'
         alternate_owner_name = f"{alternate_asset_name}!"
         n0.sendrawtransaction(get_tx_issue_hex(self, n0, asset_name, 1000))
         n0.sendrawtransaction(get_tx_issue_hex(self, n0, alternate_asset_name, 1000))
@@ -94,7 +155,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             {k: unspent[k] for k in ['txid', 'vout']},
         ]
         outputs = {
-            'n1ReissueAssetXXXXXXXXXXXXXXWG9NLd': 100,
+            REISSUE_BURN: 100,
             n0.getnewaddress(): truncate(float(unspent['amount']) - 100.1),
             to_address: {
                 'reissue': {
@@ -103,7 +164,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        tx_hex = n0.createrawtransaction(inputs, outputs)
+        tx_hex = create_raw(n0, inputs, outputs)
         tx_signed = n0.signrawtransaction(tx_hex)['hex']
         assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - " +
                                 f"Trying to create outpoint for asset that you don't have: {owner_name}",
@@ -116,7 +177,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             {k: unspent[k] for k in ['txid', 'vout']},
             {k: unspent_asset_owner[k] for k in ['txid', 'vout']},
         ]
-        tx_hex = n0.createrawtransaction(inputs, outputs)
+        tx_hex = create_raw(n0, inputs, outputs)
         tx_signed = n0.signrawtransaction(tx_hex)['hex']
         assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - " +
                                 f"Trying to create outpoint for asset that you don't have: {owner_name}",
@@ -129,7 +190,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             {k: unspent[k] for k in ['txid', 'vout']},
             {k: unspent_asset_owner[k] for k in ['txid', 'vout']},
         ]
-        tx_hex = n0.createrawtransaction(inputs, outputs)
+        tx_hex = create_raw(n0, inputs, outputs)
 
         ########################################
         # try tampering to change the name of the asset being issued
@@ -187,7 +248,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ########################################
         # get issue tx
-        asset_name = 'TAMPER_TEST_ASSET'
+        asset_name = R + 'TAMPER_TEST_ASSET'
         tx_issue_hex = get_tx_issue_hex(self, n0, asset_name, 1000)
 
         ########################################
@@ -296,11 +357,11 @@ class RawAssetTransactionsTest(RavenTestFramework):
         unspent = get_first_unspent(self, n0)
         inputs = [{k: unspent[k] for k in ['txid', 'vout']}]
         outputs = {
-            'n1issueAssetXXXXXXXXXXXXXXXXWdnemQ': 500,
+            ISSUE_ROOT_BURN: 500,
             change_address: truncate(float(unspent['amount']) - 500.1),
             to_address: {
                 'issue': {
-                    'asset_name':       'TEST_ASSET',
+                    'asset_name':       R + 'TEST_ASSET',
                     'asset_quantity':   1000,
                     'units':            0,
                     'reissuable':       1,
@@ -308,7 +369,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        tx_issue = n0.createrawtransaction(inputs, outputs)
+        tx_issue = create_raw(n0, inputs, outputs)
         tx_issue_signed = n0.signrawtransaction(tx_issue)
         tx_issue_hash = n0.sendrawtransaction(tx_issue_signed['hex'])
         assert_is_hash_string(tx_issue_hash)
@@ -316,13 +377,13 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         n0.generate(1)
         self.sync_all()
-        assert_equal(1000, n0.listmyassets('TEST_ASSET')['TEST_ASSET'])
-        assert_equal(1, n0.listmyassets('TEST_ASSET!')['TEST_ASSET!'])
+        assert_equal(1000, n0.listmyassets(R + 'TEST_ASSET')[R + 'TEST_ASSET'])
+        assert_equal(1, n0.listmyassets(R + 'TEST_ASSET!')[R + 'TEST_ASSET!'])
 
         ########################################
         # reissue
         unspent = get_first_unspent(self, n0)
-        unspent_asset_owner = n0.listmyassets('TEST_ASSET!', True)['TEST_ASSET!']['outpoints'][0]
+        unspent_asset_owner = n0.listmyassets(R + 'TEST_ASSET!', True)[R + 'TEST_ASSET!']['outpoints'][0]
 
         inputs = [
             {k: unspent[k] for k in ['txid', 'vout']},
@@ -330,17 +391,17 @@ class RawAssetTransactionsTest(RavenTestFramework):
         ]
 
         outputs = {
-            'n1ReissueAssetXXXXXXXXXXXXXXWG9NLd': 100,
+            REISSUE_BURN: 100,
             change_address: truncate(float(unspent['amount']) - 100.1),
             to_address: {
                 'reissue': {
-                    'asset_name':       'TEST_ASSET',
+                    'asset_name':       R + 'TEST_ASSET',
                     'asset_quantity':   1000,
                 }
             }
         }
 
-        tx_reissue = n0.createrawtransaction(inputs, outputs)
+        tx_reissue = create_raw(n0, inputs, outputs)
         tx_reissue_signed = n0.signrawtransaction(tx_reissue)
         tx_reissue_hash = n0.sendrawtransaction(tx_reissue_signed['hex'])
         assert_is_hash_string(tx_reissue_hash)
@@ -348,8 +409,8 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         n0.generate(1)
         self.sync_all()
-        assert_equal(2000, n0.listmyassets('TEST_ASSET')['TEST_ASSET'])
-        assert_equal(1, n0.listmyassets('TEST_ASSET!')['TEST_ASSET!'])
+        assert_equal(2000, n0.listmyassets(R + 'TEST_ASSET')[R + 'TEST_ASSET'])
+        assert_equal(1, n0.listmyassets(R + 'TEST_ASSET!')[R + 'TEST_ASSET!'])
 
         self.sync_all()
 
@@ -357,7 +418,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         # transfer
         remote_to_address = n1.getnewaddress()
         unspent = get_first_unspent(self, n0)
-        unspent_asset = n0.listmyassets('TEST_ASSET', True)['TEST_ASSET']['outpoints'][0]
+        unspent_asset = n0.listmyassets(R + 'TEST_ASSET', True)[R + 'TEST_ASSET']['outpoints'][0]
         inputs = [
             {k: unspent[k] for k in ['txid', 'vout']},
             {k: unspent_asset[k] for k in ['txid', 'vout']},
@@ -366,16 +427,16 @@ class RawAssetTransactionsTest(RavenTestFramework):
             change_address: truncate(float(unspent['amount']) - 0.1),
             remote_to_address: {
                 'transfer': {
-                    'TEST_ASSET': 400
+                    R + 'TEST_ASSET': 400
                 }
             },
             to_address: {
                 'transfer': {
-                    'TEST_ASSET': truncate(float(unspent_asset['amount']) - 400, 0)
+                    R + 'TEST_ASSET': truncate(float(unspent_asset['amount']) - 400, 0)
                 }
             }
         }
-        tx_transfer = n0.createrawtransaction(inputs, outputs)
+        tx_transfer = create_raw(n0, inputs, outputs)
         tx_transfer_signed = n0.signrawtransaction(tx_transfer)
         tx_hex = tx_transfer_signed['hex']
 
@@ -418,19 +479,19 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 change_address: truncate(float(unspent['amount']) - 0.0001),
                 remote_to_address: {
                     'transfer': {
-                        'TEST_ASSET': 400
+                        R + 'TEST_ASSET': 400
                     }
                 },
                 to_address: {
                     'transfer': {
-                        'TEST_ASSET': float(unspent_asset['amount']) - (400 + n)
+                        R + 'TEST_ASSET': float(unspent_asset['amount']) - (400 + n)
                     }
                 }
             }
             tx_bad_transfer = n0.createrawtransaction(inputs, bad_outputs)
             tx_bad_transfer_signed = n0.signrawtransaction(tx_bad_transfer)
             tx_bad_hex = tx_bad_transfer_signed['hex']
-            assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - Assets would be burnt TEST_ASSET", n0.sendrawtransaction, tx_bad_hex)
+            assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - Assets would be burnt TESTNODE0/TEST_ASSET", n0.sendrawtransaction, tx_bad_hex)
 
         ########################################
         # try tampering with asset outs so they don't use proper units
@@ -439,12 +500,12 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 change_address: truncate(float(unspent['amount']) - 0.0001),
                 remote_to_address: {
                     'transfer': {
-                        'TEST_ASSET': (400 + n)
+                        R + 'TEST_ASSET': (400 + n)
                     }
                 },
                 to_address: {
                     'transfer': {
-                        'TEST_ASSET': float(unspent_asset['amount']) - (400 + n)
+                        R + 'TEST_ASSET': float(unspent_asset['amount']) - (400 + n)
                     }
                 }
             }
@@ -479,7 +540,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ########################################
         # try tampering to change the output asset name to one that exists
-        alternate_asset_name = "ALTERNATE"
+        alternate_asset_name = R + "ALTERNATE"
         n0.issue(alternate_asset_name)
         n0.generate(1)
         tx = CTransaction()
@@ -525,18 +586,18 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         n0.generate(1)
         self.sync_all()
-        assert_equal(1600, n0.listmyassets('TEST_ASSET')['TEST_ASSET'])
-        assert_equal(1, n0.listmyassets('TEST_ASSET!')['TEST_ASSET!'])
-        assert_equal(400, n1.listmyassets('TEST_ASSET')['TEST_ASSET'])
+        assert_equal(1600, n0.listmyassets(R + 'TEST_ASSET')[R + 'TEST_ASSET'])
+        assert_equal(1, n0.listmyassets(R + 'TEST_ASSET!')[R + 'TEST_ASSET!'])
+        assert_equal(400, n1.listmyassets(R + 'TEST_ASSET')[R + 'TEST_ASSET'])
 
     def unique_assets_test(self):
         self.log.info("Testing unique assets...")
         n0 = self.nodes[0]
 
-        bad_burn = "n1BurnXXXXXXXXXXXXXXXXXXXXXXU1qejP"
-        unique_burn = "n1issueUniqueAssetXXXXXXXXXXS4695i"
+        bad_burn = GLOBAL_BURN
+        unique_burn = ISSUE_UNIQUE_BURN
 
-        root = "RINGU"
+        root = R + "RINGU"
         owner = f"{root}!"
         n0.issue(root)
         n0.generate(10)
@@ -569,7 +630,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-unique-asset-burn-outpoints-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -586,7 +647,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         n0.sendrawtransaction(signed_hex)
         n0.generate(1)
@@ -602,7 +663,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing unique assets via issue...")
         n0 = self.nodes[0]
 
-        root = "RINGU2"
+        root = R + "RINGU2"
         owner = f"{root}!"
         n0.issue(root)
         n0.generate(1)
@@ -622,7 +683,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         burn = 5
         outputs = {
-            'n1issueUniqueAssetXXXXXXXXXXS4695i': burn,
+            ISSUE_UNIQUE_BURN: burn,
             change_address: truncate(float(unspent['amount']) - (burn + 0.01)),
             owner_change_address: {
                 'transfer': {
@@ -662,7 +723,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ########################################
         # ok
-        hex_data = n0.signrawtransaction(n0.createrawtransaction(inputs, outputs))['hex']
+        hex_data = n0.signrawtransaction(create_raw(n0, inputs, outputs))['hex']
         n0.sendrawtransaction(hex_data)
         n0.generate(1)
         assert_equal(1, n0.listmyassets()[root])
@@ -673,7 +734,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing bad ipfs_hash...")
         n0 = self.nodes[0]
 
-        asset_name = 'SOME_OTHER_ASSET_3'
+        asset_name = R + 'SOME_OTHER_ASSET_3'
         owner = f"{asset_name}!"
         to_address = n0.getnewaddress()
         change_address = n0.getnewaddress()
@@ -684,7 +745,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         # issue
         inputs = [{k: unspent[k] for k in ['txid', 'vout']}]
         outputs = {
-            'n1issueAssetXXXXXXXXXXXXXXXXWdnemQ': 500,
+            ISSUE_ROOT_BURN: 500,
             change_address: truncate(float(unspent['amount']) - 500.0001),
             to_address: {
                 'issue': {
@@ -709,7 +770,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             {k: unspent_asset_owner[k] for k in ['txid', 'vout']},
         ]
         outputs = {
-            'n1ReissueAssetXXXXXXXXXXXXXXWG9NLd': 100,
+            REISSUE_BURN: 100,
             change_address: truncate(float(unspent['amount']) - 100.0001),
             to_address: {
                 'reissue': {
@@ -722,138 +783,44 @@ class RawAssetTransactionsTest(RavenTestFramework):
         assert_raises_rpc_error(-8, "Invalid parameter: ipfs_hash is not valid, or txid hash is not the right length", n0.createrawtransaction, inputs, outputs)
 
     def issue_invalid_address_test(self):
-        self.log.info("Testing issue with invalid burn and address...")
+        self.log.info("Testing that a main-asset issue can't be built...")
         n0 = self.nodes[0]
 
-        unique_burn = "n1issueUniqueAssetXXXXXXXXXXS4695i"
-        issue_burn = "n1issueAssetXXXXXXXXXXXXXXXXWdnemQ"
-        sub_burn = "n1issueSubAssetXXXXXXXXXXXXXbNiH6v"
-
-        asset_name = "BURN_TEST"
-
+        # X Coin: main assets are claimed through X sign-in, so createrawtransaction refuses to build a main-asset issue
+        # whatever burn it pays (Ravencoin tested the root burn's address and amount here; issue_sub_invalid_address_test
+        # covers the same burn checks for sub-assets).
         to_address = n0.getnewaddress()
         change_address = n0.getnewaddress()
         unspent = get_first_unspent(self, n0)
-
         inputs = [
             {k: unspent[k] for k in ['txid', 'vout']},
         ]
-
-        ############################################
-        # start with invalid burn amount and valid address
-        burn = 499
-        outputs = {
-            issue_burn: burn,
-            change_address: truncate(float(unspent['amount']) - (burn + 0.01)),
-            to_address: {
-                'issue': {
-                    'asset_name':       asset_name,
-                    'asset_quantity':   1,
-                    'units':            0,
-                    'reissuable':       1,
-                    'has_ipfs':         1,
-                    'ipfs_hash':        "QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"
+        for burn_address in (ISSUE_ROOT_BURN, ISSUE_SUB_BURN, ISSUE_UNIQUE_BURN):
+            outputs = {
+                burn_address: 500,
+                change_address: truncate(float(unspent['amount']) - 500.01),
+                to_address: {
+                    'issue': {
+                        'asset_name':       "BURN_TEST",
+                        'asset_quantity':   1,
+                        'units':            0,
+                        'reissuable':       1,
+                        'has_ipfs':         0,
+                    }
                 }
             }
-        }
-        hex_data = n0.createrawtransaction(inputs, outputs)
-        signed_hex = n0.signrawtransaction(hex_data)['hex']
-        assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
-
-        ############################################
-        # switch to invalid burn amount again
-        burn = 501
-        outputs = {
-            issue_burn: burn,
-            change_address: truncate(float(unspent['amount']) - (burn + 0.0001)),
-            to_address: {
-                'issue': {
-                    'asset_name':       asset_name,
-                    'asset_quantity':   1,
-                    'units':            0,
-                    'reissuable':       1,
-                    'has_ipfs':         1,
-                    'ipfs_hash':        "QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"
-                }
-            }
-        }
-        hex_data = n0.createrawtransaction(inputs, outputs)
-        signed_hex = n0.signrawtransaction(hex_data)['hex']
-        assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
-
-        ############################################
-        # switch to valid burn amount, but sending it to the sub asset burn address
-        burn = 500
-        outputs = {
-            sub_burn: burn,
-            change_address: truncate(float(unspent['amount']) - (burn + 0.0001)),
-            to_address: {
-                'issue': {
-                    'asset_name':       asset_name,
-                    'asset_quantity':   1,
-                    'units':            0,
-                    'reissuable':       1,
-                    'has_ipfs':         1,
-                    'ipfs_hash':        "QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"
-                }
-            }
-        }
-        hex_data = n0.createrawtransaction(inputs, outputs)
-        signed_hex = n0.signrawtransaction(hex_data)['hex']
-        assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
-
-        ############################################
-        # switch burn address to unique address
-        outputs = {
-            unique_burn: burn,
-            change_address: truncate(float(unspent['amount']) - (burn + 0.0001)),
-            to_address: {
-                'issue': {
-                    'asset_name':       asset_name,
-                    'asset_quantity':   1,
-                    'units':            0,
-                    'reissuable':       1,
-                    'has_ipfs':         1,
-                    'ipfs_hash':        "QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"
-                }
-            }
-        }
-        hex_data = n0.createrawtransaction(inputs, outputs)
-        signed_hex = n0.signrawtransaction(hex_data)['hex']
-        assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
-
-        ############################################
-        # switch to valid burn address, and valid burn amount
-        outputs = {
-            issue_burn: burn,
-            change_address: truncate(float(unspent['amount']) - (burn + 0.01)),
-            to_address: {
-                'issue': {
-                    'asset_name':       asset_name,
-                    'asset_quantity':   1,
-                    'units':            0,
-                    'reissuable':       1,
-                    'has_ipfs':         1,
-                    'ipfs_hash':        "QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"
-                }
-            }
-        }
-        hex_data = n0.createrawtransaction(inputs, outputs)
-        signed_hex = n0.signrawtransaction(hex_data)['hex']
-        n0.sendrawtransaction(signed_hex)
-        n0.generate(1)
-        self.sync_all()
+            assert_raises_rpc_error(-8, "Users cannot create main assets", n0.createrawtransaction, inputs, outputs)
 
     def issue_sub_invalid_address_test(self):
         self.log.info("Testing issue sub invalid amount and address...")
         n0 = self.nodes[0]
 
-        unique_burn = "n1issueUniqueAssetXXXXXXXXXXS4695i"
-        issue_burn = "n1issueAssetXXXXXXXXXXXXXXXXWdnemQ"
-        reissue_burn = "n1ReissueAssetXXXXXXXXXXXXXXWG9NLd"
-        sub_burn = "n1issueSubAssetXXXXXXXXXXXXXbNiH6v"
+        unique_burn = ISSUE_UNIQUE_BURN
+        issue_burn = ISSUE_ROOT_BURN
+        reissue_burn = REISSUE_BURN
+        sub_burn = ISSUE_SUB_BURN
 
-        asset_name = "ISSUE_SUB_INVALID"
+        asset_name = R + "ISSUE_SUB_INVALID"
         owner = f"{asset_name}!"
         n0.issue(asset_name)
         n0.generate(1)
@@ -894,7 +861,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -920,7 +887,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -946,7 +913,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -971,7 +938,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -996,7 +963,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-burn-not-found", n0.sendrawtransaction, signed_hex)
 
@@ -1021,7 +988,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         n0.sendrawtransaction(signed_hex)
         n0.generate(1)
@@ -1031,10 +998,10 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing issue with extra issues in the tx...")
         n0 = self.nodes[0]
 
-        issue_burn = "n1issueAssetXXXXXXXXXXXXXXXXWdnemQ"
+        issue_burn = ISSUE_ROOT_BURN
 
-        asset_name = "ISSUE_MULTIPLE_TEST"
-        asset_name_multiple = "ISSUE_MULTIPLE_TEST_2"
+        asset_name = R + "ISSUE_MULTIPLE_TEST"
+        asset_name_multiple = R + "ISSUE_MULTIPLE_TEST_2"
 
         to_address = n0.getnewaddress()
         change_address = n0.getnewaddress()
@@ -1073,7 +1040,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-failed-issue-asset-formatting-check", n0.sendrawtransaction, signed_hex)
 
@@ -1081,18 +1048,19 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing issue with an extra sub asset issue in the tx...")
         n0 = self.nodes[0]
 
-        issue_burn = "n1issueAssetXXXXXXXXXXXXXXXXWdnemQ"
-        sub_burn =   "n1issueSubAssetXXXXXXXXXXXXXbNiH6v"
+        issue_burn = ISSUE_ROOT_BURN
+        sub_burn =   ISSUE_SUB_BURN
 
         # create the root asset that the sub asset will try to be created from
-        root = "ISSUE_SUB_MULTIPLE_TEST"
+        root = R + "ISSUE_SUB_MULTI"
         asset_name_multiple_sub = root + '/SUB'
         owner = f"{root}!"
         n0.issue(root)
         n0.generate(1)
         self.sync_all()
 
-        asset_name = "ISSUE_MULTIPLE_TEST"
+        # X Coin: the hidden issue is a second sub-asset of the same parent (Ravencoin hid a sub issue in a root issue)
+        asset_name = root + "/HIDDEN"
 
         to_address = n0.getnewaddress()
         sub_multiple_to_address = n0.getnewaddress()
@@ -1108,9 +1076,10 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ############################################
         # Try tampering with an asset transaction by having a sub asset issue hidden in the transaction
-        burn = 500
+        # (X Coin: both issues are subs of one parent here, so the sub-asset burn)
+        burn = 100
         outputs = {
-            issue_burn: burn,
+            sub_burn: burn,
             change_address: truncate(float(unspent['amount']) - (burn + 0.0001)),
             owner_change_address: {
                 'transfer': {
@@ -1138,7 +1107,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-failed-issue-asset-formatting-check", n0.sendrawtransaction, signed_hex)
 
@@ -1170,9 +1139,9 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
-        assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - Assets would be burnt ISSUE_SUB_MULTIPLE_TEST!", n0.sendrawtransaction, signed_hex)
+        assert_raises_rpc_error(-26, "bad-tx-inputs-outputs-mismatch Bad Transaction - Assets would be burnt TESTNODE0/ISSUE_SUB_MULTI!", n0.sendrawtransaction, signed_hex)
 
         ############################################
         # Try tampering with an issue sub asset transaction by not having any owner change
@@ -1190,7 +1159,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-new-asset-missing-owner-asset", n0.sendrawtransaction, signed_hex)
 
@@ -1211,7 +1180,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-issue-new-asset-missing-owner-asset", n0.sendrawtransaction, signed_hex)
 
@@ -1236,7 +1205,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
                 }
             }
         }
-        hex_data = n0.createrawtransaction(inputs, outputs)
+        hex_data = create_raw(n0, inputs, outputs)
         signed_hex = n0.signrawtransaction(hex_data)['hex']
         assert_raises_rpc_error(-26, "bad-txns-transfer-owner-amount-was-not-1", n0.sendrawtransaction, signed_hex)
 
@@ -1284,7 +1253,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             }
         }
 
-        tx_issue_sub_hex = n0.createrawtransaction(inputs, outputs)
+        tx_issue_sub_hex = create_raw(n0, inputs, outputs)
 
         ############################################
         # try tampering to issue sub asset a mismatched the transfer amount to 0
@@ -1329,7 +1298,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
         ########################################
         # create the root asset that the sub asset will try to be created from
-        root = "TRANSFER_TX_TAMPERING"
+        root = R + "TRANSFER_TX_TAMPERING"
         n0.issue(root, 10)
         n0.generate(1)
         self.sync_all()
@@ -1361,7 +1330,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             }
         }
 
-        tx_transfer_hex = n0.createrawtransaction(inputs, outputs)
+        tx_transfer_hex = create_raw(n0, inputs, outputs)
 
         ########################################
         # try tampering to issue sub asset a mismatched the transfer amount to 0
@@ -1403,7 +1372,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0 = self.nodes[0]
 
         # create the root asset that the sub asset will try to be created from
-        root = "TRANSFER_ASSET_INSERTING"
+        root = R + "ASSET_INSERTING"
         n0.issue(root, 10)
         n0.generate(1)
         self.sync_all()
@@ -1428,7 +1397,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
             }
         }
 
-        tx_transfer_hex = n0.createrawtransaction(inputs, outputs)
+        tx_transfer_hex = create_raw(n0, inputs, outputs)
 
         # try tampering to issue sub asset a mismatched the transfer amount to 0
         tx = CTransaction()
@@ -1468,8 +1437,11 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing atomic swaps...")
         n0, n1, n2 = self.nodes[0], self.nodes[1], self.nodes[2]
 
-        jaina = "JAINA"
-        anduin = "ANDUIN"
+        # X Coin: node 0 issues both assets under its identity root and hands each, with its owner token, to the trader.
+        # Nodes 1 and 2 stay unlinked: a linked node takes a lottery seat, and its payouts would move the balances checked
+        # below.
+        jaina = R + "JAINA"
+        anduin = R + "ANDUIN"
         jaina_owner = f"{jaina}!"
         anduin_owner = f"{anduin}!"
 
@@ -1480,20 +1452,22 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0.sendtoaddress(receive1, 50000)
         n0.generate(1)
         self.sync_all()
-        n1.issue(jaina, starting_amount)
-        n1.generate(1)
+        n0.issue(jaina, starting_amount, receive1)
+        n0.generate(1)
         self.sync_all()
-        balance1 = float(n1.getwalletinfo()['balance'])
+        coins1 = spendable(n1)
+        balance1 = balance_of(coins1)
 
         receive2 = n2.getnewaddress()
         change2 = n2.getnewaddress()
         n0.sendtoaddress(receive2, 50000)
         n0.generate(1)
         self.sync_all()
-        n2.issue(anduin, starting_amount)
-        n2.generate(1)
+        n0.issue(anduin, starting_amount, receive2)
+        n0.generate(1)
         self.sync_all()
-        balance2 = float(n2.getwalletinfo()['balance'])
+        coins2 = spendable(n2)
+        balance2 = balance_of(coins2)
 
         ########################################
         # rvn for assets
@@ -1529,17 +1503,17 @@ class RawAssetTransactionsTest(RavenTestFramework):
             },
         }
 
-        unsigned = n1.createrawtransaction(inputs, outputs)
+        unsigned = create_raw(n1, inputs, outputs)
         signed1 = n1.signrawtransaction(unsigned)['hex']
         signed2 = n2.signrawtransaction(signed1)['hex']
         _tx_id = n0.sendrawtransaction(signed2)
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = float(n1.getwalletinfo()['balance'])
-        newbalance2 = float(n2.getwalletinfo()['balance'])
-        assert_equal(truncate(balance1 - price - fee), newbalance1)
-        assert_equal(balance2 + price, newbalance2)
+        newbalance1 = balance_without_payouts(n1, coins1)
+        newbalance2 = balance_without_payouts(n2, coins2)
+        assert_equal(round(balance1 - price - fee, 8), newbalance1)
+        assert_equal(round(balance2 + price, 8), newbalance2)
 
         assert_equal(amount, int(n1.listmyassets()[anduin]))
         assert_equal(starting_amount - amount, int(n2.listmyassets()[anduin]))
@@ -1550,8 +1524,10 @@ class RawAssetTransactionsTest(RavenTestFramework):
         # n2 buys JAINA! from n1 for 20000 RVN
         price = 20000
         amount = 1
-        balance1 = newbalance1
-        balance2 = newbalance2
+        coins1 = spendable(n1)
+        balance1 = balance_of(coins1)
+        coins2 = spendable(n2)
+        balance2 = balance_of(coins2)
 
         unspent2 = get_first_unspent(self, n2, price + fee)
         unspent_amount2 = float(unspent2['amount'])
@@ -1574,17 +1550,17 @@ class RawAssetTransactionsTest(RavenTestFramework):
             change2: truncate(unspent_amount2 - price - fee),
         }
 
-        unsigned = n2.createrawtransaction(inputs, outputs)
+        unsigned = create_raw(n2, inputs, outputs)
         signed2 = n2.signrawtransaction(unsigned)['hex']
         signed1 = n1.signrawtransaction(signed2)['hex']
         _tx_id = n0.sendrawtransaction(signed1)
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = float(n1.getwalletinfo()['balance'])
-        newbalance2 = float(n2.getwalletinfo()['balance'])
-        assert_equal(balance1 + price, newbalance1)
-        assert_equal(truncate(balance2 - price - fee), newbalance2)
+        newbalance1 = balance_without_payouts(n1, coins1)
+        newbalance2 = balance_without_payouts(n2, coins2)
+        assert_equal(round(balance1 + price, 8), newbalance1)
+        assert_equal(round(balance2 - price - fee, 8), newbalance2)
 
         assert_does_not_contain_key(jaina_owner, n1.listmyassets())
         assert_equal(amount, int(n2.listmyassets()[jaina_owner]))
@@ -1596,7 +1572,8 @@ class RawAssetTransactionsTest(RavenTestFramework):
         price = 900
         amount = 300
         amount_owner = 1
-        balance1 = newbalance1
+        coins1 = spendable(n1)
+        balance1 = balance_of(coins1)
 
         unspent1 = get_first_unspent(self, n1)
         unspent_amount1 = float(unspent1['amount'])
@@ -1647,15 +1624,15 @@ class RawAssetTransactionsTest(RavenTestFramework):
             },
         }
 
-        unsigned = n1.createrawtransaction(inputs, outputs)
+        unsigned = create_raw(n1, inputs, outputs)
         signed1 = n1.signrawtransaction(unsigned)['hex']
         signed2 = n2.signrawtransaction(signed1)['hex']
         _tx_id = n0.sendrawtransaction(signed2)
         n0.generate(10)
         self.sync_all()
 
-        newbalance1 = float(n1.getwalletinfo()['balance'])
-        assert_equal(truncate(balance1 - fee), newbalance1)
+        newbalance1 = balance_without_payouts(n1, coins1)
+        assert_equal(round(balance1 - fee, 8), newbalance1)
 
         assert_does_not_contain_key(anduin_owner, n2.listmyassets())
         assert_equal(amount_owner, int(n1.listmyassets()[anduin_owner]))
@@ -1667,7 +1644,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing asset info in getrawtransaction...")
         n0 = self.nodes[0]
 
-        asset_name = "RAW"
+        asset_name = R + "RAW"
         asset_amount = 1000
         units = 2
         units2 = 4
@@ -1740,19 +1717,19 @@ class RawAssetTransactionsTest(RavenTestFramework):
         self.log.info("Testing fundrawtransaction with transfer outputs...")
         n0 = self.nodes[0]
         n2 = self.nodes[2]
-        asset_name = "DONT_FUND_RVN"
+        asset_name = R + "DONT_FUND_RVN"
         asset_amount = 100
         rvn_amount = 100
 
         n2_address = n2.getnewaddress()
 
-        n0.issue("XXX")
-        n0.issue("YYY")
-        n0.issue("ZZZ")
+        n0.issue(R + "XXX")
+        n0.issue(R + "YYY")
+        n0.issue(R + "ZZZ")
         n0.generate(1)
-        n0.transfer("XXX", 1, n2_address)
-        n0.transfer("YYY", 1, n2_address)
-        n0.transfer("ZZZ", 1, n2_address)
+        n0.transfer(R + "XXX", 1, n2_address)
+        n0.transfer(R + "YYY", 1, n2_address)
+        n0.transfer(R + "ZZZ", 1, n2_address)
         n0.generate(1)
         self.sync_all()
 
@@ -1774,7 +1751,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         inputs.append({k: unspent_asset[k] for k in ['txid', 'vout']})
         n0_address = n0.getnewaddress()
         outputs = {n0_address: {'transfer': {asset_name: asset_amount / 5}}}
-        tx = n2.createrawtransaction(inputs, outputs)
+        tx = create_raw(n2, inputs, outputs)
 
         tx_funded = n2.fundrawtransaction(tx)['hex']
         signed = n2.signrawtransaction(tx_funded)['hex']
@@ -1786,7 +1763,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         n0 = self.nodes[0]
         n1 = self.nodes[1]
         n2 = self.nodes[2]
-        asset_name = "NODE0_STUFF"
+        asset_name = R + "NODE0_STUFF"
         n1_address = n1.getnewaddress()
         n2_address = n2.getnewaddress()
 
@@ -1806,7 +1783,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
         unspent_asset = n0.listmyassets(asset_name, True)[asset_name]['outpoints'][0]
         inputs.append({k: unspent_asset[k] for k in ['txid', 'vout']})
         outputs = {n1_address: {'transfer': {asset_name: asset_amount}}}
-        tx = n2.createrawtransaction(inputs, outputs)
+        tx = create_raw(n2, inputs, outputs)
 
         # n2 pays postage (fee)
         tx_funded = n2.fundrawtransaction(tx, {"feeRate": 0.02})['hex']
@@ -1823,6 +1800,7 @@ class RawAssetTransactionsTest(RavenTestFramework):
 
     def run_test(self):
         self.activate_assets()
+        self.help_burn_addresses_test()
         self.issue_reissue_transfer_test()
         self.unique_assets_test()
         self.issue_tampering_test()

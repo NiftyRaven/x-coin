@@ -447,6 +447,11 @@ Draw ComputeDraw(int nNextHeight,
                  CAmount subsidy,
                  int64_t now);
 
+/** Regtest RPC getlotterycoinbase only: blocks built outside the node on top of the tip (first one at firstHeight), not
+ *  connected yet, stand in for their block index entries while a coinbase for the block after them is computed. */
+void SetPendingParentsForRPC(const std::vector<CBlock>& blocks, int firstHeight);
+void ClearPendingParentsForRPC();
+
 /** Replace coinbase vout with winner payouts + XHB1 active-set commitment. */
 void ApplyCoinbasePayouts(CBlock& block,
                           int nHeight,

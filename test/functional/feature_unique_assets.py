@@ -9,21 +9,24 @@
 import random
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_contains, assert_does_not_contain_key, assert_equal, assert_raises_rpc_error
+from test_framework.xcoin_assets import claim_identity_root
 
 
-def gen_root_asset_name():
-    size = random.randint(3, 14)
+def gen_root_asset_name(identity_root):
+    """X Coin: users cannot issue main assets, so the "root" of a unique asset here is a sub-asset of the node's
+    identity root (ROOT/NAME#TAG). Short enough that the longest unique name stays within the 32-character limit."""
+    size = random.randint(3, 8)
     name = ""
     for _ in range(1, size + 1):
         ch = random.randint(65, 65 + 25)
         name += chr(ch)
-    return name
+    return identity_root + "/" + name
 
 
 def gen_unique_asset_name(root):
     tag_ab = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@$%&*()[]{}_.?-:"
     name = root + "#"
-    tag_size = random.randint(1, 15)
+    tag_size = random.randint(1, 12)
     for _ in range(1, tag_size + 1):
         tag_c = tag_ab[random.randint(0, len(tag_ab) - 1)]
         name += tag_c
@@ -42,11 +45,16 @@ class UniqueAssetTest(RavenTestFramework):
         n0.generate(432)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+        # X Coin: each node claims the identity root of its X handle
+        self.roots = [claim_identity_root(self.nodes[i], "testnode%d" % i) for i in range(2)]
+        n0.sendtoaddress(self.nodes[1].getnewaddress(), 1000)
+        n0.generate(1)
+        self.sync_all()
 
     def issue_one(self):
         self.log.info("Issuing a unique asset...")
         n0 = self.nodes[0]
-        root = gen_root_asset_name()
+        root = gen_root_asset_name(self.roots[0])
         n0.issue(asset_name=root)
         n0.generate(1)
         asset_name = gen_unique_asset_name(root)
@@ -59,21 +67,22 @@ class UniqueAssetTest(RavenTestFramework):
         n0, n1 = self.nodes[0], self.nodes[1]
         n1.generate(10)
         self.sync_all()
-        root = gen_root_asset_name()
+        root = gen_root_asset_name(self.roots[0])
         asset_name = gen_unique_asset_name(root)
 
         # no root
         assert_raises_rpc_error(-32600, f"Wallet doesn't have asset: {root}!", n0.issue, asset_name)
 
-        # don't own root
-        n0.sendtoaddress(n1.getnewaddress(), 501)
+        # don't own root: n0 issues it and hands its owner token to n1
+        n0.issue(root)
         n0.generate(1)
-        self.sync_all()
-        n1.issue(root)
-        n1.generate(1)
+        n0.transfer(f"{root}!", 1, n1.getnewaddress())
+        n0.generate(1)
         self.sync_all()
         assert_contains(root, n0.listassets())
         assert_raises_rpc_error(-32600, f"Wallet doesn't have asset: {root}!", n0.issue, asset_name)
+        # X Coin: holding the owner token isn't enough for n1 either, uniques go under the issuer's own identity root
+        assert_raises_rpc_error(-8, f"Subs and uniques can only be issued under your signed-in main asset ({self.roots[1]})", n1.issue, asset_name)
         n1.transfer(f"{root}!", 1, n0.getnewaddress())
         n1.generate(1)
         self.sync_all()
@@ -98,7 +107,7 @@ class UniqueAssetTest(RavenTestFramework):
         n0, n1 = self.nodes[0], self.nodes[1]
         n0.sendtoaddress(n1.getnewaddress(), 501)
 
-        root = gen_root_asset_name()
+        root = gen_root_asset_name(self.roots[0])
         n0.issue(asset_name=root)
         asset_tags = ["first", "second"]
         ipfs_hashes = ["QmWWQSuPMS6aXCbZKpEjPHPUZN2NjB3YrhJTHsV4X3vb2t"] * len(asset_tags)
@@ -123,15 +132,16 @@ class UniqueAssetTest(RavenTestFramework):
         assert_contains(asset_name, n0.listmyassets())
 
         # root doesn't exist
-        missing_asset = "VAPOUR"
+        missing_asset = self.roots[0] + "/VAPOUR"
         assert_raises_rpc_error(-32600, f"Wallet doesn't have asset: {missing_asset}!", n0.issueunique, missing_asset, asset_tags)
 
-        # don't own root
-        n1.issue(missing_asset)
+        # don't own root (X Coin: it is under another user's identity root, which the RPC refuses first)
+        others_asset = self.roots[1] + "/VAPOUR"
+        n1.issue(others_asset)
         n1.generate(1)
         self.sync_all()
-        assert_contains(missing_asset, n0.listassets())
-        assert_raises_rpc_error(-32600, f"Wallet doesn't have asset: {missing_asset}!", n0.issueunique, missing_asset, asset_tags)
+        assert_contains(others_asset, n0.listassets())
+        assert_raises_rpc_error(-8, f"Subs and uniques can only be issued under your signed-in main asset ({self.roots[0]})", n0.issueunique, others_asset, asset_tags)
 
     def run_test(self):
         self.activate_assets()

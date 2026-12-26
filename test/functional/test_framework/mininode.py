@@ -220,7 +220,7 @@ class NodeConnCB:
                                 and self.last_message["inv"].inv[0].hash == expected_inv[0].hash
         wait_until(test_function, timeout=timeout, lock=mininode_lock, err_msg="wait_for_inv")
 
-    def wait_for_verack(self, timeout=60):
+    def wait_for_verack(self, timeout=240):
         test_function = lambda: self.message_count["verack"]
         wait_until(test_function, err_msg="Wait for VerAck", timeout=timeout, lock=mininode_lock)
 

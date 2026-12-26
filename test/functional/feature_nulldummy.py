@@ -21,7 +21,7 @@ import time
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_raises_rpc_error, hex_str_to_bytes, assert_equal
 from test_framework.mininode import CTransaction, NetworkThread
-from test_framework.blocktools import create_coinbase, create_block, add_witness_commitment
+from test_framework.blocktools import create_coinbase, create_block, add_witness_commitment, add_lottery_coinbase
 from test_framework.script import CScript
 
 NULLDUMMY_ERROR = "64: non-mandatory-script-verify-flag (Dummy CHECKMULTISIG argument must be zero)"
@@ -79,11 +79,13 @@ class NULLDUMMYTest(RavenTestFramework):
         true_dummy(test2tx)
         assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test2tx.serialize_with_witness().hex(), True)
 
-        self.log.info("Test 3: Non-NULLDUMMY base transactions should be accepted in a block before activation [431]")
-        self.block_submit(self.nodes[0], [test2tx], False, True)
+        # X Coin: NULLDUMMY (with segwit) is active from the genesis block, so there is no "before activation" block
+        self.log.info("Test 3: Non-NULLDUMMY base transactions are refused in a block: active from genesis on X Coin")
+        self.block_submit(self.nodes[0], [test2tx], False, False)
+        assert_equal(self.nodes[0].getbestblockhash(), self.lastblockhash)
 
         self.log.info("Test 4: Non-NULLDUMMY base multisig transaction is invalid after activation")
-        test4tx = self.create_transaction(self.nodes[0], test2tx.hash, self.address, 46)
+        test4tx = self.create_transaction(self.nodes[0], txid2, self.address, 46)
         test6txs = [CTransaction(test4tx)]
         true_dummy(test4tx)
         assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test4tx.serialize_with_witness().hex(), True)
@@ -114,11 +116,10 @@ class NULLDUMMYTest(RavenTestFramework):
 
     def block_submit(self, node, txs, witness=False, accept=False):
         block = create_block(self.tip, create_coinbase(self.lastblockheight + 1), self.lastblocktime + 1)
-        block.nVersion = 4
         for tx in txs:
             tx.rehash()
             block.vtx.append(tx)
-        block.hashMerkleRoot = block.calc_merkle_root()
+        add_lottery_coinbase(node, block)
         witness and add_witness_commitment(block)
         block.rehash()
         block.solve()

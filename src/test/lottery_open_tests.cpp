@@ -317,6 +317,8 @@ BOOST_AUTO_TEST_SUITE_END()
 struct OpenLotteryChainSetup : public TestingSetup {
     OpenLotteryChainSetup() : TestingSetup(CBaseChainParams::REGTEST)
     {
+        // Start without bind rules or claim signer keys, whatever ran before (they turn the seat proof on).
+        lottery::ResetHatBind();
         passetsdb = new CAssetsDB(1 << 20, true);
     }
     ~OpenLotteryChainSetup()

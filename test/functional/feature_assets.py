@@ -9,7 +9,11 @@
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal, assert_is_hash_string, assert_does_not_contain_key, assert_raises_rpc_error, JSONRPCException, Decimal
 
+from test_framework.xcoin_assets import claim_identity_root, GLOBAL_BURN
 import string
+
+# X Coin: users can't issue main assets; node 0 claims its identity root and the assets of this test are its subs
+R = "TESTNODE0/"
 
 
 class AssetTest(RavenTestFramework):
@@ -27,6 +31,9 @@ class AssetTest(RavenTestFramework):
         n0.generate(431)
         self.sync_all()
         assert_equal("active", n0.getblockchaininfo()['bip9_softforks']['assets']['status'])
+        assert_equal(claim_identity_root(n0, "testnode0") + "/", R)
+        n0.generate(1)
+        self.sync_all()
 
     def big_test(self):
         self.log.info("Running big test!")
@@ -35,7 +42,7 @@ class AssetTest(RavenTestFramework):
         self.log.info("Calling issue()...")
         address0 = n0.getnewaddress()
         ipfs_hash = "QmcvyefkqQX3PpjpY5L8B2yMd47XrVwAipr6cxUt2zvYU8"
-        n0.issue(asset_name="MY_ASSET", qty=1000, to_address=address0, change_address="",
+        n0.issue(asset_name=R + "MY_ASSET", qty=1000, to_address=address0, change_address="",
                  units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
 
         self.log.info("Waiting for ten confirmations after issue...")
@@ -43,8 +50,8 @@ class AssetTest(RavenTestFramework):
         self.sync_all()
 
         self.log.info("Checkout getassetdata()...")
-        assetdata = n0.getassetdata("MY_ASSET")
-        assert_equal(assetdata["name"], "MY_ASSET")
+        assetdata = n0.getassetdata(R + "MY_ASSET")
+        assert_equal(assetdata["name"], R + "MY_ASSET")
         assert_equal(assetdata["amount"], 1000)
         assert_equal(assetdata["units"], 4)
         assert_equal(assetdata["reissuable"], 1)
@@ -52,71 +59,71 @@ class AssetTest(RavenTestFramework):
         assert_equal(assetdata["ipfs_hash"], ipfs_hash)
 
         self.log.info("Checking listmyassets()...")
-        myassets = n0.listmyassets(asset="MY_ASSET*", verbose=True)
+        myassets = n0.listmyassets(asset=R + "MY_ASSET*", verbose=True)
         assert_equal(len(myassets), 2)
         asset_names = list(myassets.keys())
-        assert_equal(asset_names.count("MY_ASSET"), 1)
-        assert_equal(asset_names.count("MY_ASSET!"), 1)
-        assert_equal(myassets["MY_ASSET"]["balance"], 1000)
-        assert_equal(myassets["MY_ASSET!"]["balance"], 1)
-        assert_equal(len(myassets["MY_ASSET"]["outpoints"]), 1)
-        assert_equal(len(myassets["MY_ASSET!"]["outpoints"]), 1)
-        assert_is_hash_string(myassets["MY_ASSET"]["outpoints"][0]["txid"])
-        assert_equal(myassets["MY_ASSET"]["outpoints"][0]["txid"], myassets["MY_ASSET!"]["outpoints"][0]["txid"])
-        assert (int(myassets["MY_ASSET"]["outpoints"][0]["vout"]) >= 0)
-        assert (int(myassets["MY_ASSET!"]["outpoints"][0]["vout"]) >= 0)
-        assert_equal(myassets["MY_ASSET"]["outpoints"][0]["amount"], 1000)
-        assert_equal(myassets["MY_ASSET!"]["outpoints"][0]["amount"], 1)
+        assert_equal(asset_names.count(R + "MY_ASSET"), 1)
+        assert_equal(asset_names.count(R + "MY_ASSET!"), 1)
+        assert_equal(myassets[R + "MY_ASSET"]["balance"], 1000)
+        assert_equal(myassets[R + "MY_ASSET!"]["balance"], 1)
+        assert_equal(len(myassets[R + "MY_ASSET"]["outpoints"]), 1)
+        assert_equal(len(myassets[R + "MY_ASSET!"]["outpoints"]), 1)
+        assert_is_hash_string(myassets[R + "MY_ASSET"]["outpoints"][0]["txid"])
+        assert_equal(myassets[R + "MY_ASSET"]["outpoints"][0]["txid"], myassets[R + "MY_ASSET!"]["outpoints"][0]["txid"])
+        assert (int(myassets[R + "MY_ASSET"]["outpoints"][0]["vout"]) >= 0)
+        assert (int(myassets[R + "MY_ASSET!"]["outpoints"][0]["vout"]) >= 0)
+        assert_equal(myassets[R + "MY_ASSET"]["outpoints"][0]["amount"], 1000)
+        assert_equal(myassets[R + "MY_ASSET!"]["outpoints"][0]["amount"], 1)
 
         self.log.info("Checking listassetbalancesbyaddress()...")
-        assert_equal(n0.listassetbalancesbyaddress(address0)["MY_ASSET"], 1000)
-        assert_equal(n0.listassetbalancesbyaddress(address0)["MY_ASSET!"], 1)
+        assert_equal(n0.listassetbalancesbyaddress(address0)[R + "MY_ASSET"], 1000)
+        assert_equal(n0.listassetbalancesbyaddress(address0)[R + "MY_ASSET!"], 1)
 
         self.log.info("Checking listassetbalancesbyaddress()...")
-        assert_equal(n0.listaddressesbyasset("MY_ASSET"), n1.listaddressesbyasset("MY_ASSET"))
+        assert_equal(n0.listaddressesbyasset(R + "MY_ASSET"), n1.listaddressesbyasset(R + "MY_ASSET"))
 
         self.log.info("Calling transfer()...")
         address1 = n1.getnewaddress()
-        n0.transfer(asset_name="MY_ASSET", qty=200, to_address=address1)
+        n0.transfer(asset_name=R + "MY_ASSET", qty=200, to_address=address1)
 
         self.log.info("Waiting for ten confirmations after transfer...")
         n0.generate(10)
         self.sync_all()
 
         self.log.info("Checking listmyassets()...")
-        myassets = n1.listmyassets(asset="MY_ASSET*", verbose=True)
+        myassets = n1.listmyassets(asset=R + "MY_ASSET*", verbose=True)
         assert_equal(len(myassets), 1)
         asset_names = list(myassets.keys())
-        assert_equal(asset_names.count("MY_ASSET"), 1)
-        assert_equal(asset_names.count("MY_ASSET!"), 0)
-        assert_equal(myassets["MY_ASSET"]["balance"], 200)
-        assert_equal(len(myassets["MY_ASSET"]["outpoints"]), 1)
-        assert_is_hash_string(myassets["MY_ASSET"]["outpoints"][0]["txid"])
-        assert (int(myassets["MY_ASSET"]["outpoints"][0]["vout"]) >= 0)
-        assert_equal(n0.listmyassets(asset="MY_ASSET")["MY_ASSET"], 800)
+        assert_equal(asset_names.count(R + "MY_ASSET"), 1)
+        assert_equal(asset_names.count(R + "MY_ASSET!"), 0)
+        assert_equal(myassets[R + "MY_ASSET"]["balance"], 200)
+        assert_equal(len(myassets[R + "MY_ASSET"]["outpoints"]), 1)
+        assert_is_hash_string(myassets[R + "MY_ASSET"]["outpoints"][0]["txid"])
+        assert (int(myassets[R + "MY_ASSET"]["outpoints"][0]["vout"]) >= 0)
+        assert_equal(n0.listmyassets(asset=R + "MY_ASSET")[R + "MY_ASSET"], 800)
 
         self.log.info("Checking listassetbalancesbyaddress()...")
-        assert_equal(n1.listassetbalancesbyaddress(address1)["MY_ASSET"], 200)
+        assert_equal(n1.listassetbalancesbyaddress(address1)[R + "MY_ASSET"], 200)
         changeaddress = None
-        assert_equal(n0.listaddressesbyasset("MY_ASSET"), n1.listaddressesbyasset("MY_ASSET"))
-        assert_equal(sum(n0.listaddressesbyasset("MY_ASSET").values()), 1000)
-        assert_equal(sum(n1.listaddressesbyasset("MY_ASSET").values()), 1000)
-        for assaddr in n0.listaddressesbyasset("MY_ASSET").keys():
+        assert_equal(n0.listaddressesbyasset(R + "MY_ASSET"), n1.listaddressesbyasset(R + "MY_ASSET"))
+        assert_equal(sum(n0.listaddressesbyasset(R + "MY_ASSET").values()), 1000)
+        assert_equal(sum(n1.listaddressesbyasset(R + "MY_ASSET").values()), 1000)
+        for assaddr in n0.listaddressesbyasset(R + "MY_ASSET").keys():
             if n0.validateaddress(assaddr)["ismine"]:
                 changeaddress = assaddr
-                assert_equal(n0.listassetbalancesbyaddress(changeaddress)["MY_ASSET"], 800)
+                assert_equal(n0.listassetbalancesbyaddress(changeaddress)[R + "MY_ASSET"], 800)
         assert (changeaddress is not None)
-        assert_equal(n0.listassetbalancesbyaddress(address0)["MY_ASSET!"], 1)
+        assert_equal(n0.listassetbalancesbyaddress(address0)[R + "MY_ASSET!"], 1)
 
         self.log.info("Burning all units to test reissue on zero units...")
-        n0.transfer(asset_name="MY_ASSET", qty=800, to_address="n1BurnXXXXXXXXXXXXXXXXXXXXXXU1qejP")
+        n0.transfer(asset_name=R + "MY_ASSET", qty=800, to_address=GLOBAL_BURN)
         n0.generate(1)
-        assert_does_not_contain_key("MY_ASSET", n0.listmyassets(asset="MY_ASSET", verbose=True))
+        assert_does_not_contain_key(R + "MY_ASSET", n0.listmyassets(asset=R + "MY_ASSET", verbose=True))
 
         self.log.info("Calling reissue()...")
         address1 = n0.getnewaddress()
         ipfs_hash2 = "QmcvyefkqQX3PpjpY5L8B2yMd47XrVwAipr6cxUt2zvYU8"
-        n0.reissue(asset_name="MY_ASSET", qty=2000, to_address=address0, change_address=address1, reissuable=False, new_units=-1, new_ipfs=ipfs_hash2)
+        n0.reissue(asset_name=R + "MY_ASSET", qty=2000, to_address=address0, change_address=address1, reissuable=False, new_units=-1, new_ipfs=ipfs_hash2)
 
         self.log.info("Waiting for ten confirmations after reissue...")
         self.sync_all()
@@ -124,8 +131,8 @@ class AssetTest(RavenTestFramework):
         self.sync_all()
 
         self.log.info("Checkout getassetdata()...")
-        assetdata = n0.getassetdata("MY_ASSET")
-        assert_equal(assetdata["name"], "MY_ASSET")
+        assetdata = n0.getassetdata(R + "MY_ASSET")
+        assert_equal(assetdata["name"], R + "MY_ASSET")
         assert_equal(assetdata["amount"], 3000)
         assert_equal(assetdata["units"], 4)
         assert_equal(assetdata["reissuable"], 0)
@@ -133,19 +140,19 @@ class AssetTest(RavenTestFramework):
         assert_equal(assetdata["ipfs_hash"], ipfs_hash2)
 
         self.log.info("Checking listassetbalancesbyaddress()...")
-        assert_equal(n0.listassetbalancesbyaddress(address0)["MY_ASSET"], 2000)
+        assert_equal(n0.listassetbalancesbyaddress(address0)[R + "MY_ASSET"], 2000)
 
         self.log.info("Checking listassets()...")
-        n0.issue("RAVEN1", 1000)
-        n0.issue("RAVEN2", 1000)
-        n0.issue("RAVEN3", 1000)
+        n0.issue(R + "RAVEN1", 1000)
+        n0.issue(R + "RAVEN2", 1000)
+        n0.issue(R + "RAVEN3", 1000)
         n0.generate(1)
         self.sync_all()
 
-        n0.listassets(asset="RAVEN*", verbose=False, count=2, start=-2)
+        n0.listassets(asset=R + "RAVEN*", verbose=False, count=2, start=-2)
 
         self.log.info("Creating some sub-assets...")
-        n0.issue(asset_name="MY_ASSET/SUB1", qty=1000, to_address=address0, change_address=address0, units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
+        n0.issue(asset_name=R + "MY_ASSET/SUB1", qty=1000, to_address=address0, change_address=address0, units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
 
         self.sync_all()
         self.log.info("Waiting for ten confirmations after issuesubasset...")
@@ -153,35 +160,38 @@ class AssetTest(RavenTestFramework):
         self.sync_all()
 
         self.log.info("Checkout getassetdata()...")
-        assetdata = n0.getassetdata("MY_ASSET/SUB1")
-        assert_equal(assetdata["name"], "MY_ASSET/SUB1")
+        assetdata = n0.getassetdata(R + "MY_ASSET/SUB1")
+        assert_equal(assetdata["name"], R + "MY_ASSET/SUB1")
         assert_equal(assetdata["amount"], 1000)
         assert_equal(assetdata["units"], 4)
         assert_equal(assetdata["reissuable"], 1)
         assert_equal(assetdata["has_ipfs"], 1)
         assert_equal(assetdata["ipfs_hash"], ipfs_hash)
 
-        raven_assets = n0.listassets(asset="RAVEN*", verbose=False, count=2, start=-2)
+        raven_assets = n0.listassets(asset=R + "RAVEN*", verbose=False, count=2, start=-2)
         assert_equal(len(raven_assets), 2)
-        assert_equal(raven_assets[0], "RAVEN2")
-        assert_equal(raven_assets[1], "RAVEN3")
+        assert_equal(raven_assets[0], R + "RAVEN2")
+        assert_equal(raven_assets[1], R + "RAVEN3")
         self.sync_all()
 
     def issue_param_checks(self):
         self.log.info("Checking bad parameter handling!")
         n0 = self.nodes[0]
 
+        # X Coin: main (root) assets are claimed through X sign-in, never issued
+        assert_raises_rpc_error(-8, "Users cannot create main assets", n0.issue, "MY_ROOT")
+
         # just plain bad asset name
         assert_raises_rpc_error(-8, "Invalid asset name: bad-asset-name", n0.issue, "bad-asset-name")
 
         # trying to issue things that can't be issued
-        assert_raises_rpc_error(-8, "Unsupported asset type: OWNER", n0.issue, "AN_OWNER!")
-        assert_raises_rpc_error(-8, "Unsupported asset type: VOTE", n0.issue, "A_VOTE^PEDRO")
+        assert_raises_rpc_error(-8, "Unsupported asset type: OWNER", n0.issue, R + "AN_OWNER!")
+        assert_raises_rpc_error(-8, "Unsupported asset type: VOTE", n0.issue, R + "A_VOTE^PEDRO")
 
         # check bad unique params
-        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, "A_UNIQUE#ASSET", 2)
-        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, "A_UNIQUE#ASSET", 1, "", "", 1)
-        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, "A_UNIQUE#ASSET", 1, "", "", 0, True)
+        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, R + "A_UNIQUE#ASSET", 2)
+        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, R + "A_UNIQUE#ASSET", 1, "", "", 1)
+        assert_raises_rpc_error(-8, "Invalid parameters for issuing a unique asset.", n0.issue, R + "A_UNIQUE#ASSET", 1, "", "", 0, True)
 
     def chain_assets(self):
         self.log.info("Issuing chained assets in depth issue()...")
@@ -189,24 +199,27 @@ class AssetTest(RavenTestFramework):
 
         chain_address = n0.getnewaddress()
         ipfs_hash = "QmacSRmrkVmvJfbCpmU6pK72furJ8E8fbKHindrLxmYMQo"
-        chain_string = "CHAIN1"
+        chain_string = R + "CHAIN1"
         n0.issue(asset_name=chain_string, qty=1000, to_address=chain_address, change_address="", units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
 
+        depth = 1
         for c in string.ascii_uppercase:
             chain_string += '/' + c
             if len(chain_string) > 30:
                 break
             n0.issue(asset_name=chain_string, qty=1000, to_address=chain_address, change_address="", units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
+            depth += 1
 
         n0.generate(1)
         self.sync_all()
 
-        chain_assets = n1.listassets(asset="CHAIN1*", verbose=False)
-        assert_equal(len(chain_assets), 13)
+        chain_assets = n1.listassets(asset=R + "CHAIN1*", verbose=False)
+        assert_equal(depth, 8)  # 13 on Ravencoin; the "TESTNODE0/" prefix takes five levels of the 30 characters
+        assert_equal(len(chain_assets), depth)
 
         self.log.info("Issuing chained assets in width issue()...")
         chain_address = n0.getnewaddress()
-        chain_string = "CHAIN2"
+        chain_string = R + "CHAIN2"
         n0.issue(asset_name=chain_string, qty=1000, to_address=chain_address, change_address="", units=4, reissuable=True, has_ipfs=True, ipfs_hash=ipfs_hash)
 
         for c in string.ascii_uppercase:
@@ -217,29 +230,29 @@ class AssetTest(RavenTestFramework):
         n0.generate(1)
         self.sync_all()
 
-        chain_assets = n1.listassets(asset="CHAIN2/*", verbose=False)
+        chain_assets = n1.listassets(asset=R + "CHAIN2/*", verbose=False)
         assert_equal(len(chain_assets), 26)
 
         self.log.info("Chaining reissue transactions...")
         address0 = n0.getnewaddress()
-        n0.issue(asset_name="CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", units=4, reissuable=True, has_ipfs=False)
+        n0.issue(asset_name=R + "CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", units=4, reissuable=True, has_ipfs=False)
 
         n0.generate(1)
         self.sync_all()
 
-        n0.reissue(asset_name="CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", reissuable=True)
-        assert_raises_rpc_error(-4, "Error: The transaction was rejected! Reason given: bad-tx-reissue-chaining-not-allowed", n0.reissue, "CHAIN_REISSUE", 1000, address0, "", True)
+        n0.reissue(asset_name=R + "CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", reissuable=True)
+        assert_raises_rpc_error(-4, "Error: The transaction was rejected! Reason given: bad-tx-reissue-chaining-not-allowed", n0.reissue, R + "CHAIN_REISSUE", 1000, address0, "", True)
 
         n0.generate(1)
         self.sync_all()
 
-        n0.reissue(asset_name="CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", reissuable=True)
+        n0.reissue(asset_name=R + "CHAIN_REISSUE", qty=1000, to_address=address0, change_address="", reissuable=True)
 
         n0.generate(1)
         self.sync_all()
 
-        assetdata = n0.getassetdata("CHAIN_REISSUE")
-        assert_equal(assetdata["name"], "CHAIN_REISSUE")
+        assetdata = n0.getassetdata(R + "CHAIN_REISSUE")
+        assert_equal(assetdata["name"], R + "CHAIN_REISSUE")
         assert_equal(assetdata["amount"], 3000)
         assert_equal(assetdata["units"], 4)
         assert_equal(assetdata["reissuable"], 1)
@@ -249,8 +262,8 @@ class AssetTest(RavenTestFramework):
         self.log.info("Checking ipfs hash state changes...")
         n0 = self.nodes[0]
 
-        asset_name1 = "ASSET111"
-        asset_name2 = "ASSET222"
+        asset_name1 = R + "ASSET111"
+        asset_name2 = R + "ASSET222"
         address1 = n0.getnewaddress()
         address2 = n0.getnewaddress()
         ipfs_hash = "QmcvyefkqQX3PpjpY5L8B2yMd47XrVwAipr6cxUt2zvYU8"
@@ -315,7 +328,7 @@ class AssetTest(RavenTestFramework):
     def db_corruption_regression(self):
         self.log.info("Checking db corruption invalidate block...")
         n0 = self.nodes[0]
-        asset_name = "DATA_CORRUPT"
+        asset_name = R + "DATA_CORRUPT"
 
         # Test to make sure that undoing a reissue and an issue during a reorg doesn't screw up the database/cache
         n0.issue(asset_name)
@@ -334,7 +347,7 @@ class AssetTest(RavenTestFramework):
         self.log.info("Testing precision change on reissue...")
         n0 = self.nodes[0]
 
-        asset_name = "PREC_CHANGES"
+        asset_name = R + "PREC_CHANGES"
         address = n0.getnewaddress()
 
         n0.issue(asset_name, 10, "", "", 0, True, False)
