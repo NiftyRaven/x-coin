@@ -110,6 +110,11 @@ public:
         UniValue tmpVal(val_);
         return push_back(tmpVal);
     }
+    //! Without this, a bool picks the int overload and is written as 0 or 1
+    bool push_back(bool val_) {
+        UniValue tmpVal(val_);
+        return push_back(tmpVal);
+    }
     bool push_backV(const std::vector<UniValue>& vec);
 
     void __pushKV(const std::string& key, const UniValue& val);
@@ -127,6 +132,11 @@ public:
         return pushKV(key, tmpVal);
     }
     bool pushKV(const std::string& key, uint64_t val_) {
+        UniValue tmpVal(val_);
+        return pushKV(key, tmpVal);
+    }
+    //! Without this, a bool picks the int overload and is written as 0 or 1
+    bool pushKV(const std::string& key, bool val_) {
         UniValue tmpVal(val_);
         return pushKV(key, tmpVal);
     }
