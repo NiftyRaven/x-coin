@@ -1663,7 +1663,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
                               passetsCache->Size());
 
                     // Check for changed -disablemessaging state
-                    if (gArgs.GetArg("-disablemessaging", false)) {
+                    if (gArgs.GetBoolArg("-disablemessaging", false)) {
                         LogPrintf("Messaging is disabled\n");
                         fMessaging = false;
                     } else {
@@ -2029,7 +2029,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         if (!pmessagechanneldb->ReadFlag("init", found)) {
             uiInterface.InitMessage(_("Init Message Channels - Scanning Asset Transactions"));
             std::string strLoadError;
-            if (!ScanForMessageChannels(strLoadError)) {
+            if (!ScanForMessageChannels(vpwallets.empty() ? nullptr : vpwallets[0], strLoadError)) {
                 LogPrintf("%s : Failed to scan for message channels, %s\n", __func__, strLoadError);
             } else {
                 pmessagechanneldb->WriteFlag("init", true);
