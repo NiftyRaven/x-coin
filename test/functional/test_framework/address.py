@@ -33,13 +33,13 @@ def byte_to_base58(b, version):
 
 def keyhash_to_p2pkh(hash_input, main=False):
     assert (len(hash_input) == 20)
-    version = 0 if main else 111
+    version = 76 if main else 140  # X Coin's PUBKEY_ADDRESS prefixes (chainparams.cpp)
     return byte_to_base58(hash_input, version)
 
 
 def scripthash_to_p2sh(hash_in, main=False):
     assert (len(hash_in) == 20)
-    version = 5 if main else 196
+    version = 139 if main else 200  # X Coin's SCRIPT_ADDRESS prefixes
     return byte_to_base58(hash_in, version)
 
 
@@ -79,3 +79,25 @@ def check_script(script):
     if type(script) is bytes or type(script) is CScript:
         return script
     assert False
+
+
+def regtest_wif(wif):
+    """X Coin: re-encode a Bitcoin testnet WIF key (version 239, "c..." or "9...") with this regtest's secret-key
+    version (247, "d..."). The key itself is unchanged."""
+    n = 0
+    for c in wif:
+        n = n * 58 + chars.index(c)
+    raw = n.to_bytes(38 if len(wif) > 51 else 37, 'big')
+    assert raw[0] == 239, wif
+    return byte_to_base58(raw[1:-4], 247)
+
+
+def regtest_address(address):
+    """X Coin: re-encode a Bitcoin testnet base58 address (P2PKH version 111, P2SH 196) with this regtest's
+    versions (140 and 200). The hash is unchanged."""
+    n = 0
+    for c in address:
+        n = n * 58 + chars.index(c)
+    raw = n.to_bytes(25, 'big')
+    version = {111: 140, 196: 200}[raw[0]]
+    return byte_to_base58(raw[1:-4], version)

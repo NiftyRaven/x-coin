@@ -19,6 +19,9 @@
 #include "policy/fees.h"
 #include "pow.h"
 #include "rpc/blockchain.h"
+#include "lottery.h"
+#include "coins.h"
+#include "assets/xaccount.h"
 #include "rpc/mining.h"
 #include "rpc/server.h"
 #include "txmempool.h"
@@ -1237,6 +1240,128 @@ UniValue setgenerate(const JSONRPCRequest& request)
 }
 
 
+// Regtest only: the coinbase a block built outside the node (tests) needs to pass the lottery rules.
+UniValue getlotterycoinbase(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 3)
+        throw std::runtime_error(
+            "getlotterycoinbase \"hexdata\" ( [\"parent\",...] height )\n"
+            "\nRegtest only. For a block built outside the node, returns the coinbase that pays the lottery draw for it\n"
+            "(winner outputs and the seat or active-set commitment), with the fees of the block's other transactions.\n"
+            "The block builds on a block the node has stored (the tip, or a fork), or on the last of the given parents:\n"
+            "blocks built the same way that are not connected yet, the first on a stored block. Fees are priced from the\n"
+            "tip's coins and the parents' outputs. The block's coinbase input (scriptSig) is kept; its first\n"
+            "output's script is the producer script. The witness commitment is not added: add it after.\n"
+            "\nArguments:\n"
+            "1. \"hexdata\"   (string, required) the block, serialized and hex-encoded\n"
+            "2. parents       (array, optional) the unconnected blocks it builds on, oldest first, hex-encoded\n"
+            "3. height        (numeric, optional) the height of the first unconnected block (the first parent, or the\n"
+            "                 block). Lets a long chain built here pass only its last few blocks as parents: the draw\n"
+            "                 needs the parent's seat list and the times of the blocks its seats were last heard in.\n"
+            "\nResult:\n"
+            "\"hex\"         (string) the coinbase transaction, serialized and hex-encoded\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getlotterycoinbase", "\"mydata\"")
+            + HelpExampleRpc("getlotterycoinbase", "\"mydata\"")
+        );
+
+    if (!GetParams().MineBlocksOnDemand())
+        throw JSONRPCError(RPC_METHOD_NOT_FOUND, "getlotterycoinbase is regtest-only");
+
+    CBlock block;
+    if (!DecodeHexBlk(block, request.params[0].get_str()))
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block decode failed");
+    if (block.vtx.empty() || !block.vtx[0]->IsCoinBase() || block.vtx[0]->vout.empty())
+        throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block does not start with a coinbase that has an output");
+    std::vector<CBlock> parents;
+    if (request.params.size() > 1 && !request.params[1].isNull()) {
+        const UniValue& arr = request.params[1].get_array();
+        for (size_t i = 0; i < arr.size(); i++) {
+            CBlock parent;
+            if (!DecodeHexBlk(parent, arr[i].get_str()))
+                throw JSONRPCError(RPC_DESERIALIZATION_ERROR, strprintf("Parent %u decode failed", (unsigned)i));
+            parents.push_back(parent);
+        }
+    }
+
+    int givenHeight = -1;
+    if (request.params.size() > 2 && !request.params[2].isNull()) {
+        givenHeight = request.params[2].get_int();
+        if (givenHeight < 1)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "height must be at least 1");
+    }
+
+    LOCK(cs_main);
+    // The base is the block the first unconnected block builds on: the tip, or (for a fork) another block the
+    // node has stored. With a height, the base may also be a block built here that the node doesn't have.
+    const uint256 baseHash = parents.empty() ? block.hashPrevBlock : parents[0].hashPrevBlock;
+    BlockMap::iterator mi = mapBlockIndex.find(baseHash);
+    const CBlockIndex* pindexPrev = nullptr;
+    if (mi != mapBlockIndex.end() && mi->second && (mi->second->nStatus & BLOCK_HAVE_DATA))
+        pindexPrev = mi->second;
+    if (!pindexPrev && givenHeight < 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The block (or its first parent) must build on a block the node has stored, or give its height");
+    if (pindexPrev && givenHeight >= 0 && givenHeight != pindexPrev->nHeight + 1)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "height does not match the stored block the first block builds on");
+    uint256 prevHash = baseHash;
+    for (size_t i = 0; i < parents.size(); i++) {
+        if (parents[i].hashPrevBlock != prevHash)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Parent %u does not build on the parent before it", (unsigned)i));
+        prevHash = parents[i].GetHash();
+    }
+    if (block.hashPrevBlock != prevHash)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "The block must build on the last parent");
+    const int firstHeight = pindexPrev ? pindexPrev->nHeight + 1 : givenHeight;
+    const int nHeight = firstHeight + (int)parents.size();
+    // Fees are priced from the tip's coins and the parents' outputs. A parent's transaction may spend a coin the
+    // tip doesn't have (a fork, a chain built here, an invalid test transaction): it is applied as far as it goes
+    // (UpdateCoins would assert on it) and the block is checked when it is submitted.
+    CCoinsViewCache view(pcoinsTip);
+    for (size_t i = 0; i < parents.size(); i++) {
+        for (const auto& tx : parents[i].vtx) {
+            if (!tx->IsCoinBase()) {
+                for (const CTxIn& in : tx->vin) {
+                    if (!IsXAccountDummyPrevout(in.prevout) && view.HaveCoin(in.prevout))
+                        view.SpendCoin(in.prevout);
+                }
+            }
+            AddCoins(view, *tx, firstHeight + (int)i, uint256(), true);
+        }
+    }
+    CAmount nFees = 0;
+    for (size_t i = 1; i < block.vtx.size(); i++) {
+        const CTransaction& tx = *block.vtx[i];
+        CAmount nIn = 0;
+        for (const CTxIn& in : tx.vin) {
+            const Coin& coin = view.AccessCoin(in.prevout);
+            if (coin.IsSpent())
+                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Input %s of transaction %u is not available", in.prevout.ToString(), (unsigned)i));
+            nIn += coin.out.nValue;
+        }
+        nFees += nIn - tx.GetValueOut();
+        UpdateCoins(tx, view, nHeight);
+    }
+
+    const CScript producerScript = block.vtx[0]->vout[0].scriptPubKey;
+    CMutableTransaction coinbase(*block.vtx[0]);
+    coinbase.vout.resize(1);
+    coinbase.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, GetParams().GetConsensus());
+    block.vtx[0] = MakeTransactionRef(std::move(coinbase));
+    lottery::SetPendingParentsForRPC(parents, firstHeight);
+    try {
+        lottery::ApplyCoinbasePayouts(block, nHeight, prevHash,
+                                      GetParams().GenesisBlock().nTime,
+                                      GetParams().GetConsensus().nSubsidyHalvingInterval,
+                                      GetBlockSubsidy(nHeight, GetParams().GetConsensus()),
+                                      nFees, producerScript);
+    } catch (...) {
+        lottery::ClearPendingParentsForRPC();
+        throw;
+    }
+    lottery::ClearPendingParentsForRPC();
+    return EncodeHexTx(*block.vtx[0]);
+}
+
 static const CRPCCommand commands[] =
 { //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
@@ -1251,6 +1376,7 @@ static const CRPCCommand commands[] =
     { "generating",         "setgenerate",            &setgenerate,            {"generate", "genproclimit"}  },
 
     { "generating",         "generatetoaddress",      &generatetoaddress,      {"nblocks","address","maxtries"} },
+    { "hidden",             "getlotterycoinbase",     &getlotterycoinbase,     {"hexdata","parents","height"} },
 
     { "util",               "estimatefee",            &estimatefee,            {"nblocks"} },
     { "util",               "estimatesmartfee",       &estimatesmartfee,       {"conf_target", "estimate_mode"} },

@@ -10,6 +10,7 @@ from io import BytesIO
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import assert_equal
 from test_framework.mininode import CTransaction, hex_str_to_bytes, bytes_to_hex_str
+from test_framework.address import keyhash_to_p2pkh, script_to_p2sh
 
 class DecodeScriptTest(RavenTestFramework):
     def set_test_params(self):
@@ -185,8 +186,8 @@ class DecodeScriptTest(RavenTestFramework):
         assert_equal(1, result['reqSigs'])
         assert_equal('new_asset', result['type'])
         assert_equal(1, len(result['addresses']))
-        assert_equal('mkQgP9nSuRocxERXGnPaWr8NPTWtCM4uiN', result['addresses'][0])
-        assert_equal('2MvanKE2hxx2A5jcFZ5paHZHSb6VPZMEvGe', result['p2sh'])
+        assert_equal(keyhash_to_p2pkh(hex_str_to_bytes('35a8d9b395f1594e2cf3e06e6ec357d1da897368')), result['addresses'][0])
+        assert_equal(script_to_p2sh(hex_str_to_bytes(script)), result['p2sh'])
         assert_equal('TESTASSET', result['asset_name'])
         assert_equal(100.0, result['amount'])
         assert_equal(8, result['units'])

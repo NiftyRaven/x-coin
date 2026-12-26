@@ -13,7 +13,7 @@ import copy
 from binascii import b2a_hex
 from decimal import Decimal
 
-from test_framework.blocktools import create_coinbase
+from test_framework.blocktools import add_lottery_coinbase, add_witness_commitment, create_coinbase
 from test_framework.mininode import CBlock
 from test_framework.test_framework import RavenTestFramework
 from test_framework.util import (assert_equal, assert_raises_rpc_error)
@@ -24,7 +24,8 @@ def b2x(b):
 def assert_template(node, block, expect, rehash=True):
     if rehash:
         block.hashMerkleRoot = block.calc_merkle_root()
-    rsp = node.getblocktemplate({'data': b2x(block.serialize()), 'mode': 'proposal'})
+    # X Coin: with the witness, the open lottery's seat list rides in the coinbase witness
+    rsp = node.getblocktemplate({'data': b2x(block.serialize(True)), 'mode': 'proposal'})
     assert_equal(rsp, expect)
 
 class MiningTest(RavenTestFramework):
@@ -42,7 +43,8 @@ class MiningTest(RavenTestFramework):
         assert_equal(mining_info['currentblocktx'], 0)
         assert_equal(mining_info['currentblockweight'], 0)
         assert_equal(mining_info['difficulty'], Decimal('4.656542373906925E-10'))
-        assert_equal(mining_info['networkhashps'], Decimal('0.03333333333333333'))
+        # X Coin: no proof of work, each block counts one unit of chain work; the cache chain spaces blocks 60 s
+        assert_equal(mining_info['networkhashps'], Decimal('0.01666666666666667'))
         assert_equal(mining_info['pooledtx'], 0)
 
         # Mine a block to leave initial block download
@@ -52,7 +54,7 @@ class MiningTest(RavenTestFramework):
         assert 'proposal' in tmpl['capabilities']
         assert 'coinbasetxn' not in tmpl
 
-        coinbase_tx = create_coinbase(height=int(tmpl["height"]) + 1)
+        coinbase_tx = create_coinbase(height=int(tmpl["height"]))  # BIP34 is enforced from the start
         # sequence numbers must not be max for nLockTime to have effect
         coinbase_tx.vin[0].nSequence = 2 ** 32 - 2
         coinbase_tx.rehash()
@@ -64,6 +66,8 @@ class MiningTest(RavenTestFramework):
         block.nBits = int(tmpl["bits"], 16)
         block.nNonce = 0
         block.vtx = [coinbase_tx]
+        # X Coin: the coinbase pays the lottery draw (the node prices it)
+        add_lottery_coinbase(node, block)
 
         self.log.info("getblocktemplate: Test valid block")
         assert_template(node, block, None)
@@ -92,8 +96,10 @@ class MiningTest(RavenTestFramework):
         bad_block = copy.deepcopy(block)
         bad_tx = copy.deepcopy(bad_block.vtx[0])
         bad_tx.vin[0].prevout.hash = 255
+        bad_tx.wit.vtxinwit = []  # X Coin: the copied coinbase carries the seat list in its witness; drop it
         bad_tx.rehash()
         bad_block.vtx.append(bad_tx)
+        add_witness_commitment(bad_block)  # X Coin: the block carries a commitment (the coinbase witness), keep it right
         assert_template(node, bad_block, 'bad-txns-inputs-missingorspent')
 
         self.log.info("getblocktemplate: Test nonfinal transaction")
