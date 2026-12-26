@@ -17,7 +17,8 @@ TEST_QT_MOC_CPP = \
 if ENABLE_WALLET
 TEST_QT_MOC_CPP += \
   qt/test/moc_paymentservertests.cpp \
-  qt/test/moc_wallettests.cpp
+  qt/test/moc_wallettests.cpp \
+  qt/test/moc_assetareatests.cpp
 endif
 
 TEST_QT_H = \
@@ -29,7 +30,8 @@ TEST_QT_H = \
   qt/test/uritests.h \
   qt/test/paymentrequestdata.h \
   qt/test/paymentservertests.h \
-  qt/test/wallettests.h
+  qt/test/wallettests.h \
+  qt/test/assetareatests.h
 
 TEST_RAVEN_CPP = \
   test/test_raven.cpp
@@ -55,6 +57,7 @@ if ENABLE_WALLET
 qt_test_test_raven_qt_SOURCES += \
   qt/test/paymentservertests.cpp \
   qt/test/wallettests.cpp \
+  qt/test/assetareatests.cpp \
   wallet/test/wallet_test_fixture.cpp
 endif
 

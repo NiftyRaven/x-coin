@@ -16,7 +16,7 @@ import re
 import subprocess
 import time
 
-from .util import assert_equal, get_rpc_proxy, rpc_url, wait_until
+from .util import assert_equal, delete_cookie_file, get_rpc_proxy, rpc_url, wait_until
 from .authproxy import JSONRPCException, AuthServiceProxy
 
 RAVEND_PROC_WAIT_TIMEOUT = 60
@@ -88,6 +88,8 @@ class TestNode:
             extra_args = self.extra_args
         if stderr is None:
             stderr = self.stderr
+        # A cookie left by a crash would be used until the node has written its own, and be refused (401)
+        delete_cookie_file(self.datadir)
         self.process = subprocess.Popen(self.args + extra_args, stderr=stderr)
         self.running = True
         AuthServiceProxy.running = True
@@ -111,7 +113,9 @@ class TestNode:
                 if e.errno != errno.ECONNREFUSED:  # Port not yet open?
                     raise  # unknown IO error
             except JSONRPCException as e:  # Initialization phase
-                if e.error['code'] != -28:  # RPC in warmup?
+                # -28 RPC in warmup
+                # -342 Service unavailable, the RPC server runs but the node is shutting down because of an error
+                if e.error['code'] not in (-28, -342):
                     raise  # unknown JSON RPC exception
             except ValueError as e:  # cookie file not found and no rpcuser or rpcassword. xcoind still starting
                 if "No RPC credentials" not in str(e):
@@ -156,7 +160,10 @@ class TestNode:
         self.log.debug("Node stopped")
         return True
 
-    def wait_until_stopped(self, timeout=RAVEND_PROC_WAIT_TIMEOUT):
+    def wait_until_stopped(self, timeout=None):
+        # A test that gives the node more time to answer (timewait) gives it as much time to stop
+        if timeout is None:
+            timeout = max(RAVEND_PROC_WAIT_TIMEOUT, self.rpc_timeout)
         wait_until(self.is_node_stopped, err_msg="Wait until Stopped", timeout=timeout)
 
     def assert_debug_log(self, expected_msgs, timeout=2):
