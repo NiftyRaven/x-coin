@@ -355,7 +355,10 @@ std::string FeedUrl()
 
 bool CheckEnabled()
 {
-    return !gArgs.GetBoolArg("-nocheckupdates", false);
+    // The argument parser stores -nocheckupdates as -checkupdates=0, so the
+    // positive name is the one to read; asking for "-nocheckupdates" never
+    // matched and the feed was fetched anyway.
+    return gArgs.GetBoolArg("-checkupdates", true);
 }
 
 void SetCachedNewer(const Release& r)

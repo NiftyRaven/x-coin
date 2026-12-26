@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <test/test_raven.h>
+#include <util.h>
 #include <xrelease.h>
 
 #include <boost/test/unit_test.hpp>
@@ -131,6 +132,29 @@ BOOST_AUTO_TEST_CASE(download_url_must_be_this_repo)
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://evil.example/payload"));
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("http://github.com/NiftyRaven/x-coin/releases"));
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/releases/tag/v1.0.12\nhttps://evil"));
+}
+
+static void SetArgs(std::vector<const char*> args)
+{
+    args.insert(args.begin(), "test_raven");
+    gArgs.ParseParameters(args.size(), args.data());
+}
+
+BOOST_AUTO_TEST_CASE(nocheckupdates_turns_the_feed_off)
+{
+    SetArgs({});
+    BOOST_CHECK(xrelease::CheckEnabled());
+    SetArgs({"-nocheckupdates"});
+    BOOST_CHECK(!xrelease::CheckEnabled());
+    SetArgs({"-nocheckupdates=1"});
+    BOOST_CHECK(!xrelease::CheckEnabled());
+    SetArgs({"-checkupdates=0"});
+    BOOST_CHECK(!xrelease::CheckEnabled());
+    SetArgs({"-nocheckupdates=0"});
+    BOOST_CHECK(xrelease::CheckEnabled());
+    SetArgs({"-checkupdates"});
+    BOOST_CHECK(xrelease::CheckEnabled());
+    SetArgs({});
 }
 
 BOOST_AUTO_TEST_SUITE_END()
