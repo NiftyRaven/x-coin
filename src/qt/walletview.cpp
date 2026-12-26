@@ -4,6 +4,10 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "walletview.h"
+#include "corepsbtbackend.h"
+#include "coreaddresslistbackend.h"
+#include "corecall.h"
+#include "watchonlydialog.h"
 
 #include "addressbookpage.h"
 #include "askpassphrasedialog.h"
@@ -649,3 +653,29 @@ QString WalletView::callRpc(const QString& method, const QStringList& args) cons
     return QString::fromStdString(result);
 }
 /** XCOIN END */
+
+void WalletView::showPsbtDialog(const QString& psbt)
+{
+    OpenPsbtDialog(platformStyle, walletModel, this, psbt);
+}
+
+void WalletView::showAddressList()
+{
+    OpenAddressListDialog(platformStyle, walletModel, this);
+}
+
+void WalletView::showWatchOnly()
+{
+    WatchOnlyDialog* dialog = new WatchOnlyDialog(platformStyle, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    CWallet* wallet = walletModel ? walletModel->getWallet() : nullptr;
+    CoreAddressListBackend* addresses = new CoreAddressListBackend(wallet);
+    CoreWatchOnlyBackend* backend = new CoreWatchOnlyBackend(addresses, CoreCallerFor(wallet));
+    connect(dialog, &QObject::destroyed, [addresses, backend]() { delete backend; delete addresses; });
+    WalletModel* model = walletModel;
+    dialog->setCoinFormatter([model](qint64 amount) { return FormatCoins(model, amount); });
+    dialog->setBackend(backend);
+    if (walletModel)
+        connect(walletModel, SIGNAL(balanceChanged(CAmount, CAmount, CAmount, CAmount, CAmount, CAmount)), dialog, SLOT(refresh()));
+    dialog->show();
+}

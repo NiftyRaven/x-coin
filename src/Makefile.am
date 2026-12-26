@@ -189,6 +189,7 @@ RAVEN_CORE_H = \
   policy/rbf.h \
   pow.h \
   protocol.h \
+  psbt.h \
   random.h \
   reverse_iterator.h \
   reverselock.h \
@@ -196,6 +197,8 @@ RAVEN_CORE_H = \
   rpc/client.h \
   rpc/mining.h \
   rpc/protocol.h \
+  rpc/rpcpsbt.h \
+  rpc/rawtransaction.h \
   rpc/safemode.h \
   rpc/server.h \
   rpc/register.h \
@@ -231,6 +234,7 @@ RAVEN_CORE_H = \
   wallet/feebumper.h \
   wallet/fees.h \
   wallet/init.h \
+  wallet/psbtwallet.h \
   wallet/rpcwallet.h \
   wallet/wallet.h \
   wallet/walletdb.h \
@@ -299,6 +303,7 @@ libraven_server_a_SOURCES = \
   rpc/market.cpp \
   rpc/misc.cpp \
   rpc/net.cpp \
+  rpc/rpcpsbt.cpp \
   rpc/rawtransaction.cpp \
   rpc/rewards.cpp \
   rpc/safemode.cpp \
@@ -335,6 +340,7 @@ libraven_wallet_a_SOURCES = \
   wallet/feebumper.cpp \
   wallet/fees.cpp \
   wallet/init.cpp \
+  wallet/psbtwallet.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/sweep.cpp \
@@ -448,6 +454,7 @@ libraven_common_a_SOURCES = \
   netbase.cpp \
   policy/feerate.cpp \
   protocol.cpp \
+  psbt.cpp \
   scheduler.cpp \
   script/sign.cpp \
   script/standard.cpp \
@@ -542,20 +549,34 @@ xcoin_tx_SOURCES = raven-tx.cpp
 xcoin_tx_CPPFLAGS = $(AM_CPPFLAGS) $(RAVEN_INCLUDES)
 xcoin_tx_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 xcoin_tx_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS)
+xcoin_tx_LIBTOOLFLAGS = --preserve-dup-deps
 
 if TARGET_WINDOWS
 xcoin_tx_SOURCES += raven-tx-res.rc
 endif
 
+# The common library needs the asset code of the server library, which needs everything xcoind does,
+# the wallet included. They depend on each other, so they are listed more than once.
 xcoin_tx_LDADD = \
-  $(LIBUNIVALUE) \
   $(LIBRAVEN_COMMON) \
+  $(LIBRAVEN_SERVER) \
+  $(LIBRAVEN_WALLET) \
+  $(LIBRAVEN_SERVER) \
+  $(LIBRAVEN_COMMON) \
+  $(LIBRAVEN_WALLET) \
+  $(LIBRAVEN_SERVER) \
+  $(LIBRAVEN_COMMON) \
+  $(LIBUNIVALUE) \
   $(LIBRAVEN_UTIL) \
+  $(LIBRAVEN_ZMQ) \
   $(LIBRAVEN_CONSENSUS) \
   $(LIBRAVEN_CRYPTO) \
+  $(LIBLEVELDB) \
+  $(LIBLEVELDB_SSE42) \
+  $(LIBMEMENV) \
   $(LIBSECP256K1)
 
-xcoin_tx_LDADD += $(BOOST_LIBS) $(CRYPTO_LIBS)
+xcoin_tx_LDADD += $(BOOST_LIBS) $(BDB_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(MINIUPNPC_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS)
 #
 
 # ravenconsensus library #

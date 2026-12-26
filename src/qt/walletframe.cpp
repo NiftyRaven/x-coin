@@ -282,3 +282,24 @@ void WalletFrame::gotoSwapPage()
     for (i = mapWalletViews.constBegin(); i != mapWalletViews.constEnd(); ++i)
         i.value()->gotoSwapPage();
 }
+
+void WalletFrame::showPsbtDialog()
+{
+    WalletView* walletView = currentWalletView();
+    if (walletView)
+        walletView->showPsbtDialog();
+}
+
+void WalletFrame::showAddressList()
+{
+    WalletView* walletView = currentWalletView();
+    if (walletView)
+        walletView->showAddressList();
+}
+
+void WalletFrame::showWatchOnly()
+{
+    WalletView* walletView = currentWalletView();
+    if (walletView)
+        walletView->showWatchOnly();
+}

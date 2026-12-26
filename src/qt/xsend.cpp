@@ -4,6 +4,9 @@
 
 #include "xsend.h"
 
+#include "base58.h"
+#include "coincontroldialog.h"
+#include "corepsbtbackend.h"
 #include "optionsmodel.h"
 #include "ravenunits.h"
 #include "walletmodel.h"
@@ -11,6 +14,7 @@
 #include "xcoinsend.h"
 #include "xsession.h"
 #include "xtheme.h"
+#include "wallet/coincontrol.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -104,12 +108,18 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
     QHBoxLayout* sweepRow = new QHBoxLayout;
     QPushButton* sendAll = new QPushButton("Send all from address");
     QPushButton* consolidate = new QPushButton("Consolidate");
+    QPushButton* createUnsigned = new QPushButton(tr("Create unsigned"));
+    createUnsigned->setObjectName("xghost");
+    createUnsigned->setAccessibleName("createUnsignedButton");
+    createUnsigned->setToolTip(tr("Make this payment as a PSBT that is not signed yet, for an offline wallet or other signers"));
     sendAll->setObjectName("xghost");
     consolidate->setObjectName("xghost");
     sendAll->setCursor(Qt::PointingHandCursor);
     consolidate->setCursor(Qt::PointingHandCursor);
+    createUnsigned->setCursor(Qt::PointingHandCursor);
     sweepRow->addWidget(sendAll);
     sweepRow->addWidget(consolidate);
+    sweepRow->addWidget(createUnsigned);
     root->addLayout(sweepRow);
 
     statusLabel = new QLabel;
@@ -122,6 +132,7 @@ XSend::XSend(WalletView* walletViewIn, const PlatformStyle* platformStyleIn, QWi
     connect(send, SIGNAL(clicked()), this, SLOT(onSend()));
     connect(sendAll, SIGNAL(clicked()), this, SLOT(onSendAll()));
     connect(consolidate, SIGNAL(clicked()), this, SLOT(onConsolidate()));
+    connect(createUnsigned, SIGNAL(clicked()), this, SLOT(onCreateUnsigned()));
     connect(coinControlCheck, SIGNAL(toggled(bool)), this, SLOT(onCoinControlToggled(bool)));
     connect(chooseCoinsBtn, SIGNAL(clicked()), this, SLOT(onChooseCoins()));
     connect(addrEdit, SIGNAL(textChanged(QString)), this, SLOT(onDestinationEdited()));
@@ -282,4 +293,61 @@ void XSend::onSend()
     const QString msg = outcome.message.isEmpty() ? QStringLiteral("Send failed.") : outcome.message;
     statusLabel->setText(msg);
     QMessageBox::warning(this, "X Coin", msg);
+}
+
+bool XSend::unsignedRequest(QList<PsbtRecipient>& recipients, PsbtFunding& funding, QString& error) const
+{
+    const QString dest = addrEdit->text().trimmed();
+    const QString amt = amountEdit->text().trimmed();
+    if (dest.isEmpty() || amt.isEmpty()) {
+        error = tr("Enter a name or address, and an amount.");
+        return false;
+    }
+    QString displayName;
+    const QString resolved = xcoinsend::ResolveDestination(dest, &displayName, &error);
+    if (resolved.isEmpty()) {
+        if (error.isEmpty())
+            error = tr("Could not resolve that name.");
+        return false;
+    }
+    const int unit = walletModel && walletModel->getOptionsModel() ? walletModel->getOptionsModel()->getDisplayUnit() : 0;
+    CAmount amount = 0;
+    if (!RavenUnits::parse(unit, amt, &amount) || amount <= 0) {
+        error = tr("The amount is not valid.");
+        return false;
+    }
+    PsbtRecipient recipient;
+    recipient.address = resolved;
+    recipient.amount = amount;
+    recipients << recipient;
+    if (xcoinsend::CoinControlEnabled(walletModel) && CoinControlDialog::coinControl) {
+        std::vector<COutPoint> selected;
+        CoinControlDialog::coinControl->ListSelected(selected);
+        for (const COutPoint& outpoint : selected)
+            funding.inputs << QString::fromStdString(outpoint.hash.GetHex()) + ":" + QString::number(outpoint.n);
+        if (IsValidDestination(CoinControlDialog::coinControl->destChange))
+            funding.changeAddress = QString::fromStdString(EncodeDestination(CoinControlDialog::coinControl->destChange));
+    }
+    return true;
+}
+
+void XSend::onCreateUnsigned()
+{
+    if (!walletModel)
+        return;
+    QList<PsbtRecipient> recipients;
+    PsbtFunding funding;
+    QString psbt, error;
+    if (!unsignedRequest(recipients, funding, error)) {
+        statusLabel->setText(error);
+        return;
+    }
+    CorePsbtBackend backend(CoreCallerFor(walletModel->getWallet()));
+    qint64 fee = 0;
+    if (!backend.create(recipients, funding, psbt, fee, error)) {
+        statusLabel->setText(tr("The transaction can't be made: %1").arg(error));
+        return;
+    }
+    statusLabel->setText(tr("Made a PSBT that is not signed yet."));
+    OpenPsbtDialog(platformStyle, walletModel, this, psbt);
 }

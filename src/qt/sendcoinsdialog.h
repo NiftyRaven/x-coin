@@ -65,6 +65,7 @@ private:
     bool fNewRecipientAllowed;
     bool fFeeMinimized;
     const PlatformStyle *platformStyle;
+    QPushButton *createUnsignedButton;
 
     // Process WalletModel::SendCoinsReturn and generate a pair consisting
     // of a message and message flags for use in Q_EMIT message().
@@ -77,6 +78,8 @@ private:
 
 private Q_SLOTS:
     void on_sendButton_clicked();
+    /** A PSBT of the payment that isn't signed, for an offline wallet or the other signers */
+    void createUnsignedClicked();
     void on_buttonChooseFee_clicked();
     void on_buttonMinimizeFee_clicked();
     void removeEntry(SendCoinsEntry* entry);
