@@ -146,6 +146,7 @@ private:
     QAction *assetDividendAction = nullptr;
     QAction *myNodeAction = nullptr;
     QAction *swapAction = nullptr;
+    QAction *tradeAction = nullptr;
     QWidget *headerWidget = nullptr;
     QLabel *labelCurrentMarket = nullptr;
     QLabel *labelCurrentPrice = nullptr;
@@ -310,6 +311,8 @@ private Q_SLOTS:
     void gotoAssetDividendPage();
     void gotoMyNodePage();
     void gotoSwapPage();
+    /** Switch to the Trade page (offers and HTLC swaps) */
+    void gotoTradePage();
     void onNavItemClicked(QTreeWidgetItem* item, int column);
     /** XCOIN END */
 

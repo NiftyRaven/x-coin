@@ -17,7 +17,9 @@ JSON_TEST_FILES = \
   test/data/base58_keys_invalid.json \
   test/data/tx_invalid.json \
   test/data/tx_valid.json \
-  test/data/sighash.json
+  test/data/sighash.json \
+  test/data/psbt_vectors.json \
+  test/data/htlc_vectors.json
 
 RAW_TEST_FILES =
 
@@ -78,6 +80,8 @@ RAVEN_TESTS =\
   test/policyestimator_tests.cpp \
   test/pow_tests.cpp \
   test/prevector_tests.cpp \
+  test/psbt_tests.cpp \
+  test/offers_tests.cpp \
   test/kawpow_tests.cpp \
   test/raii_event_tests.cpp \
   test/random_tests.cpp \
@@ -186,8 +190,10 @@ raven_test_clean : FORCE
 	rm -f $(CLEAN_RAVEN_TEST) $(test_test_raven_OBJECTS) $(TEST_BINARY)
 
 check-local:
-	@echo "Running test/util/raven-util-test.py..."
-	$(PYTHON) $(top_builddir)/test/util/raven-util-test.py
+if BUILD_RAVEN_TX
+	@echo "Running test/util/xcoin-util-test.py..."
+	$(PYTHON) $(top_builddir)/test/util/xcoin-util-test.py
+endif
 	$(AM_V_at)$(MAKE) $(AM_MAKEFLAGS) -C secp256k1 check
 if EMBEDDED_UNIVALUE
 	$(AM_V_at)$(MAKE) $(AM_MAKEFLAGS) -C univalue check

@@ -109,6 +109,7 @@ public Q_SLOTS:
     void gotoAssetDividendPage();
     void gotoMyNodePage();
     void gotoSwapPage();
+    void gotoTradePage();
     /** XCOIN END */
 };
 

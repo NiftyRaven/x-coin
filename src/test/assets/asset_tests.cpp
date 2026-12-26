@@ -146,7 +146,9 @@ BOOST_FIXTURE_TEST_SUITE(asset_tests, BasicTestingSetup)
         BOOST_CHECK(IsAssetNameValid("ABC/SUB/SUB/SUB/SUB^VOTE"));
         BOOST_CHECK(IsAssetNameValid("ABC/SUB/SUB/SUB/SUB/SUB/30^VOT"));
         BOOST_CHECK(IsAssetNameValid("ABC/SUB/SUB/SUB/SUB/SUB/31^VOTE"));
-        BOOST_CHECK(!IsAssetNameValid("ABC/SUB/SUB/SUB/SUB/SUB/32X^VOTE"));
+        // X Coin: names other than roots and subs may be 33 characters long (MAX_ASSET_LENGTH)
+        BOOST_CHECK(IsAssetNameValid("ABC/SUB/SUB/SUB/SUB/SUB/33XY^VOTE"));
+        BOOST_CHECK(!IsAssetNameValid("ABC/SUB/SUB/SUB/SUB/SUB/34XYZ^VOTE"));
         BOOST_CHECK(IsAssetNameValid("ABC/SUB/SUB^VOTE", type));
         BOOST_CHECK(type == AssetType::VOTE);
 
@@ -206,7 +208,8 @@ BOOST_FIXTURE_TEST_SUITE(asset_tests, BasicTestingSetup)
         BOOST_CHECK(!IsAssetNameValid("#ABC/TEST_"));
         BOOST_CHECK(!IsAssetNameValid("#ABC/TEST."));
         BOOST_CHECK(!IsAssetNameValid("#ABC/TEST"));
-        BOOST_CHECK(!IsAssetNameValid("#ABC/#SUB_IS_32_CHARACTERS_LEN32"));
+        BOOST_CHECK(IsAssetNameValid("#ABC/#SUB_IS_33_CHARACTERS_LEN_33"));
+        BOOST_CHECK(!IsAssetNameValid("#ABC/#SUB_IS_34_CHARACTERS_LEN_34X"));
 
 
         // Restricted
@@ -215,7 +218,8 @@ BOOST_FIXTURE_TEST_SUITE(asset_tests, BasicTestingSetup)
         BOOST_CHECK(IsAssetNameValid("$ABC_A"));
         BOOST_CHECK(IsAssetNameValid("$ABC_IS_30_CHARACTERS_LENGTH30", type));
         BOOST_CHECK(type == AssetType::RESTRICTED);
-        BOOST_CHECK(!IsAssetNameValid("$ABC_IS_32_CHARACTERSA_LENGTH_32"));
+        BOOST_CHECK(IsAssetNameValid("$ABC_IS_33_CHARACTERS_A_LENGTH_33"));
+        BOOST_CHECK(!IsAssetNameValid("$ABC_IS_34_CHARACTERS_A_LENGTH_34X"));
         BOOST_CHECK(!IsAssetNameValid("$ABC/$NO"));
         BOOST_CHECK(!IsAssetNameValid("$ABC/NO"));
         BOOST_CHECK(!IsAssetNameValid("$ABC/#NO"));
@@ -505,19 +509,21 @@ BOOST_FIXTURE_TEST_SUITE(asset_tests, BasicTestingSetup)
         CNewAsset message_channel("VALID~MSG_CHANNEL", 1 * COIN, MIN_UNIT, 0, 0, "");
         BOOST_CHECK_MESSAGE(CheckNewAsset(message_channel, error), "CheckNewAsset: Message Channel Test Failed - " + error);
 
-        // Check qualifier
+        // X Coin has no restricted assets, qualifiers or sub-qualifiers: CheckNewAsset refuses all of them
         CNewAsset qualifier("#QUALIFIER", 1 * COIN, MIN_UNIT, 0, 0, "");
-        BOOST_CHECK_MESSAGE(CheckNewAsset(message_channel, error), "CheckNewAsset: Qualifier Test Failed - " + error);
+        BOOST_CHECK_MESSAGE(!CheckNewAsset(qualifier, error), "CheckNewAsset: Qualifier Test Failed - accepted");
+        BOOST_CHECK_EQUAL(error, "Restricted assets were removed");
 
-        // Check sub_qualifier
         CNewAsset sub_qualifier("#QUALIFIER/#SUB", 1 * COIN, MIN_UNIT, 0, 0, "");
-        BOOST_CHECK_MESSAGE(CheckNewAsset(sub_qualifier, error), "CheckNewAsset: Sub Qualifier Test Failed - " + error);
+        BOOST_CHECK_MESSAGE(!CheckNewAsset(sub_qualifier, error), "CheckNewAsset: Sub Qualifier Test Failed - accepted");
+        BOOST_CHECK_EQUAL(error, "Restricted assets were removed");
 
-        // Check restricted
         CNewAsset restricted_min_money("$RESTRICTED", 1 * COIN, MIN_UNIT, 0, 0, "");
         CNewAsset restricted_max_money("$RESTRICTED", MAX_MONEY, MAX_UNIT, 0, 0, "");
-        BOOST_CHECK_MESSAGE(CheckNewAsset(restricted_min_money, error), "CheckNewAsset: Restricted Min Money Test Failed - " + error);
-        BOOST_CHECK_MESSAGE(CheckNewAsset(restricted_max_money, error), "CheckNewAsset: Restricted Max Money Test Failed - " + error);
+        BOOST_CHECK_MESSAGE(!CheckNewAsset(restricted_min_money, error), "CheckNewAsset: Restricted Min Money Test Failed - accepted");
+        BOOST_CHECK_EQUAL(error, "Restricted assets were removed");
+        BOOST_CHECK_MESSAGE(!CheckNewAsset(restricted_max_money, error), "CheckNewAsset: Restricted Max Money Test Failed - accepted");
+        BOOST_CHECK_EQUAL(error, "Restricted assets were removed");
     }
 
     BOOST_AUTO_TEST_CASE(asset_invalid_check_tests)
