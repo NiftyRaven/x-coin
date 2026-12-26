@@ -3924,6 +3924,25 @@ bool CreateAssetTransaction(CWallet* pwallet, CCoinControl& coinControl, const C
     return CreateAssetTransaction(pwallet, coinControl, assets, address, error, wtxNew, reservekey, nFeeRequired, verifier_string, protocolXAccount, xclaimProof);
 }
 
+// X Coin keeps asset outputs on pay-to-public-key-hash scripts: consensus refuses any other script with
+// bad-txns-op-rvn-asset-not-in-right-script-location. A script (P2SH) destination used to get as far as the wallet,
+// which did not recognise the asset output there and failed with the misleading "Transaction amount too small".
+// Check every address that will receive an asset output before building anything.
+static bool CheckAssetDestination(const std::string& address, std::pair<int, std::string>& error)
+{
+    const CTxDestination dest = DecodeDestination(address);
+    if (!IsValidDestination(dest)) {
+        error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + address);
+        return false;
+    }
+    if (!boost::get<CKeyID>(&dest)) {
+        error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY,
+                std::string("Assets can only be sent to pay-to-public-key-hash addresses, not to script addresses: ") + address);
+        return false;
+    }
+    return true;
+}
+
 bool CreateAssetTransaction(CWallet* pwallet, CCoinControl& coinControl, const std::vector<CNewAsset> assets, const std::string& address, std::pair<int, std::string>& error, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRequired, std::string* verifier_string, const std::string* protocolXAccount, const std::vector<unsigned char>* xclaimProof)
 {
     const bool fProtocolRoot = protocolXAccount && !protocolXAccount->empty();
@@ -3939,13 +3958,15 @@ bool CreateAssetTransaction(CWallet* pwallet, CCoinControl& coinControl, const s
         }
     }
 
+    // the new asset and its owner token go to address
+    if (!address.empty() && !CheckAssetDestination(address, error))
+        return false;
+
     if (!fProtocolRoot) {
         if (!change_address.empty()) {
-            CTxDestination destination = DecodeDestination(change_address);
-            if (!IsValidDestination(destination)) {
-                error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + change_address);
+            // a sub-asset's or unique's parent owner token comes back to the change address
+            if (!CheckAssetDestination(change_address, error))
                 return false;
-            }
         } else {
             // no coin control: send change to newly generated address
             CKeyID keyID;
@@ -4147,18 +4168,14 @@ bool CreateReissueAssetTransaction(CWallet* pwallet, CCoinControl& coinControl, 
     IsAssetNameValid(asset_name, asset_type);
 
     // Check that validitity of the address
-    if (!IsValidDestinationString(address)) {
-        error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + address);
+    if (!CheckAssetDestination(address, error))
         return false;
-    }
 
     // Build the change address
     if (!change_address.empty()) {
-        CTxDestination destination = DecodeDestination(change_address);
-        if (!IsValidDestination(destination)) {
-            error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + change_address);
+        // the owner token comes back to the change address
+        if (!CheckAssetDestination(change_address, error))
             return false;
-        }
     } else {
         CKeyID keyID;
         std::string strFailReason;
@@ -4337,6 +4354,10 @@ bool CreateTransferAssetTransaction(CWallet* pwallet, const CCoinControl& coinCo
         return false;
     }
 
+    // the asset change goes to the dedicated asset change address when one is given
+    if (IsValidDestination(coinControl.assetDestChange) && !CheckAssetDestination(EncodeDestination(coinControl.assetDestChange), error))
+        return false;
+
     // Loop through all transfers and create scriptpubkeys for them
     for (auto transfer : vTransfers) {
         std::string address = transfer.second;
@@ -4345,10 +4366,8 @@ bool CreateTransferAssetTransaction(CWallet* pwallet, const CCoinControl& coinCo
         CAmount nAmount = transfer.first.nAmount;
         int64_t expireTime = transfer.first.nExpireTime;
 
-        if (!IsValidDestinationString(address)) {
-            error = std::make_pair(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + address);
+        if (!CheckAssetDestination(address, error))
             return false;
-        }
         auto currentActiveAssetCache = GetCurrentAssetCache();
         if (!currentActiveAssetCache) {
             error = std::make_pair(RPC_DATABASE_ERROR, std::string("passets isn't initialized"));
