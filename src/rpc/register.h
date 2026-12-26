@@ -20,6 +20,8 @@ void RegisterMiscRPCCommands(CRPCTable &tableRPC);
 void RegisterMiningRPCCommands(CRPCTable &tableRPC);
 /** Register raw transaction RPC commands */
 void RegisterRawTransactionRPCCommands(CRPCTable &tableRPC);
+/** Register partially signed transaction RPC commands */
+void RegisterPSBTRPCCommands(CRPCTable &tableRPC);
 /** Register asset RPC commands */
 void RegisterAssetRPCCommands(CRPCTable &tableRPC);
 /** Register message RPC commands */
@@ -30,6 +32,8 @@ void RegisterRewardsRPCCommands(CRPCTable &tableRPC);
 void RegisterLotteryRPCCommands(CRPCTable &tableRPC);
 /** Register asset marketplace RPC commands */
 void RegisterMarketRPCCommands(CRPCTable &tableRPC);
+/** Register trade offer and HTLC RPC commands that need no wallet */
+void RegisterOfferRPCCommands(CRPCTable &tableRPC);
 
 static inline void RegisterAllCoreRPCCommands(CRPCTable &t)
 {
@@ -38,11 +42,13 @@ static inline void RegisterAllCoreRPCCommands(CRPCTable &t)
     RegisterMiscRPCCommands(t);
     RegisterMiningRPCCommands(t);
     RegisterRawTransactionRPCCommands(t);
+    RegisterPSBTRPCCommands(t);
     RegisterAssetRPCCommands(t);
     RegisterMessageRPCCommands(t);
     RegisterRewardsRPCCommands(t);
     RegisterLotteryRPCCommands(t);
     RegisterMarketRPCCommands(t);
+    RegisterOfferRPCCommands(t);
 }
 
 #endif
