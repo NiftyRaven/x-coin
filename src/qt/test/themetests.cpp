@@ -15,6 +15,7 @@
 #include <qrencode.h>
 #endif
 
+#include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QDir>
@@ -27,6 +28,9 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -521,6 +525,85 @@ void ThemeTests::styleChrome()
     combo.addItem(QStringLiteral("asset"));
     combo.setStyleSheet(spacedCss);
     QCOMPARE(combo.styleSheet(), spacedCss);
+}
+
+// A plain QCheckBox, with the application style sheet (older wallet forms)
+// and as QCheckBox#xcheck with the page style sheet, must show a tick when
+// checked on every theme: the checked indicator has a filled box that
+// stands out from the theme background, with background-coloured tick
+// pixels inside it, and it differs from the unchecked indicator.
+void ThemeTests::checkBoxTickShows()
+{
+    ThemeGuard guard;
+    Q_INIT_RESOURCE(raven);
+    const QString shots = QString::fromLocal8Bit(qgetenv("ASSET_SCREENSHOTS"));
+    const int cell = 300;
+    const int rowHeight = 44;
+    QImage sheet(cell * 4, rowHeight * XThemeCount(), QImage::Format_ARGB32_Premultiplied);
+    sheet.fill(Qt::gray);
+    QStringList problems;
+    for (int i = 0; i < XThemeCount(); ++i) {
+        XThemeUse(XThemeIdAt(i));
+        const QColor bg = XThemeColor("bg");
+        const QString css[] = {XAppStyleSheet(), XPageStyleSheet()};
+        for (int page = 0; page < 2; ++page) {
+            QImage grabbed[2];
+            QRect indicator;
+            for (int checked = 0; checked < 2; ++checked) {
+                QWidget host;
+                host.setAttribute(Qt::WA_DontShowOnScreen, true);
+                host.setStyleSheet((page ? css[1] : css[0]) + QStringLiteral(" QWidget#host { background: %1; }").arg(bg.name()));
+                host.setObjectName(QStringLiteral("host"));
+                QCheckBox* box = new QCheckBox(QStringLiteral("Subtract fee from amount"), &host);
+                if (page)
+                    box->setObjectName(QStringLiteral("xcheck"));
+                box->setChecked(checked == 1);
+                host.resize(cell, rowHeight);
+                box->setGeometry(10, 8, cell - 20, rowHeight - 16);
+                host.show();
+                host.ensurePolished();
+                box->ensurePolished();
+                QStyleOptionButton option;
+                option.initFrom(box);
+                indicator = box->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, box).translated(box->pos());
+                grabbed[checked] = host.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+                QPainter painter(&sheet);
+                painter.drawImage(QPoint((page * 2 + checked) * cell, i * rowHeight), grabbed[checked]);
+            }
+            const QString where = XThemeId() + (page ? QStringLiteral(" page xcheck") : QStringLiteral(" app"));
+            if (indicator.width() < 8 || indicator.height() < 8) {
+                problems << where + QStringLiteral(": no indicator rect");
+                continue;
+            }
+            // Inside the border: the checked box is filled with a colour that
+            // stands out from the background, apart from the tick, which shows
+            // the background.
+            const QRect inner = indicator.adjusted(3, 3, -3, -3);
+            int fillOn = 0, fillOff = 0, tick = 0;
+            for (int y = inner.top(); y <= inner.bottom(); ++y) {
+                for (int x = inner.left(); x <= inner.right(); ++x) {
+                    const double on = Contrast(QColor::fromRgb(grabbed[1].pixel(x, y)), bg);
+                    const double off = Contrast(QColor::fromRgb(grabbed[0].pixel(x, y)), bg);
+                    if (on >= 3.0)
+                        ++fillOn;
+                    if (off >= 3.0)
+                        ++fillOff;
+                    if (on < 1.5)
+                        ++tick;
+                }
+            }
+            const int area = inner.width() * inner.height();
+            if (fillOn - fillOff < area / 3 || tick < 4 || tick > area / 2)
+                problems << QStringLiteral("%1: filled %2 of %3 (unchecked %4), tick %5")
+                                .arg(where).arg(fillOn).arg(area).arg(fillOff).arg(tick);
+        }
+    }
+    if (!shots.isEmpty()) {
+        QDir().mkpath(shots);
+        sheet.scaled(sheet.size() * 2, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+            .save(shots + QStringLiteral("/theme-checkbox-ticks.png"));
+    }
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
 }
 
 #ifdef USE_QRCODE

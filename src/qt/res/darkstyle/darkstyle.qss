@@ -275,10 +275,10 @@ QRadioButton::indicator:checked {
   border-color: @strong@;
 }
 QCheckBox::indicator:unchecked {
-  image: url(:/darkstyle/checkbox-unchecked);
+  image: url("@boxOff@");
 }
 QCheckBox::indicator:checked {
-  image: url(:/darkstyle/checkbox-checked);
+  image: url("@boxOn@");
 }
 QGroupBox {
   border: 1px solid @borderSoft@;

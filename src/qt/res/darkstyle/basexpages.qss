@@ -22,7 +22,7 @@ QLabel, QCheckBox, QRadioButton { background: transparent; }
 QCheckBox#xcheck { color: #a1a1aa; font-size: 13px; spacing: 8px; background: transparent; }
 QCheckBox#xcheck:hover { color: #ffffff; }
 QCheckBox#xcheck::indicator { width: 16px; height: 16px; border: 1px solid #52525b; background: #000000; }
-QCheckBox#xcheck::indicator:checked { image: url(:/darkstyle/checkbox-checked); border-color: #ffffff; }
+QCheckBox#xcheck::indicator:checked { image: url("@boxOn@"); border-color: #ffffff; }
 QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QAbstractSpinBox { background: #0a0a0a; color: #ffffff; border: 1px solid #3f3f46; padding: 10px 12px; min-height: 22px; selection-background-color: #ffffff; selection-color: #000000; }
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QAbstractSpinBox:focus { border-color: @fieldFocus@; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; border: none; width: 22px; background: transparent; }

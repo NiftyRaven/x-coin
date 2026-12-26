@@ -389,6 +389,10 @@ RES_ICONS = \
   qt/res/darkstyle/icon_branch_more.png \
   qt/res/darkstyle/icon_branch_open.png \
   qt/res/darkstyle/icon_vline.png \
+  qt/res/darkstyle/base.qss \
+  qt/res/darkstyle/basexpages.qss \
+  qt/res/darkstyle/darkstyle.qss \
+  qt/res/darkstyle/xpages.qss \
   qt/res/darkstyle/icon_checkbox_checked.png \
   qt/res/darkstyle/icon_checkbox_indeterminate.png \
   qt/res/darkstyle/icon_checkbox_unchecked.png \
