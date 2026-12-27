@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 1
@@ -111,7 +111,7 @@ jobs:
           ! tar -xOf dist/X-Coin-1.0.35-Linux-x86_64.tar.gz xcoin-1.0.35-linux-x86_64/xcoin.conf | grep -E '^txindex=1$'
 
       - name: Upload Linux package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: X-Coin-1.0.35-Linux-x86_64
           path: dist/X-Coin-1.0.35-Linux-x86_64.tar.gz
@@ -122,7 +122,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 1
@@ -137,7 +137,7 @@ jobs:
           sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
 
       - name: Restore depends cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             depends/built
@@ -199,7 +199,7 @@ jobs:
 
       - name: Save depends cache
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             depends/built
@@ -269,7 +269,7 @@ jobs:
           ! unzip -p dist/X-Coin-1.0.35-Windows.zip xcoin-1.0.35-win-x86_64/xcoin.conf | grep -E '^txindex=1$'
 
       - name: Upload Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: X-Coin-1.0.35-Windows
           path: dist/X-Coin-1.0.35-Windows.zip
@@ -303,7 +303,7 @@ jobs:
 
       - name: Download Windows package
         if: steps.cfg.outputs.enabled == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: X-Coin-1.0.35-Windows
           path: dist
@@ -315,7 +315,7 @@ jobs:
 
       - name: Sign programs
         if: steps.cfg.outputs.enabled == 'true'
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -359,7 +359,7 @@ jobs:
 
       - name: Replace Windows package with the signed zip
         if: steps.cfg.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: X-Coin-1.0.35-Windows
           path: dist/X-Coin-1.0.35-Windows.zip
@@ -373,14 +373,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.inputs.ref || github.sha }}
           fetch-depth: 1
           sparse-checkout: contrib/xcoin
 
       - name: Download packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: X-Coin-1.0.35-*
           path: dist
@@ -395,7 +395,7 @@ jobs:
           grep -q '/bin/xcoin-qt$' dist/SHA256SUMS
 
       - name: Upload SHA256SUMS
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: X-Coin-1.0.35-SHA256SUMS
           path: dist/SHA256SUMS
@@ -410,7 +410,7 @@ jobs:
       contents: write
     steps:
       - name: Download release files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: X-Coin-1.0.35-*
           path: dist
@@ -455,6 +455,7 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TARGET: ${{ github.event.inputs.ref || github.sha }}
         run: |
           if gh release view v1.0.35 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release v1.0.35 already exists" >&2
@@ -462,7 +463,7 @@ jobs:
           fi
           gh release create v1.0.35 \
             --repo "$GITHUB_REPOSITORY" \
-            --target "${{ github.event.inputs.ref || github.sha }}" \
+            --target "$RELEASE_TARGET" \
             --title "X Coin 1.0.35 Heavy — Windows and Linux" \
             --notes-file notes.md \
             dist/X-Coin-1.0.35-Windows.zip \

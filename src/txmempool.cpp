@@ -19,6 +19,7 @@
 #include "utilmoneystr.h"
 #include "utiltime.h"
 #include "hash.h"
+#include "assets/xaccount.h"
 
 CTxMemPoolEntry::CTxMemPoolEntry(const CTransactionRef& _tx, const CAmount& _nFee,
                                  int64_t _nTime, unsigned int _entryHeight,
@@ -1119,7 +1120,7 @@ void CTxMemPool::check(const CCoinsViewCache *pcoins) const
                     parentSizes += it2->GetTxSize();
                     parentSigOpCost += it2->GetSigOpCost();
                 }
-            } else {
+            } else if (!IsXAccountDummyPrevout(txin.prevout)) {
                 assert(pcoins->HaveCoin(txin.prevout));
             }
             // Check whether its inputs are marked in mapNextTx.

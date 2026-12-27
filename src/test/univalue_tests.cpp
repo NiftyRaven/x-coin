@@ -203,6 +203,16 @@ BOOST_FIXTURE_TEST_SUITE(univalue_tests, BasicTestingSetup)
         BOOST_CHECK_EQUAL(arr[3].getValStr(), "boing");
         BOOST_CHECK_EQUAL(arr[4].getValStr(), "going");
 
+        BOOST_CHECK(arr.push_back(true));
+        BOOST_CHECK(arr[5].isBool());
+        BOOST_CHECK(arr[5].isTrue());
+        BOOST_CHECK_EQUAL(arr[5].write(), "true");
+        BOOST_CHECK(arr.push_back(false));
+        BOOST_CHECK(arr[6].isBool());
+        BOOST_CHECK(arr[6].isFalse());
+        BOOST_CHECK(!arr[6].isTrue());
+        BOOST_CHECK_EQUAL(arr[6].write(), "false");
+
         BOOST_CHECK_EQUAL(arr[999].getValStr(), "");
 
         arr.clear();
@@ -262,6 +272,16 @@ BOOST_FIXTURE_TEST_SUITE(univalue_tests, BasicTestingSetup)
         BOOST_CHECK_EQUAL(obj["cat2"].getValStr(), "12345");
 
         BOOST_CHECK_EQUAL(obj["nyuknyuknyuk"].getValStr(), "");
+
+        BOOST_CHECK(obj.pushKV("mine", true));
+        BOOST_CHECK(obj["mine"].isBool());
+        BOOST_CHECK(obj["mine"].isTrue());
+        BOOST_CHECK_EQUAL(obj["mine"].write(), "true");
+        BOOST_CHECK(obj.pushKV("reissuable", false));
+        BOOST_CHECK(obj["reissuable"].isBool());
+        BOOST_CHECK(obj["reissuable"].isFalse());
+        BOOST_CHECK(!obj["reissuable"].isTrue());
+        BOOST_CHECK_EQUAL(obj["reissuable"].write(), "false");
 
         BOOST_CHECK(obj.exists("age"));
         BOOST_CHECK(obj.exists("first"));
@@ -341,6 +361,21 @@ BOOST_FIXTURE_TEST_SUITE(univalue_tests, BasicTestingSetup)
         BOOST_CHECK(!v.read("[]{}"));
         BOOST_CHECK(!v.read("{}[]"));
         BOOST_CHECK(!v.read("{} 42"));
+    }
+
+    BOOST_AUTO_TEST_CASE(univalue_bool_push_test)
+    {
+        UniValue obj(UniValue::VOBJ);
+        BOOST_CHECK(obj.pushKV("mine", true));
+        BOOST_CHECK(obj["mine"].isBool());
+        BOOST_CHECK(obj["mine"].isTrue());
+        BOOST_CHECK_EQUAL(obj.write(), "{\"mine\":true}");
+
+        UniValue arr(UniValue::VARR);
+        BOOST_CHECK(arr.push_back(true));
+        BOOST_CHECK(arr[0].isBool());
+        BOOST_CHECK(arr[0].isTrue());
+        BOOST_CHECK_EQUAL(arr.write(), "[true]");
     }
 
 BOOST_AUTO_TEST_SUITE_END()

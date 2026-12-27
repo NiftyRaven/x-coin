@@ -3873,6 +3873,9 @@ bool RecoverRejectedOpenLotteryBlocks()
             continue;
         if (!(pindex->nStatus & BLOCK_FAILED_VALID))
             continue;
+        // Already fully validated once: keep an operator invalidateblock across restart.
+        if ((pindex->nStatus & BLOCK_VALID_MASK) >= BLOCK_VALID_SCRIPTS)
+            continue;
         if (!oldest || pindex->nHeight < oldest->nHeight)
             oldest = pindex;
     }
@@ -3893,6 +3896,15 @@ bool RecoverRejectedOpenLotteryBlocks()
     if (!nowOk)
         return false;
     ResetBlockFailureFlags(oldest);
+    for (BlockMap::iterator it = mapBlockIndex.begin(); it != mapBlockIndex.end(); ++it) {
+        CBlockIndex* pindex = it->second;
+        if (!pindex || pindex == oldest)
+            continue;
+        if (pindex->GetAncestor(oldest->nHeight) == oldest && (pindex->nStatus & BLOCK_FAILED_CHILD)) {
+            pindex->nStatus &= ~BLOCK_FAILED_CHILD;
+            setDirtyBlockIndex.insert(pindex);
+        }
+    }
     lottery::NoteOpenLotteryRecovery();
     LogPrintf("lottery: cleared rejected-block marks from height %d\n", oldest->nHeight);
     return true;

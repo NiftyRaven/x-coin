@@ -37,8 +37,21 @@
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
 
-#ifndef WIN32
+#ifdef WIN32
+#include <wincrypt.h>
+#ifdef X509_NAME
+#undef X509_NAME
+#endif
+#ifdef X509_EXTENSIONS
+#undef X509_EXTENSIONS
+#endif
+#ifdef X509_CERT_PAIR
+#undef X509_CERT_PAIR
+#endif
+#else
 #include <poll.h>
 #endif
 
@@ -320,7 +333,6 @@ static std::map<uint8_t, CPubKey> g_xclaimProofPubs;
 static XClaimHttpPostFn g_xclaimHttpPost = nullptr;
 
 static const char* XCLAIM_URL_PRIMARY = "https://xferchain.net/api/x/claim-proof";
-static const char* XCLAIM_URL_FALLBACK = "http://172.191.195.221:38445/claim-proof";
 
 bool BuildXClaimProofPayload(uint8_t keyId, uint64_t userId, uint32_t expiry, const std::vector<unsigned char>& sig, std::vector<unsigned char>& out)
 {
@@ -697,7 +709,7 @@ std::vector<std::string> XClaimProofUrls()
         return out;
     }
     if (GetParams().NetworkIDString() == CBaseChainParams::MAIN)
-        return {XCLAIM_URL_PRIMARY, XCLAIM_URL_FALLBACK};
+        return {XCLAIM_URL_PRIMARY};
     return {};
 }
 
@@ -955,6 +967,66 @@ static bool ReadHttpBody(BIO* bio, int& httpStatus, std::string& body, std::stri
     return true;
 }
 
+static std::string AsciiLowerHost(std::string host)
+{
+    if (host.size() >= 2 && host.front() == '[' && host.back() == ']')
+        host = host.substr(1, host.size() - 2);
+    for (char& c : host)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return host;
+}
+
+static bool IsLoopbackHost(const std::string& host)
+{
+    const std::string h = AsciiLowerHost(host);
+    return h == "localhost" || h == "127.0.0.1" || h == "::1";
+}
+
+static bool HostLooksLikeIp(const std::string& host)
+{
+    if (host.find(':') != std::string::npos)
+        return true;
+    int dots = 0;
+    if (host.empty())
+        return false;
+    for (unsigned char c : host) {
+        if (c == '.')
+            ++dots;
+        else if (!std::isdigit(c))
+            return false;
+    }
+    return dots == 3;
+}
+
+static std::string HostPortTarget(const std::string& host, const std::string& port)
+{
+    if (host.find(':') != std::string::npos)
+        return "[" + host + "]:" + port;
+    return host + ":" + port;
+}
+
+#ifdef WIN32
+static void LoadWindowsRootCerts(SSL_CTX* ctx)
+{
+    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+    if (!store)
+        return;
+    HCERTSTORE hStore = CertOpenSystemStoreA(0, "ROOT");
+    if (!hStore)
+        return;
+    PCCERT_CONTEXT pContext = nullptr;
+    while ((pContext = CertEnumCertificatesInStore(hStore, pContext)) != nullptr) {
+        const unsigned char* encoded = pContext->pbCertEncoded;
+        X509* cert = d2i_X509(nullptr, &encoded, (long)pContext->cbCertEncoded);
+        if (!cert)
+            continue;
+        X509_STORE_add_cert(store, cert);
+        X509_free(cert);
+    }
+    CertCloseStore(hStore, 0);
+}
+#endif
+
 static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bearer, const std::string& jsonBody, int& httpStatus, std::string& response, std::string& err)
 {
     httpStatus = 0;
@@ -987,13 +1059,33 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
         return false;
     }
     std::string host = hostport;
-    const size_t colon = hostport.rfind(':');
-    if (colon != std::string::npos && hostport.find(':') == colon) {
-        host = hostport.substr(0, colon);
-        port = hostport.substr(colon + 1);
+    if (!hostport.empty() && hostport.front() == '[') {
+        const size_t rb = hostport.find(']');
+        if (rb == std::string::npos || rb < 2) {
+            err = "bad proof url";
+            return false;
+        }
+        host = hostport.substr(1, rb - 1);
+        if (rb + 1 < hostport.size()) {
+            if (hostport[rb + 1] != ':' || rb + 2 >= hostport.size()) {
+                err = "bad proof url";
+                return false;
+            }
+            port = hostport.substr(rb + 2);
+        }
+    } else {
+        const size_t colon = hostport.rfind(':');
+        if (colon != std::string::npos && hostport.find(':') == colon) {
+            host = hostport.substr(0, colon);
+            port = hostport.substr(colon + 1);
+        }
     }
     if (host.empty() || port.empty() || path.empty() || path[0] != '/') {
         err = "bad proof url";
+        return false;
+    }
+    if (!bearer.empty() && !tls && !IsLoopbackHost(host)) {
+        err = "bearer requires https";
         return false;
     }
 
@@ -1007,7 +1099,11 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
             return false;
         }
         SSL_CTX_set_timeout(ctx, 8);
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
         SSL_CTX_set_default_verify_paths(ctx);
+#ifdef WIN32
+        LoadWindowsRootCerts(ctx);
+#endif
         bio = BIO_new_ssl_connect(ctx);
         if (!bio) {
             SSL_CTX_free(ctx);
@@ -1016,11 +1112,29 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
         }
         SSL* ssl = nullptr;
         BIO_get_ssl(bio, &ssl);
-        if (ssl)
-            SSL_set_tlsext_host_name(ssl, host.c_str());
-        BIO_set_conn_hostname(bio, (host + ":" + port).c_str());
+        if (!ssl) {
+            BIO_free_all(bio);
+            SSL_CTX_free(ctx);
+            err = "ssl";
+            return false;
+        }
+        SSL_set_tlsext_host_name(ssl, host.c_str());
+        if (HostLooksLikeIp(host)) {
+            if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host.c_str()) != 1) {
+                BIO_free_all(bio);
+                SSL_CTX_free(ctx);
+                err = "ssl host";
+                return false;
+            }
+        } else if (SSL_set1_host(ssl, host.c_str()) != 1) {
+            BIO_free_all(bio);
+            SSL_CTX_free(ctx);
+            err = "ssl host";
+            return false;
+        }
+        BIO_set_conn_hostname(bio, HostPortTarget(host, port).c_str());
     } else {
-        bio = BIO_new_connect((host + ":" + port).c_str());
+        bio = BIO_new_connect(HostPortTarget(host, port).c_str());
         if (!bio) {
             err = "connect bio";
             return false;
@@ -1032,7 +1146,18 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
             SSL_CTX_free(ctx);
         return false;
     }
-    std::string req = "POST " + path + " HTTP/1.0\r\nHost: " + host + "\r\n";
+    if (tls) {
+        SSL* ssl = nullptr;
+        BIO_get_ssl(bio, &ssl);
+        if (!ssl || SSL_get_verify_result(ssl) != X509_V_OK) {
+            err = "ssl verify";
+            BIO_free_all(bio);
+            SSL_CTX_free(ctx);
+            return false;
+        }
+    }
+    const std::string hostHeader = host.find(':') != std::string::npos ? "[" + host + "]" : host;
+    std::string req = "POST " + path + " HTTP/1.0\r\nHost: " + hostHeader + "\r\n";
     if (!bearer.empty())
         req += "Authorization: Bearer " + bearer + "\r\n";
     req += "User-Agent: xcoin-xclaim/1.0\r\nContent-Type: application/json\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: " + std::to_string(jsonBody.size()) + "\r\n\r\n" + jsonBody;

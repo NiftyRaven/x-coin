@@ -492,9 +492,10 @@ bool InvalidateBlock(CValidationState& state, const CChainParams& chainparams, C
 bool ResetBlockFailureFlags(CBlockIndex *pindex);
 
 /**
- * Clear BLOCK_FAILED_VALID from the lowest block at or after open-lottery
- * activation, and its descendants. Real failures fail again on the next connect.
- * Returns true when it cleared at least one block.
+ * Clear BLOCK_FAILED_VALID from the lowest never-fully-validated block at or
+ * after open-lottery activation, and BLOCK_FAILED_CHILD on its descendants.
+ * Blocks that already reached full validation are left alone. Real failures
+ * fail again on the next connect. Returns true when it cleared at least one block.
  */
 bool RecoverRejectedOpenLotteryBlocks();
 

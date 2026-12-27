@@ -36,6 +36,10 @@
 #include <thread>
 #include <utility>
 
+#ifndef WIN32
+#include <sys/stat.h>
+#endif
+
 #ifdef ENABLE_WALLET
 #include "wallet/wallet.h"
 extern std::vector<CWalletRef> vpwallets;
@@ -1910,12 +1914,20 @@ size_t CountAttestedActive(int64_t now)
     return n;
 }
 
+static void RestrictLotteryKeyFile(const fs::path& path)
+{
+#ifndef WIN32
+    chmod(path.string().c_str(), S_IRUSR | S_IWUSR);
+#endif
+}
+
 CScript LoadOrCreateLocalScript()
 {
     const fs::path keyPath = GetDataDir() / "lottery-payout.key";
     const fs::path scriptPath = GetDataDir() / "lottery-payout.dat";
     CKey key;
     if (fs::exists(keyPath)) {
+        RestrictLotteryKeyFile(keyPath);
         FILE* f = fsbridge::fopen(keyPath, "rb");
         if (f) {
             unsigned char raw[32];
@@ -1931,6 +1943,7 @@ CScript LoadOrCreateLocalScript()
         if (f) {
             fwrite(key.begin(), 1, key.size(), f);
             fclose(f);
+            RestrictLotteryKeyFile(keyPath);
         }
     }
     g_localPayoutKey = key;
