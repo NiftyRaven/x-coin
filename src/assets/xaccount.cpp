@@ -37,9 +37,21 @@
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
 #include <openssl/x509_vfy.h>
 
-#ifndef WIN32
+#ifdef WIN32
+#include <wincrypt.h>
+#ifdef X509_NAME
+#undef X509_NAME
+#endif
+#ifdef X509_EXTENSIONS
+#undef X509_EXTENSIONS
+#endif
+#ifdef X509_CERT_PAIR
+#undef X509_CERT_PAIR
+#endif
+#else
 #include <poll.h>
 #endif
 
@@ -993,6 +1005,28 @@ static std::string HostPortTarget(const std::string& host, const std::string& po
     return host + ":" + port;
 }
 
+#ifdef WIN32
+static void LoadWindowsRootCerts(SSL_CTX* ctx)
+{
+    X509_STORE* store = SSL_CTX_get_cert_store(ctx);
+    if (!store)
+        return;
+    HCERTSTORE hStore = CertOpenSystemStoreA(0, "ROOT");
+    if (!hStore)
+        return;
+    PCCERT_CONTEXT pContext = nullptr;
+    while ((pContext = CertEnumCertificatesInStore(hStore, pContext)) != nullptr) {
+        const unsigned char* encoded = pContext->pbCertEncoded;
+        X509* cert = d2i_X509(nullptr, &encoded, (long)pContext->cbCertEncoded);
+        if (!cert)
+            continue;
+        X509_STORE_add_cert(store, cert);
+        X509_free(cert);
+    }
+    CertCloseStore(hStore, 0);
+}
+#endif
+
 static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bearer, const std::string& jsonBody, int& httpStatus, std::string& response, std::string& err)
 {
     httpStatus = 0;
@@ -1067,6 +1101,9 @@ static bool DefaultXClaimHttpPost(const std::string& url, const std::string& bea
         SSL_CTX_set_timeout(ctx, 8);
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
         SSL_CTX_set_default_verify_paths(ctx);
+#ifdef WIN32
+        LoadWindowsRootCerts(ctx);
+#endif
         bio = BIO_new_ssl_connect(ctx);
         if (!bio) {
             SSL_CTX_free(ctx);
