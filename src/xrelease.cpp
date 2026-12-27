@@ -348,14 +348,14 @@ std::string DefaultFeedUrl()
 std::string FeedUrl()
 {
     const std::string u = TrimCopy(gArgs.GetArg("-xreleaseurl", ""));
-    if (!u.empty())
+    if (!u.empty() && u.compare(0, 8, "https://") == 0)
         return u;
     return DefaultFeedUrl();
 }
 
 bool CheckEnabled()
 {
-    return !gArgs.GetBoolArg("-nocheckupdates", false);
+    return gArgs.GetBoolArg("-checkupdates", true);
 }
 
 void SetCachedNewer(const Release& r)
@@ -400,6 +400,72 @@ std::string LastFetchError()
     return g_fetchErr;
 }
 
+static int HexNibble(unsigned char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static std::string PercentDecodeOnce(const std::string& in)
+{
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+            const int hi = HexNibble(static_cast<unsigned char>(in[i + 1]));
+            const int lo = HexNibble(static_cast<unsigned char>(in[i + 2]));
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
+static bool PathHasDotSegment(const std::string& url)
+{
+    const size_t scheme = url.find("://");
+    if (scheme == std::string::npos)
+        return true;
+    const size_t pathStart = url.find('/', scheme + 3);
+    if (pathStart == std::string::npos)
+        return false;
+    std::string path = url.substr(pathStart);
+    const size_t cut = path.find_first_of("?#");
+    if (cut != std::string::npos)
+        path = path.substr(0, cut);
+
+    size_t i = 0;
+    while (i < path.size()) {
+        if (path[i] == '/') {
+            ++i;
+            continue;
+        }
+        size_t j = path.find('/', i);
+        if (j == std::string::npos)
+            j = path.size();
+        std::string seg = path.substr(i, j - i);
+        for (int n = 0; n < 3; ++n) {
+            const std::string decoded = PercentDecodeOnce(seg);
+            if (decoded == seg)
+                break;
+            seg = decoded;
+        }
+        if (seg == "." || seg == ".." || seg.find('/') != std::string::npos || seg.find('\\') != std::string::npos)
+            return true;
+        i = j;
+    }
+    return false;
+}
+
 bool IsSafeDownloadUrl(const std::string& url)
 {
     const std::string u = TrimCopy(url);
@@ -410,6 +476,8 @@ bool IsSafeDownloadUrl(const std::string& url)
         if (c <= 32 || c == '\\' || c == '"' || c == '\'' )
             return false;
     }
+    if (PathHasDotSegment(u))
+        return false;
     return true;
 }
 

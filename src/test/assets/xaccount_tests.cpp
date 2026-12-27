@@ -4,6 +4,7 @@
 
 #include <assets/assets.h>
 #include <assets/xaccount.h>
+#include <chainparams.h>
 #include <key.h>
 #include <lottery.h>
 #include <policy/policy.h>
@@ -466,6 +467,18 @@ BOOST_AUTO_TEST_CASE(xclaim_proof_policy)
     gArgs.ForceSetArg("-xclaimproofurls", std::string("https://xferchain.net/api/x/claim-proof,http://127.0.0.1:9/claim-proof"));
     BOOST_CHECK_EQUAL(XClaimProofUrls().size(), 2u);
     gArgs.ForceSetArg("-xclaimproofurls", "");
+
+    {
+        const char* none[] = {"test_raven"};
+        gArgs.ParseParameters(1, none);
+        SelectParams(CBaseChainParams::MAIN);
+        const std::vector<std::string> urls = XClaimProofUrls();
+        BOOST_CHECK_EQUAL(urls.size(), 1u);
+        BOOST_REQUIRE(!urls.empty());
+        BOOST_CHECK_EQUAL(urls[0].compare(0, 8, "https://"), 0);
+        SelectParams(CBaseChainParams::REGTEST);
+        BOOST_CHECK(XClaimProofUrls().empty());
+    }
 
     SetXClaimProofPubsForTest(saved);
 }

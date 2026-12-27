@@ -829,21 +829,65 @@ BOOST_AUTO_TEST_CASE(rejected_open_lottery_block_is_reconsidered)
         Submit(params, NextBlock(params, script), onTip);
         BOOST_REQUIRE(onTip);
     }
+    uint256 parent;
     uint256 tip;
     {
         LOCK(cs_main);
-        tip = chainActive.Tip()->GetBlockHash();
+        parent = chainActive.Tip()->GetBlockHash();
+    }
+    bool onTip = false;
+    BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+    tip = Submit(params, NextBlock(params, script), onTip);
+    BOOST_REQUIRE(onTip);
+    {
+        LOCK(cs_main);
         CValidationState state;
-        BOOST_CHECK(InvalidateBlock(state, params, chainActive.Tip()));
-        BOOST_CHECK(chainActive.Tip()->GetBlockHash() != tip);
+        BOOST_CHECK(InvalidateBlock(state, params, mapBlockIndex[parent]));
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() != parent);
+        // Simulate a first-connect rejection: never reached full validation.
+        mapBlockIndex[parent]->nStatus = (mapBlockIndex[parent]->nStatus & ~BLOCK_VALID_MASK) | BLOCK_VALID_CHAIN;
+        BOOST_CHECK(mapBlockIndex[tip]->nStatus & BLOCK_FAILED_CHILD);
     }
     BOOST_CHECK(RecoverRejectedOpenLotteryBlocks());
     CValidationState state;
     ActivateBestChain(state, params);
     LOCK(cs_main);
     BOOST_CHECK(chainActive.Tip()->GetBlockHash() == tip);
-    BOOST_CHECK((chainActive.Tip()->nStatus & BLOCK_FAILED_VALID) == 0);
+    BOOST_CHECK((mapBlockIndex[parent]->nStatus & BLOCK_FAILED_VALID) == 0);
+    BOOST_CHECK((mapBlockIndex[tip]->nStatus & BLOCK_FAILED_CHILD) == 0);
     BOOST_CHECK(lottery::ConsumeOpenLotteryBanClear());
+}
+
+BOOST_AUTO_TEST_CASE(invalidateblock_is_kept_across_lottery_recovery)
+{
+    const CChainParams& params = GetParams();
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript script = PayoutScript(key);
+    while (chainActive.Height() < params.GetConsensus().nOpenLotteryActivationHeight) {
+        BOOST_REQUIRE(lottery::GetRegistry().Heartbeat(script, GetTime(), "alice", 0, true));
+        bool onTip = false;
+        Submit(params, NextBlock(params, script), onTip);
+        BOOST_REQUIRE(onTip);
+    }
+    uint256 tip;
+    uint256 parent;
+    {
+        LOCK(cs_main);
+        tip = chainActive.Tip()->GetBlockHash();
+        parent = chainActive.Tip()->pprev->GetBlockHash();
+        CValidationState state;
+        BOOST_CHECK(InvalidateBlock(state, params, chainActive.Tip()));
+        BOOST_CHECK(chainActive.Tip()->GetBlockHash() == parent);
+        BOOST_CHECK(mapBlockIndex[tip]->nStatus & BLOCK_FAILED_VALID);
+        BOOST_CHECK((mapBlockIndex[tip]->nStatus & BLOCK_VALID_MASK) >= BLOCK_VALID_SCRIPTS);
+    }
+    BOOST_CHECK(!RecoverRejectedOpenLotteryBlocks());
+    CValidationState state;
+    ActivateBestChain(state, params);
+    LOCK(cs_main);
+    BOOST_CHECK(chainActive.Tip()->GetBlockHash() == parent);
+    BOOST_CHECK(mapBlockIndex[tip]->nStatus & BLOCK_FAILED_VALID);
 }
 
 BOOST_AUTO_TEST_CASE(replayed_stamp_does_not_promote_an_unverified_account)

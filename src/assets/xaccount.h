@@ -95,7 +95,7 @@ bool XClaimProofPubReady(std::string& err);
 void SetXClaimProofPubsForTest(const std::map<uint8_t, CPubKey>& pubs);
 /**
  * Signer URL list. Explicit -xclaimproofurls (including empty) wins.
- * Unset on mainnet defaults to the live site, then the seed standby port.
+ * Unset on mainnet defaults to the live HTTPS site.
  * Unset on regtest and testnet is empty, so local claims stay unproofed.
  */
 std::vector<std::string> XClaimProofUrls();

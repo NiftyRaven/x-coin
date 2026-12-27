@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <test/test_raven.h>
+#include <util.h>
 #include <xrelease.h>
 
 #include <boost/test/unit_test.hpp>
@@ -131,6 +132,35 @@ BOOST_AUTO_TEST_CASE(download_url_must_be_this_repo)
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://evil.example/payload"));
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("http://github.com/NiftyRaven/x-coin/releases"));
     BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/releases/tag/v1.0.12\nhttps://evil"));
+    BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/releases/../other"));
+    BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/./releases"));
+    BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/%2e%2e/releases"));
+    BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/%2E%2E/releases"));
+    BOOST_CHECK(!xrelease::IsSafeDownloadUrl("https://github.com/NiftyRaven/x-coin/%2e/releases"));
+}
+
+BOOST_AUTO_TEST_CASE(feed_url_requires_https)
+{
+    gArgs.ForceSetArg("-xreleaseurl", "http://example.com/releases.json");
+    BOOST_CHECK_EQUAL(xrelease::FeedUrl(), xrelease::DefaultFeedUrl());
+    gArgs.ForceSetArg("-xreleaseurl", "https://example.com/releases.json");
+    BOOST_CHECK_EQUAL(xrelease::FeedUrl(), "https://example.com/releases.json");
+    gArgs.ForceSetArg("-xreleaseurl", "");
+}
+
+BOOST_AUTO_TEST_CASE(nocheckupdates_disables_check)
+{
+    const char* off[] = {"test_raven", "-nocheckupdates"};
+    gArgs.ParseParameters(2, off);
+    BOOST_CHECK(!xrelease::CheckEnabled());
+
+    const char* on[] = {"test_raven", "-checkupdates"};
+    gArgs.ParseParameters(2, on);
+    BOOST_CHECK(xrelease::CheckEnabled());
+
+    const char* none[] = {"test_raven"};
+    gArgs.ParseParameters(1, none);
+    BOOST_CHECK(xrelease::CheckEnabled());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
