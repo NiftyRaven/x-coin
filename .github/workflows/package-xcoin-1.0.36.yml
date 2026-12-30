@@ -447,20 +447,13 @@ jobs:
           } > notes.md
           cat notes.md
 
-      - name: Create release
+      - name: Replace release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TARGET: ${{ github.event.inputs.ref || github.sha }}
         run: |
-          if gh release view v1.0.36 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release v1.0.36 already exists" >&2
-            exit 1
-          fi
-          gh release create v1.0.36 \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$RELEASE_TARGET" \
-            --title "X Coin 1.0.36 Heavy — Windows and Linux" \
-            --notes-file notes.md \
+          gh release upload v1.0.36 \
+            --repo "$GITHUB_REPOSITORY" --clobber \
             dist/X-Coin-1.0.36-Windows.zip \
             dist/X-Coin-1.0.36-Linux-x86_64.tar.gz \
             dist/SHA256SUMS
+          gh release edit v1.0.36 --repo "$GITHUB_REPOSITORY" --notes-file notes.md
