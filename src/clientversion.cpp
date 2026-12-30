@@ -6,7 +6,9 @@
 #include "clientversion.h"
 
 #include "tinyformat.h"
+#include "version.h"
 
+#include <cstdio>
 #include <string>
 
 /**
@@ -102,4 +104,26 @@ std::string FormatSubVersion(const std::string& name, int nClientVersion, const 
     }
     ss << "/";
     return ss.str();
+}
+
+bool PeerSupportsOpenLottery(int nVersion, const std::string& cleanSubVer)
+{
+    if (nVersion >= OPEN_LOTTERY_PROTO_VERSION)
+        return true;
+
+    const std::string prefix = "/" + CLIENT_NAME + ":";
+    const size_t start = cleanSubVer.find(prefix);
+    if (start == std::string::npos)
+        return false;
+
+    int major = 0;
+    int minor = 0;
+    int revision = 0;
+    if (sscanf(cleanSubVer.c_str() + start + prefix.size(), "%d.%d.%d", &major, &minor, &revision) != 3)
+        return false;
+    if (major != 1)
+        return major > 1;
+    if (minor != 0)
+        return minor > 0;
+    return revision >= 34;
 }

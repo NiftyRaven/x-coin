@@ -215,7 +215,7 @@ public:
                      "0x7c790cdb7a233c020cb71346082709a185eb6577643a327349112d425a712beb",
                      "0xbacf268e26e66e3c7c3ac634652bc7765c5f6d97c796fe1b288d16b9f0e4b0b5");
 
-        vSeeds.clear(); // no DNS seeds
+        vSeeds.emplace_back("seed.xferchain.net", false);
         vFixedSeeds = std::vector<SeedSpec6>(pnSeed6_main, pnSeed6_main + ARRAYLEN(pnSeed6_main));
 
         // X Coin base58: P2PKH 'X…', P2SH 'x…' (not Ravencoin R… / r…).

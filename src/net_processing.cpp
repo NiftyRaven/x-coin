@@ -10,6 +10,7 @@
 #include "arith_uint256.h"
 #include "blockencodings.h"
 #include "chainparams.h"
+#include "clientversion.h"
 #include "consensus/validation.h"
 #include "hash.h"
 #include "init.h"
@@ -37,6 +38,8 @@
 #include "xsession.h"
 #include "assets/xaccount.h"
 #include "validationinterface.h"
+
+#include <set>
 
 #if defined(NDEBUG)
 # error "X Coin cannot be compiled without assertions."
@@ -171,6 +174,10 @@ struct CNodeState {
     const std::string name;
     //! List of asynchronously-determined block rejections to notify this peer about.
     std::vector<CBlockReject> rejects;
+    //! Valid blocks this peer has rejected, used to stop repeated block requests.
+    std::set<uint256> rejectedValidBlocks;
+    //! Rejects of valid blocks, plus getdata for a block this peer already rejected.
+    int nValidBlockRejects{0};
     //! The best known block we know this peer has announced.
     const CBlockIndex* pindexBestKnownBlock{nullptr};
     //! The hash of the last unknown block this peer has announced.
@@ -744,8 +751,45 @@ void Misbehaving(NodeId pnode, int howmuch)
         LogPrintf("%s: %s peer=%d (%d -> %d)\n", __func__, state->name, pnode, state->nMisbehavior-howmuch, state->nMisbehavior);
 }
 
+/// Disconnect a peer after this many rejects of valid blocks, or getdata
+/// requests for a block that peer already rejected.
+static const int MAX_VALID_BLOCK_REJECTS = 3;
 
+static bool PeerCanFollowOpenLottery(CNode* pnode)
+{
+    std::string subver;
+    {
+        LOCK(pnode->cs_SubVer);
+        subver = pnode->cleanSubVer;
+    }
+    return PeerSupportsOpenLottery(pnode->nVersion, subver);
+}
 
+static void DisconnectIfOpenLotteryOutdated(CNode* pnode)
+{
+    if (pnode->nVersion == 0 || pnode->fDisconnect)
+        return;
+    if (!lottery::OpenLotteryRulesActive())
+        return;
+    if (PeerCanFollowOpenLottery(pnode))
+        return;
+    LogPrintf("peer=%d cannot follow open-lottery rules; disconnecting\n", pnode->GetId());
+    pnode->fDisconnect = true;
+}
+
+// Requires cs_main.
+static void NoteValidBlockReject(CNode* pnode)
+{
+    CNodeState* state = State(pnode->GetId());
+    if (state == nullptr)
+        return;
+    state->nValidBlockRejects++;
+    if (state->nValidBlockRejects >= MAX_VALID_BLOCK_REJECTS) {
+        LogPrintf("peer=%d rejected valid blocks; disconnecting\n", pnode->GetId());
+        Misbehaving(pnode->GetId(), 100);
+        pnode->fDisconnect = true;
+    }
+}
 
 
 
@@ -1077,6 +1121,15 @@ void static ProcessGetData(CNode* pfrom, const Consensus::Params& consensusParam
                 }
                 // Pruned nodes may have deleted the block, so check whether
                 // it's available before trying to send.
+                if (send && (mi->second->nStatus & BLOCK_HAVE_DATA))
+                {
+                    CNodeState* nodestate = State(pfrom->GetId());
+                    if (nodestate && nodestate->rejectedValidBlocks.count(inv.hash)) {
+                        NoteValidBlockReject(pfrom);
+                        if (pfrom->fDisconnect)
+                            send = false;
+                    }
+                }
                 if (send && (mi->second->nStatus & BLOCK_HAVE_DATA))
                 {
                     std::shared_ptr<const CBlock> pblock;
@@ -1597,25 +1650,37 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
 
     if (strCommand == NetMsgType::REJECT)
     {
-        if (LogAcceptCategory(BCLog::NET)) {
-            try {
-                std::string strMsg; unsigned char ccode; std::string strReason;
-                vRecv >> LIMITED_STRING(strMsg, CMessageHeader::COMMAND_SIZE) >> ccode >> LIMITED_STRING(strReason, MAX_REJECT_MESSAGE_LENGTH);
+        try {
+            std::string strMsg; unsigned char ccode; std::string strReason;
+            vRecv >> LIMITED_STRING(strMsg, CMessageHeader::COMMAND_SIZE) >> ccode >> LIMITED_STRING(strReason, MAX_REJECT_MESSAGE_LENGTH);
 
+            uint256 hash;
+            const bool haveHash = (strMsg == NetMsgType::BLOCK || strMsg == NetMsgType::TX);
+            if (haveHash)
+                vRecv >> hash;
+
+            if (LogAcceptCategory(BCLog::NET)) {
                 std::ostringstream ss;
                 ss << strMsg << " code " << itostr(ccode) << ": " << strReason;
-
-                if (strMsg == NetMsgType::BLOCK || strMsg == NetMsgType::TX)
-                {
-                    uint256 hash;
-                    vRecv >> hash;
+                if (haveHash)
                     ss << ": hash " << hash.ToString();
-                }
                 LogPrint(BCLog::NET, "Reject %s\n", SanitizeString(ss.str()));
-            } catch (const std::ios_base::failure&) {
-                // Avoid feedback loops by preventing reject messages from triggering a new reject message.
-                LogPrint(BCLog::NET, "Unparseable reject message received\n");
             }
+
+            if (haveHash && strMsg == NetMsgType::BLOCK) {
+                LOCK(cs_main);
+                BlockMap::iterator mi = mapBlockIndex.find(hash);
+                if (mi != mapBlockIndex.end() && chainActive.Contains(mi->second)) {
+                    CNodeState* state = State(pfrom->GetId());
+                    if (state) {
+                        state->rejectedValidBlocks.insert(hash);
+                        NoteValidBlockReject(pfrom);
+                    }
+                }
+            }
+        } catch (const std::ios_base::failure&) {
+            // Avoid feedback loops by preventing reject messages from triggering a new reject message.
+            LogPrint(BCLog::NET, "Unparseable reject message received\n");
         }
     }
 
@@ -1745,6 +1810,10 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
         // Change version
         pfrom->SetSendVersion(nSendVersion);
         pfrom->nVersion = nVersion;
+
+        DisconnectIfOpenLotteryOutdated(pfrom);
+        if (pfrom->fDisconnect)
+            return false;
 
         if((nServices & NODE_WITNESS))
         {
@@ -3503,6 +3572,11 @@ bool PeerLogicValidation::SendMessages(CNode* pto, std::atomic<bool>& interruptM
 
         if (SendRejectsAndCheckIfBanned(pto, connman))
             return true;
+
+        DisconnectIfOpenLotteryOutdated(pto);
+        if (pto->fDisconnect)
+            return true;
+
         CNodeState &state = *State(pto->GetId());
 
         // Address refresh broadcast
