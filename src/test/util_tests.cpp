@@ -601,6 +601,18 @@ BOOST_FIXTURE_TEST_SUITE(util_tests, BasicTestingSetup)
         BOOST_CHECK_EQUAL(FormatSubVersion("Test", 99900, comments2), std::string("/Test:0.9.99(comment1; Comment2; .,_?@-; )/"));
     }
 
+    BOOST_AUTO_TEST_CASE(PeerSupportsOpenLottery_Test)
+    {
+        BOOST_CHECK(PeerSupportsOpenLottery(70029, "/XCoin:1.0.36/"));
+        BOOST_CHECK(PeerSupportsOpenLottery(70028, "/XCoin:1.0.34/"));
+        BOOST_CHECK(PeerSupportsOpenLottery(70028, "/XCoin:1.0.35/"));
+        BOOST_CHECK(PeerSupportsOpenLottery(70028, "/XCoin:1.0.34(note)/"));
+        BOOST_CHECK(!PeerSupportsOpenLottery(70028, "/XCoin:1.0.33/"));
+        BOOST_CHECK(!PeerSupportsOpenLottery(70028, "/XCoin:1.0.20/"));
+        BOOST_CHECK(!PeerSupportsOpenLottery(70028, "/python-mininode-tester:0.0.3/"));
+        BOOST_CHECK(!PeerSupportsOpenLottery(70028, ""));
+    }
+
     BOOST_AUTO_TEST_CASE(ParseFixedPoint_test)
     {
         BOOST_TEST_MESSAGE("Running ParseFixedPoint Test");

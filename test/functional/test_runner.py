@@ -148,6 +148,7 @@ BASE_SCRIPTS= [
     'feature_proxy.py',
     'rpc_txindex.py',
     'p2p_disconnect_ban.py',
+    'p2p_open_lottery_peers.py',
     'wallet_importprunedfunds.py',
     'rpc_bind.py',
     'feature_unique_assets.py',

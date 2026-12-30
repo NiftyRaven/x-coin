@@ -10,7 +10,7 @@
  * network protocol versioning
  */
 
-static const int PROTOCOL_VERSION = 70028;
+static const int PROTOCOL_VERSION = 70029;
 
 //! initial proto version, to be increased after version/verack negotiation
 static const int INIT_PROTO_VERSION = 209;
@@ -31,6 +31,11 @@ static const int KAWPOW_VERSION = 70027;
 //!!! Anytime this value is changed please also update the "MY_VERSION" value to match in the
 //!!! ./test/functional/test_framework/mininode.py file. Not doing so will cause verack to fail!
 static const int MIN_PEER_PROTO_VERSION = X16RV2_VERSION;
+
+//! Protocol version advertised by this release. 1.0.34 and 1.0.35 still send 70028,
+//! so after open-lottery activation a 70028 peer is kept only when its subversion
+//! is 1.0.34 or later.
+static const int OPEN_LOTTERY_PROTO_VERSION = 70029;
 
 //! nTime field added to CAddress, starting with this version;
 //! if possible, avoid requesting addresses nodes older than this
