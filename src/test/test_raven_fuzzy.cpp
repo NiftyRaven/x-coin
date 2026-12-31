@@ -16,6 +16,7 @@
 #include "compressor.h"
 #include "net.h"
 #include "protocol.h"
+#include "psbt.h"
 #include "streams.h"
 #include "undo.h"
 #include "version.h"
@@ -47,6 +48,7 @@ enum TEST_ID
     CBLOOMFILTER_DESERIALIZE,
     CDISKBLOCKINDEX_DESERIALIZE,
     CTXOUTCOMPRESSOR_DESERIALIZE,
+    CPSBT_DESERIALIZE,
     TEST_ID_END
 };
 
@@ -270,6 +272,28 @@ int test_one_input(std::vector<uint8_t> buffer)
             } catch (const std::ios_base::failure &e)
             { return 0; }
 
+            break;
+        }
+        case CPSBT_DESERIALIZE:
+        {
+            PartiallySignedTransaction psbt, again;
+            std::string error;
+            if (!DecodeRawPSBT(psbt, std::vector<unsigned char>(ds.begin(), ds.end()), error))
+                return 0;
+            // What is read is written to the same
+            const std::string text = EncodeBase64PSBT(psbt);
+            if (!DecodeBase64PSBT(again, text, error) || EncodeBase64PSBT(again) != text)
+                abort();
+            // Finalized or not, nothing that a transaction of it doesn't verify
+            CheckPSBTSignatures(psbt, error);
+            CMutableTransaction mtx;
+            FinalizeAndExtractPSBT(again, mtx);
+            for (unsigned int i = 0; i < again.inputs.size(); ++i) {
+                if (again.inputs[i].IsFinal() && !psbt.inputs[i].IsFinal() && !VerifyFinalPSBTInput(again, i))
+                    abort();
+            }
+            PartiallySignedTransaction merged(psbt);
+            merged.Merge(again, error);
             break;
         }
         default:

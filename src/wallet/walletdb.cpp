@@ -98,6 +98,23 @@ bool CWalletDB::WriteCScript(const uint160& hash, const CScript& redeemScript)
     return WriteIC(std::make_pair(std::string("cscript"), hash), redeemScript, false);
 }
 
+/** RVN START - asset offers and HTLCs */
+bool CWalletDB::WriteOfferRecord(const COutPoint& outpoint, const std::string& record)
+{
+    return WriteIC(std::make_pair(std::string("assetoffer"), outpoint), record);
+}
+
+bool CWalletDB::EraseOfferRecord(const COutPoint& outpoint)
+{
+    return EraseIC(std::make_pair(std::string("assetoffer"), outpoint));
+}
+
+bool CWalletDB::WriteHTLCRecord(const uint160& id, const std::string& record)
+{
+    return WriteIC(std::make_pair(std::string("htlc"), id), record);
+}
+/** RVN END */
+
 bool CWalletDB::WriteWatchOnly(const CScript &dest, const CKeyMetadata& keyMeta)
 {
     if (!WriteIC(std::make_pair(std::string("watchmeta"), dest), keyMeta)) {
@@ -490,6 +507,25 @@ bool ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 return false;
             }
         }
+        /** RVN START - asset offers and HTLCs. Older versions skip these records */
+        else if (strType == "assetoffer")
+        {
+            COutPoint outpoint;
+            ssKey >> outpoint;
+            std::string record;
+            ssValue >> record;
+            pwallet->LoadOfferRecord(outpoint, record);
+        }
+        else if (strType == "htlc")
+        {
+            uint160 id;
+            ssKey >> id;
+            std::string record;
+            ssValue >> record;
+            pwallet->LoadHTLCRecord(id, record);
+        }
+        /** RVN END */
+
         else if (strType == "orderposnext")
         {
             ssValue >> pwallet->nOrderPosNext;

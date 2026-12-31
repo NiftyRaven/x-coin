@@ -18,6 +18,7 @@
 #include "policy/rbf.h"
 #include "primitives/transaction.h"
 #include "rpc/safemode.h"
+#include "rpc/rawtransaction.h"
 #include "rpc/server.h"
 #include "script/script.h"
 #include "script/script_error.h"
@@ -605,67 +606,14 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
     if (request.params[0].isNull() || request.params[1].isNull())
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, arguments 1 and 2 must be non-null");
 
-    UniValue inputs = request.params[0].get_array();
-    UniValue sendTo = request.params[1].get_obj();
+    return EncodeHexTx(ConstructTransaction(request.params[0].get_array(), request.params[1].get_obj(), request.params[2]));
+}
 
-    CMutableTransaction rawTx;
-
-    if (!request.params[2].isNull()) {
-        int64_t nLockTime = request.params[2].get_int64();
-        if (nLockTime < 0 || nLockTime > std::numeric_limits<uint32_t>::max())
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, locktime out of range");
-        rawTx.nLockTime = nLockTime;
-    }
-
-//    bool rbfOptIn = request.params[3].isTrue();
-
-    for (unsigned int idx = 0; idx < inputs.size(); idx++) {
-        const UniValue& input = inputs[idx];
-        const UniValue& o = input.get_obj();
-
-        uint256 txid = ParseHashO(o, "txid");
-
-        const UniValue& vout_v = find_value(o, "vout");
-        if (!vout_v.isNum())
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, missing vout key");
-        int nOutput = vout_v.get_int();
-        if (nOutput < 0)
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
-
-        uint32_t nSequence;
-//        if (rbfOptIn) {
-//            nSequence = MAX_BIP125_RBF_SEQUENCE;
-//        } else if (rawTx.nLockTime) {
-//            nSequence = std::numeric_limits<uint32_t>::max() - 1;
-//        } else {
-//            nSequence = std::numeric_limits<uint32_t>::max();
-//        }
-
-        if (rawTx.nLockTime) {
-            nSequence = std::numeric_limits<uint32_t>::max() - 1;
-        } else {
-            nSequence = std::numeric_limits<uint32_t>::max();
-        }
-
-        // set the sequence number if passed in the parameters object
-        const UniValue& sequenceObj = find_value(o, "sequence");
-        if (sequenceObj.isNum()) {
-            int64_t seqNr64 = sequenceObj.get_int64();
-            if (seqNr64 < 0 || seqNr64 > std::numeric_limits<uint32_t>::max()) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, sequence number is out of range");
-            } else {
-                nSequence = (uint32_t)seqNr64;
-            }
-        }
-
-        CTxIn in(COutPoint(txid, nOutput), CScript(), nSequence);
-
-        rawTx.vin.push_back(in);
-    }
-
+/** Adds the outputs of an object of addresses, with an amount or an asset operation each, or of data */
+static void AddOutputs(CMutableTransaction& rawTx, const UniValue& sendTo, std::set<CTxDestination>& destinations, bool fAllowDuplicates)
+{
     auto currentActiveAssetCache = GetCurrentAssetCache();
 
-    std::set<CTxDestination> destinations;
     std::vector<std::string> addrList = sendTo.getKeys();
     for (const std::string& name_ : addrList) {
 
@@ -680,7 +628,7 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid X Coin address: ") + name_);
             }
 
-            if (!destinations.insert(destination).second) {
+            if (!destinations.insert(destination).second && !fAllowDuplicates) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid parameter, duplicated address: ") + name_);
             }
 
@@ -696,6 +644,8 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
             /** RVN COIN START **/
             else if (sendTo[name_].type() == UniValue::VOBJ) {
                 auto asset_ = sendTo[name_].get_obj();
+                if (asset_.empty())
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid parameter, missing asset operation for address: ") + name_);
                 auto assetKey_ = asset_.getKeys()[0];
 
                 if (assetKey_ == "issue_restricted" || assetKey_ == "reissue_restricted" ||
@@ -1256,9 +1206,11 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
                         verifierString.ConstructTransaction(verifier_string_script);
                     }
 
-                    // Create the CTxOut for the verifier script
-                    CTxOut out_verifier(0, verifier_string_script);
-                    rawTx.vout.push_back(out_verifier);
+                    // Create the CTxOut for the verifier script, if there is one
+                    if (fHasVerifier) {
+                        CTxOut out_verifier(0, verifier_string_script);
+                        rawTx.vout.push_back(out_verifier);
+                    }
 
                     // Create the CTxOut for the owner token
                     CTxOut out_owner(0, owner_asset_transfer_script);
@@ -1487,12 +1439,79 @@ UniValue createrawtransaction(const JSONRPCRequest& request)
             /** RVN COIN STOP **/
         }
     }
+}
+
+CMutableTransaction ConstructTransaction(const UniValue& inputs, const UniValue& outputs, const UniValue& locktime)
+{
+    CMutableTransaction rawTx;
+
+    if (!locktime.isNull()) {
+        int64_t nLockTime = locktime.get_int64();
+        if (nLockTime < 0 || nLockTime > std::numeric_limits<uint32_t>::max())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, locktime out of range");
+        rawTx.nLockTime = nLockTime;
+    }
+
+//    bool rbfOptIn = request.params[3].isTrue();
+
+    for (unsigned int idx = 0; idx < inputs.size(); idx++) {
+        const UniValue& input = inputs[idx];
+        const UniValue& o = input.get_obj();
+
+        uint256 txid = ParseHashO(o, "txid");
+
+        const UniValue& vout_v = find_value(o, "vout");
+        if (!vout_v.isNum())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, missing vout key");
+        int nOutput = vout_v.get_int();
+        if (nOutput < 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
+
+        uint32_t nSequence;
+//        if (rbfOptIn) {
+//            nSequence = MAX_BIP125_RBF_SEQUENCE;
+//        } else if (rawTx.nLockTime) {
+//            nSequence = std::numeric_limits<uint32_t>::max() - 1;
+//        } else {
+//            nSequence = std::numeric_limits<uint32_t>::max();
+//        }
+
+        if (rawTx.nLockTime) {
+            nSequence = std::numeric_limits<uint32_t>::max() - 1;
+        } else {
+            nSequence = std::numeric_limits<uint32_t>::max();
+        }
+
+        // set the sequence number if passed in the parameters object
+        const UniValue& sequenceObj = find_value(o, "sequence");
+        if (sequenceObj.isNum()) {
+            int64_t seqNr64 = sequenceObj.get_int64();
+            if (seqNr64 < 0 || seqNr64 > std::numeric_limits<uint32_t>::max()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, sequence number is out of range");
+            } else {
+                nSequence = (uint32_t)seqNr64;
+            }
+        }
+
+        CTxIn in(COutPoint(txid, nOutput), CScript(), nSequence);
+
+        rawTx.vin.push_back(in);
+    }
+
+    std::set<CTxDestination> destinations;
+    if (outputs.isArray()) {
+        // One output per element, in this order. An address may be there more than once
+        for (unsigned int idx = 0; idx < outputs.size(); idx++)
+            AddOutputs(rawTx, outputs[idx].get_obj(), destinations, true);
+    } else {
+        AddOutputs(rawTx, outputs.get_obj(), destinations, false);
+    }
 
 //    if (!request.params[3].isNull() && rbfOptIn != SignalsOptInRBF(rawTx)) {
 //        throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter combination: Sequence number(s) contradict replaceable option");
 //    }
 
-    return EncodeHexTx(rawTx);
+    return rawTx;
 }
 
 UniValue decoderawtransaction(const JSONRPCRequest& request)

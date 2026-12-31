@@ -400,6 +400,43 @@ bool CWallet::LoadCScript(const CScript& redeemScript)
     return CCryptoKeyStore::AddCScript(redeemScript);
 }
 
+/** RVN START - asset offers and HTLCs */
+bool CWallet::SetOfferRecord(const COutPoint& outpoint, const std::string& record)
+{
+    AssertLockHeld(cs_wallet);
+    mapOfferRecords[outpoint] = record;
+    return CWalletDB(*dbw).WriteOfferRecord(outpoint, record);
+}
+
+bool CWallet::EraseOfferRecord(const COutPoint& outpoint)
+{
+    AssertLockHeld(cs_wallet);
+    mapOfferRecords.erase(outpoint);
+    return CWalletDB(*dbw).EraseOfferRecord(outpoint);
+}
+
+void CWallet::LoadOfferRecord(const COutPoint& outpoint, const std::string& record)
+{
+    AssertLockHeld(cs_wallet);
+    mapOfferRecords[outpoint] = record;
+    // An offered output is locked, so that an ordinary send doesn't cancel the offer by accident
+    setLockedCoins.insert(outpoint);
+}
+
+bool CWallet::SetHTLCRecord(const uint160& id, const std::string& record)
+{
+    AssertLockHeld(cs_wallet);
+    mapHTLCRecords[id] = record;
+    return CWalletDB(*dbw).WriteHTLCRecord(id, record);
+}
+
+void CWallet::LoadHTLCRecord(const uint160& id, const std::string& record)
+{
+    AssertLockHeld(cs_wallet);
+    mapHTLCRecords[id] = record;
+}
+/** RVN END */
+
 bool CWallet::AddWatchOnly(const CScript& dest)
 {
     if (!CCryptoKeyStore::AddWatchOnly(dest))

@@ -189,6 +189,8 @@ RAVEN_CORE_H = \
   policy/rbf.h \
   pow.h \
   protocol.h \
+  psbt.h \
+  offers.h \
   random.h \
   reverse_iterator.h \
   reverselock.h \
@@ -196,6 +198,9 @@ RAVEN_CORE_H = \
   rpc/client.h \
   rpc/mining.h \
   rpc/protocol.h \
+  rpc/rpcpsbt.h \
+  rpc/rawoffers.h \
+  rpc/rawtransaction.h \
   rpc/safemode.h \
   rpc/server.h \
   rpc/register.h \
@@ -231,6 +236,8 @@ RAVEN_CORE_H = \
   wallet/feebumper.h \
   wallet/fees.h \
   wallet/init.h \
+  wallet/psbtwallet.h \
+  wallet/offerwallet.h \
   wallet/rpcwallet.h \
   wallet/wallet.h \
   wallet/walletdb.h \
@@ -299,6 +306,9 @@ libraven_server_a_SOURCES = \
   rpc/market.cpp \
   rpc/misc.cpp \
   rpc/net.cpp \
+  rpc/rpcpsbt.cpp \
+  rpc/rawoffers.cpp \
+  offers.cpp \
   rpc/rawtransaction.cpp \
   rpc/rewards.cpp \
   rpc/safemode.cpp \
@@ -335,6 +345,9 @@ libraven_wallet_a_SOURCES = \
   wallet/feebumper.cpp \
   wallet/fees.cpp \
   wallet/init.cpp \
+  wallet/psbtwallet.cpp \
+  wallet/offerwallet.cpp \
+  wallet/rpcoffers.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/sweep.cpp \
@@ -448,6 +461,7 @@ libraven_common_a_SOURCES = \
   netbase.cpp \
   policy/feerate.cpp \
   protocol.cpp \
+  psbt.cpp \
   scheduler.cpp \
   script/sign.cpp \
   script/standard.cpp \
